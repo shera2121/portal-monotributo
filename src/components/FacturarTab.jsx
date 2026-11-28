@@ -27,11 +27,15 @@ import {
   parseMontoSeguro
 } from '../utils/fiscalCalculations.js';
 import {
+  blobABase64,
   guardarDisenoCliente,
-  leerDisenoCliente
+  guardarItemsFacturaLocal,
+  leerDisenoCliente,
+  leerItemsFacturaLocal
 } from '../utils/marcaDiseno.js';
 import { generarComprobantePDF } from '../utils/pdfComprobante.js';
 import { parsearDictadoFactura } from '../utils/voiceParser.js';
+import LoadingOverlay from './LoadingOverlay.jsx';
 import MarcaDisenoModal from './MarcaDisenoModal.jsx';
 import PresupuestosPanel from './PresupuestosPanel.jsx';
 import VoiceInputButton from './VoiceInputButton.jsx';
@@ -59,6 +63,7 @@ export default function FacturarTab({
   ventas = [],
   sesionPin = '',
   onSolicitarFactura,
+  onGuardarPdfEstilizado,
   onToast
 }) {
   const rangoMes = useMemo(() => getRangoMesActual(), []);
@@ -93,7 +98,10 @@ export default function FacturarTab({
   const [condicionVenta, setCondicionVenta] = useState('Transferencia / Mercado Pago');
   const [descripcion, setDescripcion] = useState('');
   const [importeStr, setImporteStr] = useState('');
+  const [itemsFactura, setItemsFactura] = useState([]); // Ítems detallados heredados desde Presupuesto
   const [avisoPresupuestoConvertido, setAvisoPresupuestoConvertido] = useState('');
+  const [ultimaFacturaEmitida, setUltimaFacturaEmitida] = useState(null);
+  const [overlayMsg, setOverlayMsg] = useState('');
   const [errorForm, setErrorForm] = useState('');
   const [avisoVoz, setAvisoVoz] = useState('');
   const [modalConfirmacion, setModalConfirmacion] = useState(false);
@@ -128,9 +136,21 @@ export default function FacturarTab({
       setReceptorNombre(pres.receptor?.nombre || '');
     }
 
-    const detalleItems = (pres.items || [])
+    const itemsDetallados = Array.isArray(pres.items)
+      ? pres.items
+          .filter((it) => it && String(it.descripcion || '').trim())
+          .map((it) => ({
+            descripcion: String(it.descripcion).trim(),
+            cantidad: Number(it.cantidad) || 1,
+            precioUnitario: Number(it.precioUnitario) || 0
+          }))
+      : [];
+
+    setItemsFactura(itemsDetallados);
+
+    const detalleItems = itemsDetallados
       .map((it) => {
-        const cantTxt = Number(it.cantidad) > 1 ? `${it.cantidad}x ` : '';
+        const cantTxt = it.cantidad > 1 ? `${it.cantidad}x ` : '';
         return `${cantTxt}${it.descripcion}`;
       })
       .join(' + ');
@@ -139,7 +159,7 @@ export default function FacturarTab({
     setImporteStr(String(pres.total || ''));
     setErrorForm('');
     setAvisoPresupuestoConvertido(
-      `Datos cargados desde Presupuesto ${pres.numero} (${pres.receptor?.nombre || 'Cliente'}). Revisá y emití la factura oficial en 1 paso.`
+      `Datos cargados desde Presupuesto ${pres.numero} (${pres.receptor?.nombre || 'Cliente'}) con ${itemsDetallados.length} ${itemsDetallados.length === 1 ? 'ítem detallado' : 'ítems detallados'} para la tabla del PDF.`
     );
     setModoSeccion('factura');
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -207,7 +227,30 @@ export default function FacturarTab({
     setModalConfirmacion(true);
   };
 
-  const generarPdfBrandedFactura = async (v) => {
+  const generarPdfBrandedFactura = async (v, itemsExplicito = null) => {
+    const disenoActual = leerDisenoCliente(cliente?.CUIT, cliente);
+    const itemsGuardados =
+      itemsExplicito && itemsExplicito.length > 0
+        ? itemsExplicito
+        : Array.isArray(v.items) && v.items.length > 0
+          ? v.items
+          : leerItemsFacturaLocal(cliente?.CUIT, {
+              cae: v.cae,
+              numeroComprobante: v.numeroComprobante,
+              id: v.id
+            });
+
+    const itemsFinal =
+      itemsGuardados && itemsGuardados.length > 0
+        ? itemsGuardados
+        : [
+            {
+              descripcion: v.descripcion || v.tipoComprobante || 'Servicios profesionales',
+              cantidad: 1,
+              precioUnitario: Number(v.importe) || 0
+            }
+          ];
+
     return generarComprobantePDF({
       tipo: 'FACTURA',
       cliente,
@@ -215,13 +258,7 @@ export default function FacturarTab({
         nombre: v.receptorNombre || v.receptorTipo || 'Consumidor Final',
         documento: v.receptorDocumento || ''
       },
-      items: [
-        {
-          descripcion: v.descripcion || v.tipoComprobante || 'Servicios profesionales',
-          cantidad: 1,
-          precioUnitario: Number(v.importe) || 0
-        }
-      ],
+      items: itemsFinal,
       observaciones: v.observacion || '',
       arcaData: {
         tipoComprobante: v.tipoComprobante || 'Factura C',
@@ -233,27 +270,33 @@ export default function FacturarTab({
         cae: v.cae || '',
         vtoCae: v.vtoCae || v.caeVto || ''
       },
-      diseno: disenoMarca
+      diseno: disenoActual
     });
   };
 
   const handleVerDescargarPdfVenta = async (v) => {
+    setOverlayMsg('Generando factura con tu diseño...');
     try {
       const { blob, filename } = await generarPdfBrandedFactura(v);
       descargarBlob(blob, filename);
       onToast?.('Factura PDF generada con tu diseño de marca.');
-    } catch {
-      const pdfUrl = obtenerUrlPdfVenta(v);
-      if (pdfUrl && !pdfUrl.includes('/demo-')) {
-        window.open(pdfUrl, '_blank', 'noopener,noreferrer');
-        onToast?.('Abriendo PDF del comprobante...');
-      }
+    } catch (err) {
+      onToast?.(err?.message || 'No se pudo generar el PDF de la factura.', 'error');
+    } finally {
+      setOverlayMsg('');
     }
   };
 
-  const handleCompartirPdfVenta = async (v) => {
+  const handleCompartirPdfVenta = async (v, blobPre = null, filenamePre = '') => {
+    setOverlayMsg('Generando factura con tu diseño...');
     try {
-      const { blob, filename } = await generarPdfBrandedFactura(v);
+      let blob = blobPre;
+      let filename = filenamePre;
+      if (!blob) {
+        const resPdf = await generarPdfBrandedFactura(v);
+        blob = resPdf.blob;
+        filename = resPdf.filename;
+      }
       const titulo = `${v.tipoComprobante || 'Factura C'} ${v.numeroComprobante || ''}`.trim();
       const texto = `${titulo} • Fecha: ${formatFechaAR(v.fecha)} • Importe: ${formatARS(v.importe)}${v.cae ? ` • CAE: ${v.cae}` : ''}`;
 
@@ -261,19 +304,19 @@ export default function FacturarTab({
         titulo,
         texto,
         blob,
-        nombreArchivo: filename
+        nombreArchivo: filename || `${titulo.replace(/[^a-zA-Z0-9-_]/g, '_')}.pdf`
       });
       if (res.shared) {
         onToast?.(
-          res.method === 'clipboard-fallback'
-            ? 'Enlace del PDF copiado para compartir.'
-            : res.method === 'download-fallback'
-              ? 'PDF descargado para compartir.'
-              : 'Comprobante listo para compartir.'
+          res.method === 'download-fallback'
+            ? 'PDF descargado para compartir por WhatsApp.'
+            : 'Comprobante listo para compartir.'
         );
       }
     } catch (err) {
       onToast?.(err?.message || 'No se pudo compartir la factura en PDF.', 'error');
+    } finally {
+      setOverlayMsg('');
     }
   };
 
@@ -320,8 +363,27 @@ export default function FacturarTab({
     }
 
     setEnviando(true);
+    setOverlayMsg(esModoAutomatico ? 'Autorizando factura en ARCA...' : 'Enviando solicitud...');
     try {
-      await onSolicitarFactura({
+      const itemsParaEmitir =
+        itemsFactura.length > 0
+          ? itemsFactura
+          : [
+              {
+                descripcion: descripcion.trim(),
+                cantidad: 1,
+                precioUnitario: importeNum
+              }
+            ];
+
+      const receptorNombreFinal =
+        receptorTipo === 'CUIT / DNI específico'
+          ? receptorNombre.trim() || receptorDocumento.trim()
+          : 'Consumidor Final';
+      const receptorDocFinal =
+        receptorTipo === 'CUIT / DNI específico' ? receptorDocumento.trim() : '';
+
+      const res = await onSolicitarFactura({
         tipoComprobante,
         facturaAsociada: tipoComprobante === 'Nota de Crédito C' ? facturaAsociada.trim() : '',
         concepto,
@@ -329,13 +391,11 @@ export default function FacturarTab({
         fechaDesde: concepto === 'Servicios' ? fechaDesde : '',
         fechaHasta: concepto === 'Servicios' ? fechaHasta : '',
         receptorTipo,
-        receptorDocumento: receptorTipo === 'CUIT / DNI específico' ? receptorDocumento.trim() : '',
-        receptorNombre:
-          receptorTipo === 'CUIT / DNI específico'
-            ? receptorNombre.trim() || receptorDocumento.trim()
-            : 'Consumidor Final',
+        receptorDocumento: receptorDocFinal,
+        receptorNombre: receptorNombreFinal,
         condicionVenta,
         descripcion: descripcion.trim(),
+        items: itemsParaEmitir,
         importe: importeNum,
         estado: 'Solicitada',
         arcaDirectMode: esModoAutomatico,
@@ -344,9 +404,79 @@ export default function FacturarTab({
         verificacionBiometrica: verificadoBiometricamente,
         biometricCredentialId: credentialIdVerificado
       });
+
       setModalConfirmacion(false);
+
+      // Si ARCA autorizó la factura con CAE, generar inmediatamente el PDF con el diseño del cliente y respaldar en Drive
+      const caeEmitido = String(res?.cae || res?.item?.cae || '').trim();
+      const vtoCaeEmitido = String(
+        res?.vtoCae || res?.caeVto || res?.fechaVtoCae || res?.item?.vtoCae || ''
+      ).trim();
+      const nroEmitido = String(
+        res?.nroFormateado ||
+          res?.ncFormateada ||
+          res?.numeroComprobante ||
+          res?.item?.numeroComprobante ||
+          ''
+      ).trim();
+      const ptoVtaEmitido = Number(
+        res?.puntoVenta || (nroEmitido.match(/^(\d{1,5})-/) || [])[1] || 1
+      );
+
+      if (itemsFactura.length > 0) {
+        guardarItemsFacturaLocal(
+          cliente?.CUIT,
+          [caeEmitido, nroEmitido, res?.item?.id],
+          itemsParaEmitir
+        );
+      }
+
+      if (caeEmitido) {
+        const ventaEmitida = {
+          id: res?.item?.id || `FAC-${Date.now()}`,
+          tipoComprobante,
+          numeroComprobante: nroEmitido || '0001-00000001',
+          fecha,
+          fechaDesde: concepto === 'Servicios' ? fechaDesde : '',
+          fechaHasta: concepto === 'Servicios' ? fechaHasta : '',
+          receptorTipo,
+          receptorNombre: receptorNombreFinal,
+          receptorDocumento: receptorDocFinal,
+          condicionVenta,
+          descripcion: descripcion.trim(),
+          importe: importeNum,
+          cae: caeEmitido,
+          vtoCae: vtoCaeEmitido,
+          items: itemsParaEmitir
+        };
+
+        setOverlayMsg('Generando factura con tu diseño...');
+        const { blob, filename } = await generarPdfBrandedFactura(ventaEmitida, itemsParaEmitir);
+        descargarBlob(blob, filename);
+        setUltimaFacturaEmitida({ venta: ventaEmitida, blob, filename });
+
+        // Respaldar el PDF estilizado en Base64 en Google Drive del cliente
+        if (onGuardarPdfEstilizado) {
+          setOverlayMsg('Guardando comprobante en Drive...');
+          try {
+            const pdfBase64 = await blobABase64(blob);
+            await onGuardarPdfEstilizado({
+              puntoVenta: ptoVtaEmitido,
+              numeroComprobante: ventaEmitida.numeroComprobante,
+              cae: caeEmitido,
+              pdfBase64,
+              fileName: filename
+            });
+          } catch {
+            // No bloquear la entrega del PDF local si el respaldo en Drive falla
+          }
+        }
+      }
+
       setDescripcion('');
       setImporteStr('');
+      setItemsFactura([]);
+      setAvisoPresupuestoConvertido('');
       setFacturaAsociada('');
       if (receptorTipo === 'CUIT / DNI específico') {
         setReceptorDocumento('');
@@ -356,11 +486,14 @@ export default function FacturarTab({
       setErrorModal(err?.message || `No se pudo procesar la ${tipoComprobante}.`);
     } finally {
       setEnviando(false);
+      setOverlayMsg('');
     }
   };
 
   return (
     <div className="space-y-4">
+      <LoadingOverlay visible={Boolean(overlayMsg)} message={overlayMsg} />
+
       {/* Selector superior: Nueva Factura ARCA | Nuevo Presupuesto + Mi Marca y Diseño */}
       <section className="bg-white rounded-3xl shadow-sm border border-slate-200/80 p-3.5 space-y-3">
         <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 rounded-2xl">
@@ -443,17 +576,98 @@ export default function FacturarTab({
               )}
             </div>
 
+            {ultimaFacturaEmitida && (
+              <div className="p-3.5 rounded-2xl bg-emerald-50 border-2 border-emerald-300 space-y-2.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-start gap-2 min-w-0">
+                    <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+                    <div className="min-w-0">
+                      <p className="text-xs font-black text-emerald-950 leading-tight">
+                        ¡{ultimaFacturaEmitida.venta.tipoComprobante} {ultimaFacturaEmitida.venta.numeroComprobante} autorizada con tu diseño!
+                      </p>
+                      <p className="text-[11px] text-emerald-800 mt-0.5">
+                        CAE: <strong className="font-mono">{ultimaFacturaEmitida.venta.cae}</strong> •{' '}
+                        {formatARS(ultimaFacturaEmitida.venta.importe)}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setUltimaFacturaEmitida(null)}
+                    className="text-emerald-700 hover:text-emerald-950 p-1"
+                    aria-label="Cerrar aviso de factura emitida"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      descargarBlob(ultimaFacturaEmitida.blob, ultimaFacturaEmitida.filename)
+                    }
+                    className="py-2.5 px-3 rounded-xl bg-petroleo hover:bg-petroleo-dark text-white font-extrabold text-xs flex items-center justify-center gap-1.5"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Descargar PDF</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleCompartirPdfVenta(
+                        ultimaFacturaEmitida.venta,
+                        ultimaFacturaEmitida.blob,
+                        ultimaFacturaEmitida.filename
+                      )
+                    }
+                    className="py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs flex items-center justify-center gap-1.5"
+                  >
+                    <Share2 className="w-3.5 h-3.5" />
+                    <span>Compartir WhatsApp</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
             {avisoPresupuestoConvertido && (
-              <div className="p-3 rounded-2xl bg-petroleo-50 border border-petroleo/25 text-xs font-bold text-petroleo flex items-start justify-between gap-2">
-                <span>{avisoPresupuestoConvertido}</span>
-                <button
-                  type="button"
-                  onClick={() => setAvisoPresupuestoConvertido('')}
-                  className="text-petroleo/70 hover:text-petroleo shrink-0"
-                  aria-label="Cerrar aviso"
-                >
-                  <X className="w-4 h-4" />
-                </button>
+              <div className="p-3 rounded-2xl bg-petroleo-50 border border-petroleo/25 text-xs font-bold text-petroleo space-y-2">
+                <div className="flex items-start justify-between gap-2">
+                  <span>{avisoPresupuestoConvertido}</span>
+                  <button
+                    type="button"
+                    onClick={() => setAvisoPresupuestoConvertido('')}
+                    className="text-petroleo/70 hover:text-petroleo shrink-0"
+                    aria-label="Cerrar aviso"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                {itemsFactura.length > 0 && (
+                  <div className="bg-white rounded-xl p-2.5 border border-petroleo/15 space-y-1">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-extrabold uppercase text-slate-500">
+                        Renglones preservados para la tabla PDF ({itemsFactura.length})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setItemsFactura([])}
+                        className="text-[10px] font-bold text-slate-500 underline"
+                      >
+                        Usar renglón único
+                      </button>
+                    </div>
+                    {itemsFactura.map((it, idx) => (
+                      <div key={idx} className="flex items-center justify-between text-[11px] text-slate-700">
+                        <span className="truncate pr-2">
+                          {it.cantidad}x {it.descripcion}
+                        </span>
+                        <span className="font-bold shrink-0">
+                          {formatARS(it.cantidad * it.precioUnitario)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
 

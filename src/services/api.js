@@ -851,6 +851,39 @@ export async function savePushSubscription({ cuit, pin, payload }) {
   });
 }
 
+/**
+ * 6. Respaldar en Google Drive (carpeta del cliente) el PDF estilizado de una Factura ARCA
+ * generado por el motor unificado en el navegador con el logotipo y color del cliente.
+ */
+export async function guardarPdfFacturaEstilizada({
+  cuit,
+  pin,
+  puntoVenta = 1,
+  numeroComprobante = '',
+  cae = '',
+  pdfBase64 = '',
+  fileName = 'Factura_ARCA.pdf'
+}) {
+  const cuitLimpio = cleanCUIT(cuit);
+  if (!pdfBase64) {
+    throw new Error('No se recibió el contenido Base64 del PDF.');
+  }
+
+  if (estaEnModoDemo()) {
+    await esperar(300);
+    return { ok: true, demo: true, fileName, mensaje: 'PDF estilizado respaldado en modo demo.' };
+  }
+
+  return postAppsScript('guardarPdfFacturaEstilizada', cuitLimpio, pin, {
+    cuit: cuitLimpio,
+    puntoVenta: Number(puntoVenta) || 1,
+    numeroComprobante: String(numeroComprobante || '').trim(),
+    cae: String(cae || '').trim(),
+    pdfBase64: String(pdfBase64).trim(),
+    fileName: String(fileName || 'Factura_ARCA.pdf').trim()
+  });
+}
+
 // ============================================================================
 // GR CEREBRO CENTRAL DE IA — ETAPA 1: ENDPOINTS EXCLUSIVOS DE ADMINISTRADOR
 // (Aislados por completo de la sesión y endpoints de clientes)

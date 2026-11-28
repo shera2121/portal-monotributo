@@ -18,6 +18,7 @@ import {
   getAdminDirectory,
   getPortalData,
   guardarAppsScriptUrl,
+  guardarPdfFacturaEstilizada,
   obtenerAppsScriptUrl,
   requestConstancia,
   requestInvoice,
@@ -142,6 +143,7 @@ function ClientPortalApp() {
   );
   const [solapaHistorialNonce, setSolapaHistorialNonce] = useState(0);
   const [cargando, setCargando] = useState(false);
+  const [accionGlobalMsg, setAccionGlobalMsg] = useState('');
   const [errorLogin, setErrorLogin] = useState('');
   const [notificacion, setNotificacion] = useState(null);
 
@@ -387,11 +389,17 @@ function ClientPortalApp() {
 
   const handleRefrescar = async () => {
     if (!sesion) return;
-    const ok = await cargarDatosCliente(sesion);
-    if (ok) mostrarToast('Datos actualizados.');
+    setAccionGlobalMsg(tabActiva === 'historial' ? 'Actualizando historial...' : 'Actualizando datos...');
+    try {
+      const ok = await cargarDatosCliente(sesion);
+      if (ok) mostrarToast('Datos actualizados.');
+    } finally {
+      setAccionGlobalMsg('');
+    }
   };
 
   const handleSolicitarVep = async (payload) => {
+    setAccionGlobalMsg('Enviando solicitud...');
     try {
       const res = await requestVep({ cuit: sesion.cuit, pin: sesion.pin, payload });
       if (res?.portalData) {
@@ -402,10 +410,13 @@ function ClientPortalApp() {
       mostrarToast(`Solicitud de VEP (${payload.impuesto}) enviada al estudio.`);
     } catch (err) {
       mostrarToast(err.message || 'No se pudo enviar la solicitud de VEP.', 'error');
+    } finally {
+      setAccionGlobalMsg('');
     }
   };
 
   const handleSolicitarConstancia = async (payload) => {
+    setAccionGlobalMsg('Enviando solicitud...');
     try {
       const res = await requestConstancia({ cuit: sesion.cuit, pin: sesion.pin, payload });
       if (res?.portalData) {
@@ -416,6 +427,8 @@ function ClientPortalApp() {
       mostrarToast('Pedido de constancia actualizada enviado al estudio.');
     } catch (err) {
       mostrarToast(err.message || 'No se pudo solicitar la constancia.', 'error');
+    } finally {
+      setAccionGlobalMsg('');
     }
   };
 
@@ -577,6 +590,13 @@ function ClientPortalApp() {
         />
       ) : (
         <div className="min-h-screen bg-[#F8FAFC] flex flex-col">
+          <LoadingOverlay
+            visible={Boolean(accionGlobalMsg) || activandoBiometria}
+            message={
+              accionGlobalMsg ||
+              (activandoBiometria ? 'Activando acceso biométrico...' : 'Procesando...')
+            }
+          />
           {/* BARRA SUPERIOR FIJA (CENTRADA PARA MÓVIL Y PROLIJA EN PC) */}
           <header className="sticky top-0 z-30 bg-petroleo text-white border-b-4 border-ladrillo shadow-md">
             <div className="max-w-xl mx-auto px-4 py-3 flex items-center justify-between gap-2">
@@ -724,6 +744,13 @@ function ClientPortalApp() {
                 ventas={portalData?.ventas || []}
                 sesionPin={sesion?.pin || ''}
                 onSolicitarFactura={handleSolicitarFactura}
+                onGuardarPdfEstilizado={(pdfPayload) =>
+                  guardarPdfFacturaEstilizada({
+                    cuit: sesion?.cuit || clienteActual.CUIT,
+                    pin: sesion?.pin || '',
+                    ...pdfPayload
+                  })
+                }
                 onToast={mostrarToast}
               />
             )}
@@ -753,6 +780,8 @@ function ClientPortalApp() {
                 solicitudesDocumentos={portalData?.solicitudesTramites || []}
                 solapaInicial={solapaHistorial}
                 solapaNonce={solapaHistorialNonce}
+                actualizando={cargando}
+                onRefrescar={handleRefrescar}
                 onToast={mostrarToast}
               />
             )}

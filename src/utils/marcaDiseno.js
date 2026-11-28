@@ -212,3 +212,66 @@ export function eliminarPresupuestoCliente(cuit, id) {
   guardarJsonSeguro(keyPresupuestos(cuit), actualizada);
   return actualizada;
 }
+
+// ============================================================================
+// PERSISTENCIA LOCAL DE ÍTEMS DETALLADOS DE FACTURAS EMITIDAS DESDE PRESUPUESTO
+// ============================================================================
+
+function keyItemsFacturas(cuit) {
+  const c = cleanCUIT(cuit) || 'default';
+  return `gr_facturas_items_v1_${c}`;
+}
+
+export function guardarItemsFacturaLocal(cuit, claves = [], items = []) {
+  if (!Array.isArray(items) || items.length === 0) return;
+  const mapa = leerJsonSeguro(keyItemsFacturas(cuit), {});
+  const copia = mapa && typeof mapa === 'object' ? { ...mapa } : {};
+  const limpios = items.map((it) => ({
+    descripcion: String(it.descripcion || 'Ítem').trim(),
+    cantidad: Number(it.cantidad) || 1,
+    precioUnitario: Number(it.precioUnitario) || 0
+  }));
+
+  claves
+    .map((k) => String(k || '').trim())
+    .filter(Boolean)
+    .forEach((k) => {
+      copia[k] = limpios;
+    });
+
+  // Conservar como máximo las últimas 80 claves para mantener localStorage liviano
+  const keys = Object.keys(copia);
+  if (keys.length > 80) {
+    keys.slice(0, keys.length - 80).forEach((k) => delete copia[k]);
+  }
+  guardarJsonSeguro(keyItemsFacturas(cuit), copia);
+}
+
+export function leerItemsFacturaLocal(cuit, { cae, numeroComprobante, id } = {}) {
+  const mapa = leerJsonSeguro(keyItemsFacturas(cuit), null);
+  if (!mapa || typeof mapa !== 'object') return null;
+  const candidatas = [cae, numeroComprobante, id]
+    .map((k) => String(k || '').trim())
+    .filter(Boolean);
+  for (const k of candidatas) {
+    if (Array.isArray(mapa[k]) && mapa[k].length > 0) return mapa[k];
+  }
+  return null;
+}
+
+export function blobABase64(blob) {
+  return new Promise((resolve, reject) => {
+    if (!blob) {
+      resolve('');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('No se pudo convertir el PDF a Base64.'));
+    reader.onloadend = () => {
+      const res = String(reader.result || '');
+      const base64 = res.includes(',') ? res.split(',').pop().trim() : res.trim();
+      resolve(base64);
+    };
+    reader.readAsDataURL(blob);
+  });
+}

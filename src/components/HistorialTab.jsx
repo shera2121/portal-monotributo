@@ -7,6 +7,7 @@ import {
   Eye,
   FileDown,
   FileText,
+  RefreshCw,
   Search,
   Share2,
   X,
@@ -23,8 +24,9 @@ import {
   generarPdfComprobante,
   generarPdfConstancia
 } from '../utils/documentHelpers.js';
-import { leerDisenoCliente } from '../utils/marcaDiseno.js';
+import { leerDisenoCliente, leerItemsFacturaLocal } from '../utils/marcaDiseno.js';
 import { generarComprobantePDF } from '../utils/pdfComprobante.js';
+import LoadingOverlay from './LoadingOverlay.jsx';
 
 const FILTROS_TIPO_DOCUMENTO = ['Todos', 'VEP', 'Constancia', 'Factura / NC'];
 
@@ -50,6 +52,8 @@ export default function HistorialTab({
   solicitudesDocumentos = [],
   solapaInicial = 'compras',
   solapaNonce = 0,
+  actualizando = false,
+  onRefrescar,
   onToast
 }) {
   const [solapa, setSolapa] = useState(solapaInicial); // 'ventas' | 'compras' | 'documentos'
@@ -57,6 +61,7 @@ export default function HistorialTab({
   const [filtroTipoDoc, setFiltroTipoDoc] = useState('Todos');
   const [busqueda, setBusqueda] = useState('');
   const [visorItem, setVisorItem] = useState(null);
+  const [overlayMsg, setOverlayMsg] = useState('');
 
   useEffect(() => {
     if (solapaInicial) {
@@ -196,126 +201,176 @@ export default function HistorialTab({
     };
   };
 
-  const handleDescargarPdf = async (item) => {
-    const tipoSolapa = item._solapa || solapa;
-    if (tipoSolapa === 'ventas') {
-      try {
-        const diseno = leerDisenoCliente(cliente?.CUIT, cliente);
-        const { blob, filename } = await generarComprobantePDF({
-          tipo: 'FACTURA',
-          cliente,
-          receptor: {
-            nombre: item.receptorNombre || item.receptorTipo || 'Consumidor Final',
-            documento: item.receptorDocumento || ''
-          },
-          items: [
+  const generarPdfFacturaEstilizado = async (item) => {
+    const diseno = leerDisenoCliente(cliente?.CUIT, cliente);
+    const itemsGuardados =
+      Array.isArray(item.items) && item.items.length > 0
+        ? item.items
+        : leerItemsFacturaLocal(cliente?.CUIT, {
+            cae: item.cae,
+            numeroComprobante: item.numeroComprobante,
+            id: item.id
+          });
+
+    const itemsFinal =
+      itemsGuardados && itemsGuardados.length > 0
+        ? itemsGuardados
+        : [
             {
               descripcion: item.descripcion || item.tipoComprobante || 'Servicios profesionales',
               cantidad: 1,
               precioUnitario: Number(item.importe) || 0
             }
-          ],
-          observaciones: item.observacion || '',
-          arcaData: {
-            tipoComprobante: item.tipoComprobante || 'Factura C',
-            numeroComprobante: item.numeroComprobante || '0001-00000001',
-            fecha: item.fecha,
-            fechaDesde: item.fechaDesde || '',
-            fechaHasta: item.fechaHasta || '',
-            condicionVenta: item.condicionVenta || '',
-            cae: item.cae || '',
-            vtoCae: item.vtoCae || item.caeVto || ''
-          },
-          diseno
-        });
+          ];
+
+    return generarComprobantePDF({
+      tipo: 'FACTURA',
+      cliente,
+      receptor: {
+        nombre: item.receptorNombre || item.receptorTipo || 'Consumidor Final',
+        documento: item.receptorDocumento || ''
+      },
+      items: itemsFinal,
+      observaciones: item.observacion || '',
+      arcaData: {
+        tipoComprobante: item.tipoComprobante || 'Factura C',
+        numeroComprobante: item.numeroComprobante || '0001-00000001',
+        fecha: item.fecha,
+        fechaDesde: item.fechaDesde || '',
+        fechaHasta: item.fechaHasta || '',
+        condicionVenta: item.condicionVenta || '',
+        cae: item.cae || '',
+        vtoCae: item.vtoCae || item.caeVto || ''
+      },
+      diseno
+    });
+  };
+
+  const buscarVentaDesdeDocumento = (doc) => {
+    const texto = `${doc?.tipo || ''} ${doc?.detalle || ''} ${doc?.observaciones || ''}`;
+    const matchCae = texto.match(/\b(\d{14})\b/);
+    const matchNro = texto.match(/(\d{4,5}-\d{8})/);
+    const caeDoc = matchCae ? matchCae[1] : '';
+    const nroDoc = matchNro ? matchNro[1] : '';
+
+    const encontrada = ventas.find((v) => {
+      if (caeDoc && String(v.cae || '').trim() === caeDoc) return true;
+      if (nroDoc && String(v.numeroComprobante || '').includes(nroDoc)) return true;
+      return false;
+    });
+    if (encontrada) return encontrada;
+
+    const matchImp = texto.match(/\$\s*([\d.]+(?:,\d{1,2})?)/);
+    let importe = 0;
+    if (matchImp && matchImp[1]) {
+      const n = parseFloat(matchImp[1].replace(/\./g, '').replace(',', '.'));
+      if (!Number.isNaN(n)) importe = n;
+    }
+
+    return {
+      id: doc.id,
+      tipoComprobante: /cr[eé]dito|\bnc\b/i.test(texto) ? 'Nota de Crédito C' : 'Factura C',
+      numeroComprobante: nroDoc || '0001-00000001',
+      fecha: doc.fecha,
+      receptorNombre: 'Consumidor Final',
+      descripcion: limpiarFechasLargasEnTexto(doc.detalle || doc.tipo || 'Servicios'),
+      importe,
+      cae: caeDoc
+    };
+  };
+
+  const handleDescargarPdf = async (item) => {
+    const tipoSolapa = item._solapa || solapa;
+    setOverlayMsg('Generando comprobante PDF...');
+    try {
+      if (tipoSolapa === 'ventas') {
+        const { blob, filename } = await generarPdfFacturaEstilizado(item);
         descargarBlob(blob, filename);
         onToast('Factura PDF descargada con tu diseño de marca.');
         return;
-      } catch {
-        // Fallback al enlace externo o PDF liviano
       }
+      if (item.archivoUrl && item.archivoUrl.startsWith('http')) {
+        window.open(item.archivoUrl, '_blank', 'noopener,noreferrer');
+        return;
+      }
+      const blob = generarPdfComprobante(item, tipoSolapa, cliente);
+      const nombre = `${tipoSolapa === 'ventas' ? 'Venta' : 'Compra'}_${item.numeroComprobante || item.id}.pdf`.replace(/\s+/g, '_');
+      descargarBlob(blob, nombre);
+      onToast('PDF descargado.');
+    } catch (err) {
+      onToast(err?.message || 'No se pudo generar el PDF.', 'error');
+    } finally {
+      setOverlayMsg('');
     }
-    if (item.archivoUrl && item.archivoUrl.startsWith('http')) {
-      window.open(item.archivoUrl, '_blank', 'noopener,noreferrer');
-      return;
-    }
-    const blob = generarPdfComprobante(item, tipoSolapa, cliente);
-    const nombre = `${tipoSolapa === 'ventas' ? 'Venta' : 'Compra'}_${item.numeroComprobante || item.id}.pdf`.replace(/\s+/g, '_');
-    descargarBlob(blob, nombre);
-    onToast('PDF descargado.');
   };
 
   const handleCompartir = async (item) => {
     const tipoSolapa = item._solapa || solapa;
-    const titulo =
-      tipoSolapa === 'ventas'
-        ? `${item.tipoComprobante} ${item.numeroComprobante || ''}`.trim()
-        : `Comprobante ${item.proveedor}`;
-    const texto = `${titulo} • Fecha: ${formatFechaAR(item.fecha)} • Importe: ${formatARS(item.importe)}${
-      item.cae ? ` • CAE: ${item.cae}` : ''
-    }`;
+    setOverlayMsg('Generando comprobante PDF...');
+    try {
+      const titulo =
+        tipoSolapa === 'ventas'
+          ? `${item.tipoComprobante} ${item.numeroComprobante || ''}`.trim()
+          : `Comprobante ${item.proveedor}`;
+      const texto = `${titulo} • Fecha: ${formatFechaAR(item.fecha)} • Importe: ${formatARS(item.importe)}${
+        item.cae ? ` • CAE: ${item.cae}` : ''
+      }`;
 
-    let blob = null;
-    let nombreArchivo = `${titulo.replace(/[^a-zA-Z0-9-_]/g, '_')}.pdf`;
-    if (tipoSolapa === 'ventas') {
-      try {
-        const diseno = leerDisenoCliente(cliente?.CUIT, cliente);
-        const resPdf = await generarComprobantePDF({
-          tipo: 'FACTURA',
-          cliente,
-          receptor: {
-            nombre: item.receptorNombre || item.receptorTipo || 'Consumidor Final',
-            documento: item.receptorDocumento || ''
-          },
-          items: [
-            {
-              descripcion: item.descripcion || item.tipoComprobante || 'Servicios profesionales',
-              cantidad: 1,
-              precioUnitario: Number(item.importe) || 0
-            }
-          ],
-          observaciones: item.observacion || '',
-          arcaData: {
-            tipoComprobante: item.tipoComprobante || 'Factura C',
-            numeroComprobante: item.numeroComprobante || '0001-00000001',
-            fecha: item.fecha,
-            fechaDesde: item.fechaDesde || '',
-            fechaHasta: item.fechaHasta || '',
-            condicionVenta: item.condicionVenta || '',
-            cae: item.cae || '',
-            vtoCae: item.vtoCae || item.caeVto || ''
-          },
-          diseno
-        });
+      let blob = null;
+      let nombreArchivo = `${titulo.replace(/[^a-zA-Z0-9-_]/g, '_')}.pdf`;
+      if (tipoSolapa === 'ventas') {
+        const resPdf = await generarPdfFacturaEstilizado(item);
         blob = resPdf.blob;
         nombreArchivo = resPdf.filename;
-      } catch {
+      } else if (!(item.archivoUrl && item.archivoUrl.startsWith('http'))) {
         blob = generarPdfComprobante(item, tipoSolapa, cliente);
       }
-    } else if (!(item.archivoUrl && item.archivoUrl.startsWith('http'))) {
-      blob = generarPdfComprobante(item, tipoSolapa, cliente);
-    }
 
-    const res = await compartirDocumento({
-      titulo,
-      texto,
-      url:
-        tipoSolapa !== 'ventas' && item.archivoUrl && item.archivoUrl.startsWith('http')
-          ? item.archivoUrl
-          : undefined,
-      blob,
-      nombreArchivo
-    });
-    if (res.shared) {
-      onToast(
-        res.method === 'download-fallback'
-          ? 'Se descargó el PDF para compartir.'
-          : 'Comprobante listo para compartir.'
-      );
+      const res = await compartirDocumento({
+        titulo,
+        texto,
+        url:
+          tipoSolapa !== 'ventas' && item.archivoUrl && item.archivoUrl.startsWith('http')
+            ? item.archivoUrl
+            : undefined,
+        blob,
+        nombreArchivo
+      });
+      if (res.shared) {
+        onToast(
+          res.method === 'download-fallback'
+            ? 'Se descargó el PDF para compartir.'
+            : 'Comprobante listo para compartir.'
+        );
+      }
+    } catch (err) {
+      onToast(err?.message || 'No se pudo compartir el comprobante.', 'error');
+    } finally {
+      setOverlayMsg('');
     }
   };
 
-  const handleDescargarDocumentoEstudio = (doc) => {
+  const handleDescargarDocumentoEstudio = async (doc) => {
+    const esFacturaONc = /factura|nota\s*de\s*cr[eé]dito|nota_credito|\bnc\b/i.test(
+      `${doc?.tipo || ''} ${doc?.detalle || ''}`
+    );
+
+    // Nunca redirigir a Drive genérico para Facturas/NC: generar siempre con el diseño del cliente
+    if (esFacturaONc) {
+      setOverlayMsg('Generando comprobante PDF...');
+      try {
+        const ventaObj = buscarVentaDesdeDocumento(doc);
+        const { blob, filename } = await generarPdfFacturaEstilizado(ventaObj);
+        descargarBlob(blob, filename);
+        onToast('Factura PDF generada con tu diseño de marca.');
+      } catch (err) {
+        onToast(err?.message || 'No se pudo generar la factura en PDF.', 'error');
+      } finally {
+        setOverlayMsg('');
+      }
+      return;
+    }
+
     const linkFinal = doc?.urlDescarga || doc?.pdfUrl || doc?.urlVista;
     if (!linkFinal) return;
     if (linkFinal.includes('/demo-')) {
@@ -334,6 +389,36 @@ export default function HistorialTab({
   };
 
   const handleCompartirDocumentoEstudio = async (doc) => {
+    const esFacturaONc = /factura|nota\s*de\s*cr[eé]dito|nota_credito|\bnc\b/i.test(
+      `${doc?.tipo || ''} ${doc?.detalle || ''}`
+    );
+
+    if (esFacturaONc) {
+      setOverlayMsg('Generando comprobante PDF...');
+      try {
+        const ventaObj = buscarVentaDesdeDocumento(doc);
+        const { blob, filename } = await generarPdfFacturaEstilizado(ventaObj);
+        const res = await compartirDocumento({
+          titulo: `${ventaObj.tipoComprobante} ${ventaObj.numeroComprobante || ''}`.trim(),
+          texto: `${ventaObj.tipoComprobante} • Fecha: ${formatFechaAR(ventaObj.fecha)} • Importe: ${formatARS(ventaObj.importe)}`,
+          blob,
+          nombreArchivo: filename
+        });
+        if (res.shared) {
+          onToast(
+            res.method === 'download-fallback'
+              ? 'PDF descargado para compartir por WhatsApp.'
+              : 'Comprobante listo para compartir.'
+          );
+        }
+      } catch (err) {
+        onToast(err?.message || 'No se pudo compartir la factura.', 'error');
+      } finally {
+        setOverlayMsg('');
+      }
+      return;
+    }
+
     const linkCompartir = doc?.urlVista || doc?.pdfUrl || doc?.urlDescarga;
     if (!linkCompartir) return;
     const esDemoLink = linkCompartir.includes('/demo-');
@@ -363,13 +448,31 @@ export default function HistorialTab({
 
   return (
     <div className="space-y-4">
+      <LoadingOverlay
+        visible={Boolean(overlayMsg) || actualizando}
+        message={overlayMsg || 'Actualizando historial...'}
+      />
+
       {/* Cabecera + Solapas Internas */}
       <section className="bg-white rounded-3xl shadow-sm border border-slate-200/80 p-4 space-y-3.5">
-        <div>
-          <h2 className="text-lg font-black text-petroleo leading-tight">Historial y Documentos</h2>
-          <p className="text-xs text-slate-500">
-            Consultá tus ventas, compras y todos los PDFs enviados por el estudio.
-          </p>
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <h2 className="text-lg font-black text-petroleo leading-tight">Historial y Documentos</h2>
+            <p className="text-xs text-slate-500">
+              Consultá tus ventas, compras y todos los PDFs enviados por el estudio.
+            </p>
+          </div>
+          {onRefrescar && (
+            <button
+              type="button"
+              disabled={actualizando}
+              onClick={onRefrescar}
+              title="Actualizar historial"
+              className="p-2 rounded-xl bg-petroleo-50 hover:bg-petroleo-100 text-petroleo transition shrink-0"
+            >
+              <RefreshCw className={`w-4 h-4 ${actualizando ? 'animate-spin' : ''}`} />
+            </button>
+          )}
         </div>
 
         {/* 1. Tres solapas internas: Ventas | Compras y Gastos | Documentos */}

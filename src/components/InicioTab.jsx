@@ -47,6 +47,7 @@ import {
 } from '../utils/pushNotifications.js';
 import { BarComparativaChart, DoughnutMedidorIndividual } from './ChartsMonotributo.jsx';
 import InstallPwaBanner from './InstallPwaBanner.jsx';
+import LoadingOverlay from './LoadingOverlay.jsx';
 import NovedadesBanner from './NovedadesBanner.jsx';
 
 const IMPUESTOS_VEP = [
@@ -277,8 +278,17 @@ export default function InicioTab({
     return 'bg-petroleo-50 text-petroleo border-petroleo-100';
   };
 
+  const overlayInicioMsg = activandoPush
+    ? 'Activando notificaciones...'
+    : enviandoVep || enviandoConstancia
+      ? 'Enviando solicitud...'
+      : actualizando
+        ? 'Actualizando datos...'
+        : '';
+
   return (
     <div className="space-y-4">
+      <LoadingOverlay visible={Boolean(overlayInicioMsg)} message={overlayInicioMsg} />
       <InstallPwaBanner />
 
       {/* BANNER PARA ACTIVAR NOTIFICACIONES PUSH NATIVAS EN ESTE CELULAR (SOLO SI AÚN NO OTORGÓ PERMISO / NO SUSCRIPTO) */}

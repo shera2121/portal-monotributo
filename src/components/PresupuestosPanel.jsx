@@ -20,6 +20,7 @@ import {
   previsualizarSiguienteNumeroPresupuesto
 } from '../utils/marcaDiseno.js';
 import { generarComprobantePDF } from '../utils/pdfComprobante.js';
+import LoadingOverlay from './LoadingOverlay.jsx';
 
 function crearItemVacio() {
   return {
@@ -56,6 +57,7 @@ export default function PresupuestosPanel({
   );
   const [errorForm, setErrorForm] = useState('');
   const [generando, setGenerando] = useState(false);
+  const [overlayMsg, setOverlayMsg] = useState('');
   const [ultimoGenerado, setUltimoGenerado] = useState(null); // { presupuesto, blob, filename }
 
   const itemsCalculados = useMemo(
@@ -108,6 +110,7 @@ export default function PresupuestosPanel({
     }
 
     setGenerando(true);
+    setOverlayMsg('Generando presupuesto en PDF...');
     try {
       const numero = consumirSiguienteNumeroPresupuesto(cuitCliente);
       const diasVal = Math.max(1, parseInt(validezDias, 10) || 15);
@@ -168,6 +171,7 @@ export default function PresupuestosPanel({
       setErrorForm(err?.message || 'No se pudo generar el PDF del presupuesto.');
     } finally {
       setGenerando(false);
+      setOverlayMsg('');
     }
   };
 
@@ -188,16 +192,20 @@ export default function PresupuestosPanel({
   };
 
   const handleDescargarGuardado = async (pres) => {
+    setOverlayMsg('Generando presupuesto en PDF...');
     try {
       const { blob, filename } = await generarPdfDePresupuestoGuardado(pres);
       descargarBlob(blob, filename);
       onToast?.(`Presupuesto ${pres.numero} descargado.`);
     } catch (err) {
       onToast?.(err?.message || 'No se pudo generar el PDF.', 'error');
+    } finally {
+      setOverlayMsg('');
     }
   };
 
   const handleCompartirWhatsApp = async (pres, blobPreexistente = null, filenamePre = '') => {
+    setOverlayMsg('Preparando archivo para compartir...');
     try {
       let blob = blobPreexistente;
       let filename = filenamePre;
@@ -223,17 +231,24 @@ export default function PresupuestosPanel({
       }
     } catch (err) {
       onToast?.(err?.message || 'No se pudo compartir el presupuesto.', 'error');
+    } finally {
+      setOverlayMsg('');
     }
   };
 
   const handleEliminarGuardado = (id) => {
-    const nuevaLista = eliminarPresupuestoCliente(cuitCliente, id);
-    setPresupuestos(nuevaLista);
-    onToast?.('Presupuesto eliminado del historial local.');
+    setOverlayMsg('Eliminando pendiente...');
+    setTimeout(() => {
+      const nuevaLista = eliminarPresupuestoCliente(cuitCliente, id);
+      setPresupuestos(nuevaLista);
+      setOverlayMsg('');
+      onToast?.('Presupuesto eliminado del historial local.');
+    }, 220);
   };
 
   return (
     <div className="space-y-4">
+      <LoadingOverlay visible={Boolean(overlayMsg)} message={overlayMsg} />
       {/* Banner de presupuesto recién generado con acceso directo a Compartir por WhatsApp */}
       {ultimoGenerado && (
         <section className="bg-emerald-50 border-2 border-emerald-300 rounded-3xl p-4 space-y-3">

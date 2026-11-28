@@ -14,6 +14,7 @@ import {
   ESTILOS_PLANTILLA,
   redimensionarLogoCliente
 } from '../utils/marcaDiseno.js';
+import LoadingOverlay from './LoadingOverlay.jsx';
 
 function MiniPreviewComprobante({ diseno, cliente }) {
   const color = diseno.colorPrincipal || '#111827';
@@ -177,6 +178,7 @@ export default function MarcaDisenoModal({
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/65 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+      <LoadingOverlay visible={procesandoLogo} message="Procesando logotipo..." />
       <div className="bg-white w-full max-w-lg rounded-t-3xl sm:rounded-3xl shadow-2xl max-h-[92vh] overflow-y-auto">
         <div className="sticky top-0 z-20 bg-petroleo text-white px-5 py-4 flex items-center justify-between border-b-4 border-ladrillo">
           <div className="flex items-center gap-2.5">
