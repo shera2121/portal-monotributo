@@ -50,24 +50,32 @@ function resolverMetadatosArca(tipoComprobante = 'Factura C', arcaData = {}) {
   return { letra: 'C', codigo: '011', codigoNum: 11, titulo: 'FACTURA' };
 }
 
-function parsearPtoVtaYNro(numeroStr = '') {
+function parsearPtoVtaYNro(numeroStr = '', puntoVentaFallback = 1) {
+  const pvFallback = Math.max(1, Number(String(puntoVentaFallback || '1').replace(/\D/g, '')) || 1);
   const m = String(numeroStr || '').match(/(\d{1,5})\s*-\s*(\d{1,8})/);
   if (m) {
+    const pvNum = Number(m[1]) || pvFallback;
+    const nroNum = Number(m[2]) || 1;
     return {
-      ptoVta: Number(m[1]) || 1,
-      nroCmp: Number(m[2]) || 1,
-      formateado: `${String(m[1]).padStart(4, '0')}-${String(m[2]).padStart(8, '0')}`
+      ptoVta: pvNum,
+      nroCmp: nroNum,
+      formateado: `${String(pvNum).padStart(5, '0')}-${String(nroNum).padStart(8, '0')}`
     };
   }
   const soloDig = String(numeroStr || '').replace(/\D/g, '');
   if (soloDig) {
+    const nroNum = Number(soloDig) || 1;
     return {
-      ptoVta: 1,
-      nroCmp: Number(soloDig) || 1,
-      formateado: `0001-${soloDig.padStart(8, '0')}`
+      ptoVta: pvFallback,
+      nroCmp: nroNum,
+      formateado: `${String(pvFallback).padStart(5, '0')}-${String(nroNum).padStart(8, '0')}`
     };
   }
-  return { ptoVta: 1, nroCmp: 1, formateado: '0001-00000001' };
+  return {
+    ptoVta: pvFallback,
+    nroCmp: 1,
+    formateado: `${String(pvFallback).padStart(5, '0')}-00000001`
+  };
 }
 
 function codificarBase64Utf8(str) {
@@ -125,12 +133,24 @@ async function generarQrArcaDataUrl({
 function obtenerDimensionesLogo(dataUrl) {
   return new Promise((resolve) => {
     if (!dataUrl || typeof Image === 'undefined') {
-      resolve({ w: 1, h: 1 });
+      resolve(null);
       return;
     }
+    let resuelto = false;
+    const finalizar = (val) => {
+      if (resuelto) return;
+      resuelto = true;
+      clearTimeout(timer);
+      resolve(val);
+    };
+    const timer = setTimeout(() => finalizar(null), 2500);
     const img = new Image();
-    img.onload = () => resolve({ w: img.naturalWidth || 1, h: img.naturalHeight || 1 });
-    img.onerror = () => resolve({ w: 1, h: 1 });
+    img.onload = () => {
+      const w = img.naturalWidth || img.width || 0;
+      const h = img.naturalHeight || img.height || 0;
+      finalizar(w > 0 && h > 0 ? { w, h } : null);
+    };
+    img.onerror = () => finalizar(null);
     img.src = dataUrl;
   });
 }
@@ -283,25 +303,83 @@ export async function generarComprobantePDF({
   const metaArca = resolverMetadatosArca(arcaData?.tipoComprobante || 'Factura C', arcaData);
   const nroParseado = esPresupuesto
     ? { formateado: arcaData?.numeroComprobante || 'P-0001-00000001', ptoVta: 1, nroCmp: 1 }
-    : parsearPtoVtaYNro(arcaData?.numeroComprobante || '0001-00000001');
+    : parsearPtoVtaYNro(
+        arcaData?.numeroComprobante || '00001-00000001',
+        arcaData?.puntoVenta || cliente?.Punto_Venta || 1
+      );
+
+  // Pre-normalizar ítems y total antes de generar recursos asíncronos (QR de ARCA)
+  const itemsPreNorm = (Array.isArray(items) && items.length > 0 ? items : [
+    {
+      descripcion: arcaData?.descripcion || 'Servicios profesionales',
+      cantidad: 1,
+      precioUnitario: Number(arcaData?.importe) || 0
+    }
+  ]).map((it) => {
+    const cant = Math.max(0.01, Number(it.cantidad) || 1);
+    const pu = Math.max(0, Number(it.precioUnitario) || 0);
+    return {
+      descripcion: String(it.descripcion || 'Ítem').trim(),
+      cantidad: cant,
+      precioUnitario: pu,
+      subtotal: Math.round(cant * pu * 100) / 100
+    };
+  });
+  const totalPreCalculado = itemsPreNorm.reduce((acc, it) => acc + it.subtotal, 0);
+
+  // Pre-generar recursos asíncronos (dimensiones del logo y QR reglamentario ARCA) con tolerancia a fallos
+  let dimsLogo = null;
+  if (cfgDiseno.logoDataUrl && typeof cfgDiseno.logoDataUrl === 'string' && cfgDiseno.logoDataUrl.startsWith('data:image/')) {
+    try {
+      dimsLogo = await obtenerDimensionesLogo(cfgDiseno.logoDataUrl);
+    } catch {
+      dimsLogo = null;
+    }
+  }
+
+  let qrArcaDataUrl = null;
+  if (!esPresupuesto) {
+    try {
+      const recDocPre = String(receptor?.documento || receptor?.cuit || receptor?.receptorDocumento || '').trim();
+      const caePre = String(arcaData?.cae || '').trim();
+      const generatedQr = await generarQrArcaDataUrl({
+        fechaISO: fechaEmisionISO,
+        cuitEmisor: cliente?.CUIT,
+        ptoVta: nroParseado.ptoVta,
+        tipoCmp: metaArca.codigoNum,
+        nroCmp: nroParseado.nroCmp,
+        importe: totalPreCalculado,
+        receptorDoc: recDocPre,
+        cae: caePre
+      });
+      if (typeof generatedQr === 'string' && generatedQr.startsWith('data:image/')) {
+        qrArcaDataUrl = generatedQr;
+      }
+    } catch {
+      qrArcaDataUrl = null;
+    }
+  }
 
   const yHeaderTop = estilo === 'ondas' ? 24 : 15;
 
-  // 3. Bloque izquierdo: Logotipo + Datos del emisor
+  // 3. Bloque izquierdo: Logotipo + Datos del emisor (aislado en try/catch independiente)
   let yEmisor = yHeaderTop;
-  if (cfgDiseno.logoDataUrl && cfgDiseno.logoDataUrl.startsWith('data:image/')) {
+  if (cfgDiseno.logoDataUrl && dimsLogo && dimsLogo.w > 0 && dimsLogo.h > 0) {
     try {
-      const dims = await obtenerDimensionesLogo(cfgDiseno.logoDataUrl);
       const maxW = 38;
       const maxH = 18;
-      const scale = Math.min(maxW / dims.w, maxH / dims.h);
-      const drawW = Math.max(8, dims.w * scale);
-      const drawH = Math.max(6, dims.h * scale);
-      const fmt = cfgDiseno.logoDataUrl.includes('image/png') ? 'PNG' : 'JPEG';
+      const scale = Math.min(maxW / dimsLogo.w, maxH / dimsLogo.h);
+      const drawW = Math.max(8, dimsLogo.w * scale);
+      const drawH = Math.max(6, dimsLogo.h * scale);
+      const fmt = cfgDiseno.logoDataUrl.includes('image/png')
+        ? 'PNG'
+        : cfgDiseno.logoDataUrl.includes('image/webp')
+          ? 'WEBP'
+          : 'JPEG';
       doc.addImage(cfgDiseno.logoDataUrl, fmt, M, yEmisor, drawW, drawH, undefined, 'FAST');
       yEmisor += drawH + 3.5;
     } catch {
-      // Continuar sin logo si el dataUrl falla
+      // Continuar sin logo si el formato/tamaño falla al incrustar en jsPDF
     }
   }
 
@@ -442,7 +520,7 @@ export async function generarComprobantePDF({
     doc.text('Documento no válido como factura', rightX + rightW / 2, yDerecha + 3.2, { align: 'center' });
     yDerecha += 9;
   } else {
-    doc.text(`Punto de Venta: ${String(nroParseado.ptoVta).padStart(4, '0')}`, rightX, yDerecha);
+    doc.text(`Punto de Venta: ${String(nroParseado.ptoVta).padStart(5, '0')}`, rightX, yDerecha);
     yDerecha += 4.3;
     if (arcaData?.condicionVenta) {
       doc.text(`Condición de venta: ${arcaData.condicionVenta}`, rightX, yDerecha);
@@ -507,22 +585,7 @@ export async function generarComprobantePDF({
   cursorY += recBoxH + 6;
 
   // 7. Tabla de Ítems
-  const itemsNorm = (Array.isArray(items) && items.length > 0 ? items : [
-    {
-      descripcion: arcaData?.descripcion || 'Servicios profesionales',
-      cantidad: 1,
-      precioUnitario: Number(arcaData?.importe) || 0
-    }
-  ]).map((it) => {
-    const cant = Math.max(0.01, Number(it.cantidad) || 1);
-    const pu = Math.max(0, Number(it.precioUnitario) || 0);
-    return {
-      descripcion: String(it.descripcion || 'Ítem').trim(),
-      cantidad: cant,
-      precioUnitario: pu,
-      subtotal: Math.round(cant * pu * 100) / 100
-    };
-  });
+  const itemsNorm = itemsPreNorm;
 
   const colDescX = M + 3;
   const colCantX = 128;
@@ -649,20 +712,23 @@ export async function generarComprobantePDF({
     const caeValor = String(arcaData?.cae || 'Pendiente de autorización').trim();
     const vtoCaeValor = arcaData?.vtoCae ? formatFechaAR(arcaData.vtoCae) : '-';
 
-    try {
-      const qrDataUrl = await generarQrArcaDataUrl({
-        fechaISO: fechaEmisionISO,
-        cuitEmisor: cliente?.CUIT,
-        ptoVta: nroParseado.ptoVta,
-        tipoCmp: metaArca.codigoNum,
-        nroCmp: nroParseado.nroCmp,
-        importe: totalGeneral,
-        receptorDoc: recDoc,
-        cae: caeValor
-      });
-      doc.addImage(qrDataUrl, 'PNG', M + 3.5, yArca + 3, 30, 30, undefined, 'FAST');
-    } catch {
-      // Si falla generación QR no romper el PDF
+    let qrDibujado = false;
+    if (qrArcaDataUrl) {
+      try {
+        doc.addImage(qrArcaDataUrl, 'PNG', M + 3.5, yArca + 3, 30, 30, undefined, 'FAST');
+        qrDibujado = true;
+      } catch {
+        qrDibujado = false;
+      }
+    }
+    if (!qrDibujado) {
+      doc.setFillColor(255, 255, 255);
+      doc.setDrawColor(203, 213, 225);
+      doc.roundedRect(M + 3.5, yArca + 3, 30, 30, 1.5, 1.5, 'FD');
+      doc.setTextColor(100, 116, 139);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7);
+      doc.text('QR ARCA', M + 18.5, yArca + 19, { align: 'center' });
     }
 
     const xInfoArca = M + 38;
@@ -703,9 +769,16 @@ export async function generarComprobantePDF({
   dibujarDecoracionInferior(doc, estilo, rgb, rgbSoft, rgbMid);
 
   const blob = doc.output('blob');
-  const prefijo = esPresupuesto ? 'Presupuesto' : metaArca.titulo.replace(/\s+/g, '_');
   const numLimpio = nroParseado.formateado.replace(/[^a-zA-Z0-9-]/g, '');
-  const filename = `${prefijo}_${numLimpio}.pdf`;
+  let filename;
+  if (esPresupuesto) {
+    filename = `Presupuesto_${numLimpio}.pdf`;
+  } else {
+    const tipoArchivo = metaArca.titulo.includes('CR')
+      ? `Nota_de_Credito_${metaArca.letra}`
+      : `Factura_${metaArca.letra}`;
+    filename = `${tipoArchivo}_${numLimpio}_Diseñada.pdf`;
+  }
 
   return { blob, filename, doc, total: totalGeneral };
 }

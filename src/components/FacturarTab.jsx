@@ -48,16 +48,6 @@ const CONDICIONES_VENTA = [
   'Cuenta Corriente'
 ];
 
-function obtenerUrlPdfVenta(v = {}) {
-  const directa = String(
-    v.pdfUrl || v.urlPdf || v.enlacePdf || v.linkPdf || v.archivoUrl || v.url || ''
-  ).trim();
-  if (directa && /^https?:\/\//i.test(directa)) return directa;
-  const obs = String(v.observaciones || v.Observaciones || v.observacion || '');
-  const match = obs.match(/https?:\/\/[^\s"'<>]+/i);
-  return match ? match[0].replace(/[.,;)\]]+$/, '') : '';
-}
-
 export default function FacturarTab({
   cliente = null,
   ventas = [],
@@ -102,6 +92,7 @@ export default function FacturarTab({
   const [avisoPresupuestoConvertido, setAvisoPresupuestoConvertido] = useState('');
   const [ultimaFacturaEmitida, setUltimaFacturaEmitida] = useState(null);
   const [overlayMsg, setOverlayMsg] = useState('');
+  const [errorPdf, setErrorPdf] = useState('');
   const [errorForm, setErrorForm] = useState('');
   const [avisoVoz, setAvisoVoz] = useState('');
   const [modalConfirmacion, setModalConfirmacion] = useState(false);
@@ -262,7 +253,8 @@ export default function FacturarTab({
       observaciones: v.observacion || '',
       arcaData: {
         tipoComprobante: v.tipoComprobante || 'Factura C',
-        numeroComprobante: v.numeroComprobante || '0001-00000001',
+        numeroComprobante: v.numeroComprobante || '00001-00000001',
+        puntoVenta: v.puntoVenta || cliente?.Punto_Venta || 1,
         fecha: v.fecha || getHoyISO(),
         fechaDesde: v.fechaDesde || '',
         fechaHasta: v.fechaHasta || '',
@@ -275,19 +267,23 @@ export default function FacturarTab({
   };
 
   const handleVerDescargarPdfVenta = async (v) => {
+    setErrorPdf('');
     setOverlayMsg('Generando factura con tu diseño...');
     try {
       const { blob, filename } = await generarPdfBrandedFactura(v);
       descargarBlob(blob, filename);
-      onToast?.('Factura PDF generada con tu diseño de marca.');
+      onToast?.(`Factura descargada: ${filename}`);
     } catch (err) {
-      onToast?.(err?.message || 'No se pudo generar el PDF de la factura.', 'error');
+      const msg = err?.message || String(err) || 'Error desconocido al generar el PDF.';
+      setErrorPdf(`No se pudo generar el PDF diseñado: ${msg}`);
+      onToast?.(`Error PDF: ${msg}`, 'error');
     } finally {
       setOverlayMsg('');
     }
   };
 
   const handleCompartirPdfVenta = async (v, blobPre = null, filenamePre = '') => {
+    setErrorPdf('');
     setOverlayMsg('Generando factura con tu diseño...');
     try {
       let blob = blobPre;
@@ -304,17 +300,19 @@ export default function FacturarTab({
         titulo,
         texto,
         blob,
-        nombreArchivo: filename || `${titulo.replace(/[^a-zA-Z0-9-_]/g, '_')}.pdf`
+        nombreArchivo: filename || `${titulo.replace(/[^a-zA-Z0-9-_]/g, '_')}_Diseñada.pdf`
       });
       if (res.shared) {
         onToast?.(
           res.method === 'download-fallback'
-            ? 'PDF descargado para compartir por WhatsApp.'
+            ? `PDF descargado para compartir: ${filename}`
             : 'Comprobante listo para compartir.'
         );
       }
     } catch (err) {
-      onToast?.(err?.message || 'No se pudo compartir la factura en PDF.', 'error');
+      const msg = err?.message || String(err) || 'Error desconocido al compartir el PDF.';
+      setErrorPdf(`No se pudo generar o compartir el PDF diseñado: ${msg}`);
+      onToast?.(`Error PDF: ${msg}`, 'error');
     } finally {
       setOverlayMsg('');
     }
@@ -362,6 +360,7 @@ export default function FacturarTab({
       }
     }
 
+    setErrorPdf('');
     setEnviando(true);
     setOverlayMsg(esModoAutomatico ? 'Autorizando factura en ARCA...' : 'Enviando solicitud...');
     try {
@@ -435,7 +434,8 @@ export default function FacturarTab({
         const ventaEmitida = {
           id: res?.item?.id || `FAC-${Date.now()}`,
           tipoComprobante,
-          numeroComprobante: nroEmitido || '0001-00000001',
+          numeroComprobante: nroEmitido || String(res?.nroComprobante || '00001-00000001'),
+          puntoVenta: ptoVtaEmitido,
           fecha,
           fechaDesde: concepto === 'Servicios' ? fechaDesde : '',
           fechaHasta: concepto === 'Servicios' ? fechaHasta : '',
@@ -451,25 +451,31 @@ export default function FacturarTab({
         };
 
         setOverlayMsg('Generando factura con tu diseño...');
-        const { blob, filename } = await generarPdfBrandedFactura(ventaEmitida, itemsParaEmitir);
-        descargarBlob(blob, filename);
-        setUltimaFacturaEmitida({ venta: ventaEmitida, blob, filename });
+        try {
+          const { blob, filename } = await generarPdfBrandedFactura(ventaEmitida, itemsParaEmitir);
+          descargarBlob(blob, filename);
+          setUltimaFacturaEmitida({ venta: ventaEmitida, blob, filename });
 
-        // Respaldar el PDF estilizado en Base64 en Google Drive del cliente
-        if (onGuardarPdfEstilizado) {
-          setOverlayMsg('Guardando comprobante en Drive...');
-          try {
-            const pdfBase64 = await blobABase64(blob);
-            await onGuardarPdfEstilizado({
-              puntoVenta: ptoVtaEmitido,
-              numeroComprobante: ventaEmitida.numeroComprobante,
-              cae: caeEmitido,
-              pdfBase64,
-              fileName: filename
-            });
-          } catch {
-            // No bloquear la entrega del PDF local si el respaldo en Drive falla
+          // Respaldar el PDF estilizado en Base64 en Google Drive del cliente
+          if (onGuardarPdfEstilizado) {
+            setOverlayMsg('Guardando comprobante en Drive...');
+            try {
+              const pdfBase64 = await blobABase64(blob);
+              await onGuardarPdfEstilizado({
+                puntoVenta: ptoVtaEmitido,
+                numeroComprobante: ventaEmitida.numeroComprobante,
+                cae: caeEmitido,
+                pdfBase64,
+                fileName: filename
+              });
+            } catch {
+              // No bloquear la entrega del PDF local si el respaldo en Drive falla
+            }
           }
+        } catch (errPdf) {
+          const msgPdf = errPdf?.message || String(errPdf) || 'Error desconocido al armar el PDF.';
+          setErrorPdf(`Factura autorizada (CAE ${caeEmitido}), pero falló la generación del PDF diseñado: ${msgPdf}`);
+          onToast?.(`Error al generar PDF diseñado: ${msgPdf}`, 'error');
         }
       }
 
@@ -575,6 +581,23 @@ export default function FacturarTab({
                 </span>
               )}
             </div>
+
+            {errorPdf && (
+              <div className="p-3.5 rounded-2xl bg-red-50 border-2 border-red-300 text-xs font-bold text-red-900 flex items-start justify-between gap-2">
+                <div className="flex items-start gap-2 min-w-0">
+                  <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                  <span className="break-words">{errorPdf}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setErrorPdf('')}
+                  className="text-red-700 hover:text-red-950 shrink-0"
+                  aria-label="Cerrar error de PDF"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            )}
 
             {ultimaFacturaEmitida && (
               <div className="p-3.5 rounded-2xl bg-emerald-50 border-2 border-emerald-300 space-y-2.5">

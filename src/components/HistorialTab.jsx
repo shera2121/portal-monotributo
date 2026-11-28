@@ -30,6 +30,27 @@ import LoadingOverlay from './LoadingOverlay.jsx';
 
 const FILTROS_TIPO_DOCUMENTO = ['Todos', 'VEP', 'Constancia', 'Factura / NC'];
 
+function esDocumentoFacturaONc(doc) {
+  if (!doc || typeof doc !== 'object') return false;
+  const tipoBase = `${doc.tipo || ''} ${doc.impuesto || ''}`.toLowerCase();
+  if (/\bvep\b|constancia|inscripci[oó]n/.test(tipoBase)) {
+    return false;
+  }
+  const texto = [
+    doc.tipo,
+    doc.impuesto,
+    doc.detalle,
+    doc.observaciones,
+    doc.observacionesLimpias,
+    doc.tipoComprobante
+  ]
+    .filter(Boolean)
+    .join(' ');
+  return /factura|nota\s*de\s*cr[eé]dito|nota_credito|\bnc\b|\bfact\.\s*n|comprobante\s*[abc]\b|\bcae\s*:/i.test(
+    texto
+  );
+}
+
 function coincideFiltroTipoDocumento(doc, filtro) {
   if (filtro === 'Todos') return true;
   const textoTipo = `${doc?.tipo || ''} ${doc?.impuesto || ''} ${doc?.detalle || ''}`.toLowerCase();
@@ -40,7 +61,7 @@ function coincideFiltroTipoDocumento(doc, filtro) {
     return /constancia|inscripci/.test(textoTipo);
   }
   if (filtro === 'Factura / NC') {
-    return /factura|nota\s*de\s*cr[eé]dito|nota_credito|\bnc\b|comprobante\s*c/.test(textoTipo);
+    return esDocumentoFacturaONc(doc);
   }
   return true;
 }
@@ -62,6 +83,7 @@ export default function HistorialTab({
   const [busqueda, setBusqueda] = useState('');
   const [visorItem, setVisorItem] = useState(null);
   const [overlayMsg, setOverlayMsg] = useState('');
+  const [errorPdf, setErrorPdf] = useState('');
 
   useEffect(() => {
     if (solapaInicial) {
@@ -136,8 +158,14 @@ export default function HistorialTab({
     () =>
       documentosFiltrados.filter((doc) => {
         const estLower = String(doc.estado || '').toLowerCase();
+        const esEnviadoDoc =
+          estLower.includes('enviad') ||
+          estLower.includes('emitid') ||
+          estLower.includes('cae') ||
+          estLower.includes('listo');
         const tieneLink = Boolean(doc.urlDescarga || doc.pdfUrl || doc.urlVista);
-        return tieneLink && !estLower.includes('rechaz') && !estLower.includes('cancel');
+        const esFac = esDocumentoFacturaONc(doc);
+        return (tieneLink || (esFac && esEnviadoDoc)) && !estLower.includes('rechaz') && !estLower.includes('cancel');
       }).length,
     [documentosFiltrados]
   );
@@ -234,7 +262,8 @@ export default function HistorialTab({
       observaciones: item.observacion || '',
       arcaData: {
         tipoComprobante: item.tipoComprobante || 'Factura C',
-        numeroComprobante: item.numeroComprobante || '0001-00000001',
+        numeroComprobante: item.numeroComprobante || '00001-00000001',
+        puntoVenta: item.puntoVenta || cliente?.Punto_Venta || 1,
         fecha: item.fecha,
         fechaDesde: item.fechaDesde || '',
         fechaHasta: item.fechaHasta || '',
@@ -247,7 +276,7 @@ export default function HistorialTab({
   };
 
   const buscarVentaDesdeDocumento = (doc) => {
-    const texto = `${doc?.tipo || ''} ${doc?.detalle || ''} ${doc?.observaciones || ''}`;
+    const texto = `${doc?.tipo || ''} ${doc?.impuesto || ''} ${doc?.detalle || ''} ${doc?.observaciones || ''}`;
     const matchCae = texto.match(/\b(\d{14})\b/);
     const matchNro = texto.match(/(\d{4,5}-\d{8})/);
     const caeDoc = matchCae ? matchCae[1] : '';
@@ -270,7 +299,8 @@ export default function HistorialTab({
     return {
       id: doc.id,
       tipoComprobante: /cr[eé]dito|\bnc\b/i.test(texto) ? 'Nota de Crédito C' : 'Factura C',
-      numeroComprobante: nroDoc || '0001-00000001',
+      numeroComprobante: nroDoc || '00001-00000001',
+      puntoVenta: cliente?.Punto_Venta || 1,
       fecha: doc.fecha,
       receptorNombre: 'Consumidor Final',
       descripcion: limpiarFechasLargasEnTexto(doc.detalle || doc.tipo || 'Servicios'),
@@ -281,12 +311,16 @@ export default function HistorialTab({
 
   const handleDescargarPdf = async (item) => {
     const tipoSolapa = item._solapa || solapa;
+    const esVentaOFactura =
+      tipoSolapa === 'ventas' || (tipoSolapa !== 'compras' && esDocumentoFacturaONc(item));
+
+    setErrorPdf('');
     setOverlayMsg('Generando comprobante PDF...');
     try {
-      if (tipoSolapa === 'ventas') {
+      if (esVentaOFactura) {
         const { blob, filename } = await generarPdfFacturaEstilizado(item);
         descargarBlob(blob, filename);
-        onToast('Factura PDF descargada con tu diseño de marca.');
+        onToast(`Factura descargada: ${filename}`);
         return;
       }
       if (item.archivoUrl && item.archivoUrl.startsWith('http')) {
@@ -294,11 +328,13 @@ export default function HistorialTab({
         return;
       }
       const blob = generarPdfComprobante(item, tipoSolapa, cliente);
-      const nombre = `${tipoSolapa === 'ventas' ? 'Venta' : 'Compra'}_${item.numeroComprobante || item.id}.pdf`.replace(/\s+/g, '_');
+      const nombre = `Compra_${item.numeroComprobante || item.id}.pdf`.replace(/\s+/g, '_');
       descargarBlob(blob, nombre);
       onToast('PDF descargado.');
     } catch (err) {
-      onToast(err?.message || 'No se pudo generar el PDF.', 'error');
+      const msg = err?.message || String(err) || 'Error desconocido al generar el PDF.';
+      setErrorPdf(`No se pudo generar el PDF diseñado: ${msg}`);
+      onToast(`Error PDF: ${msg}`, 'error');
     } finally {
       setOverlayMsg('');
     }
@@ -306,19 +342,22 @@ export default function HistorialTab({
 
   const handleCompartir = async (item) => {
     const tipoSolapa = item._solapa || solapa;
+    const esVentaOFactura =
+      tipoSolapa === 'ventas' || (tipoSolapa !== 'compras' && esDocumentoFacturaONc(item));
+
+    setErrorPdf('');
     setOverlayMsg('Generando comprobante PDF...');
     try {
-      const titulo =
-        tipoSolapa === 'ventas'
-          ? `${item.tipoComprobante} ${item.numeroComprobante || ''}`.trim()
-          : `Comprobante ${item.proveedor}`;
+      const titulo = esVentaOFactura
+        ? `${item.tipoComprobante || 'Factura C'} ${item.numeroComprobante || ''}`.trim()
+        : `Comprobante ${item.proveedor}`;
       const texto = `${titulo} • Fecha: ${formatFechaAR(item.fecha)} • Importe: ${formatARS(item.importe)}${
         item.cae ? ` • CAE: ${item.cae}` : ''
       }`;
 
       let blob = null;
       let nombreArchivo = `${titulo.replace(/[^a-zA-Z0-9-_]/g, '_')}.pdf`;
-      if (tipoSolapa === 'ventas') {
+      if (esVentaOFactura) {
         const resPdf = await generarPdfFacturaEstilizado(item);
         blob = resPdf.blob;
         nombreArchivo = resPdf.filename;
@@ -330,7 +369,7 @@ export default function HistorialTab({
         titulo,
         texto,
         url:
-          tipoSolapa !== 'ventas' && item.archivoUrl && item.archivoUrl.startsWith('http')
+          !esVentaOFactura && item.archivoUrl && item.archivoUrl.startsWith('http')
             ? item.archivoUrl
             : undefined,
         blob,
@@ -339,32 +378,33 @@ export default function HistorialTab({
       if (res.shared) {
         onToast(
           res.method === 'download-fallback'
-            ? 'Se descargó el PDF para compartir.'
+            ? `PDF descargado para compartir: ${nombreArchivo}`
             : 'Comprobante listo para compartir.'
         );
       }
     } catch (err) {
-      onToast(err?.message || 'No se pudo compartir el comprobante.', 'error');
+      const msg = err?.message || String(err) || 'Error desconocido al compartir el PDF.';
+      setErrorPdf(`No se pudo generar o compartir el PDF diseñado: ${msg}`);
+      onToast(`Error PDF: ${msg}`, 'error');
     } finally {
       setOverlayMsg('');
     }
   };
 
   const handleDescargarDocumentoEstudio = async (doc) => {
-    const esFacturaONc = /factura|nota\s*de\s*cr[eé]dito|nota_credito|\bnc\b/i.test(
-      `${doc?.tipo || ''} ${doc?.detalle || ''}`
-    );
-
-    // Nunca redirigir a Drive genérico para Facturas/NC: generar siempre con el diseño del cliente
-    if (esFacturaONc) {
+    // Nunca redirigir a Drive plano para Facturas/NC: generar siempre con el diseño del cliente
+    if (esDocumentoFacturaONc(doc)) {
+      setErrorPdf('');
       setOverlayMsg('Generando comprobante PDF...');
       try {
         const ventaObj = buscarVentaDesdeDocumento(doc);
         const { blob, filename } = await generarPdfFacturaEstilizado(ventaObj);
         descargarBlob(blob, filename);
-        onToast('Factura PDF generada con tu diseño de marca.');
+        onToast(`Factura descargada: ${filename}`);
       } catch (err) {
-        onToast(err?.message || 'No se pudo generar la factura en PDF.', 'error');
+        const msg = err?.message || String(err) || 'Error desconocido al generar el PDF.';
+        setErrorPdf(`No se pudo generar el PDF diseñado de la factura: ${msg}`);
+        onToast(`Error PDF: ${msg}`, 'error');
       } finally {
         setOverlayMsg('');
       }
@@ -389,11 +429,8 @@ export default function HistorialTab({
   };
 
   const handleCompartirDocumentoEstudio = async (doc) => {
-    const esFacturaONc = /factura|nota\s*de\s*cr[eé]dito|nota_credito|\bnc\b/i.test(
-      `${doc?.tipo || ''} ${doc?.detalle || ''}`
-    );
-
-    if (esFacturaONc) {
+    if (esDocumentoFacturaONc(doc)) {
+      setErrorPdf('');
       setOverlayMsg('Generando comprobante PDF...');
       try {
         const ventaObj = buscarVentaDesdeDocumento(doc);
@@ -407,12 +444,14 @@ export default function HistorialTab({
         if (res.shared) {
           onToast(
             res.method === 'download-fallback'
-              ? 'PDF descargado para compartir por WhatsApp.'
+              ? `PDF descargado para compartir: ${filename}`
               : 'Comprobante listo para compartir.'
           );
         }
       } catch (err) {
-        onToast(err?.message || 'No se pudo compartir la factura.', 'error');
+        const msg = err?.message || String(err) || 'Error desconocido al compartir el PDF.';
+        setErrorPdf(`No se pudo generar o compartir el PDF diseñado: ${msg}`);
+        onToast(`Error PDF: ${msg}`, 'error');
       } finally {
         setOverlayMsg('');
       }
@@ -452,6 +491,23 @@ export default function HistorialTab({
         visible={Boolean(overlayMsg) || actualizando}
         message={overlayMsg || 'Actualizando historial...'}
       />
+
+      {errorPdf && (
+        <div className="p-3.5 rounded-2xl bg-red-50 border-2 border-red-300 text-xs font-bold text-red-900 flex items-start justify-between gap-2">
+          <div className="flex items-start gap-2 min-w-0">
+            <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+            <span className="break-words">{errorPdf}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setErrorPdf('')}
+            className="text-red-700 hover:text-red-950 shrink-0"
+            aria-label="Cerrar error de PDF"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       {/* Cabecera + Solapas Internas */}
       <section className="bg-white rounded-3xl shadow-sm border border-slate-200/80 p-4 space-y-3.5">
@@ -646,7 +702,8 @@ export default function HistorialTab({
                 estLower.includes('observ') ||
                 estLower.includes('cancel');
               const tieneLinkPdf = Boolean(doc.urlDescarga || doc.pdfUrl || doc.urlVista);
-              const tienePdfListo = tieneLinkPdf && !esError;
+              const esFacturaDoc = esDocumentoFacturaONc(doc);
+              const tienePdfListo = (tieneLinkPdf || (esFacturaDoc && esEnviado)) && !esError;
 
               const badgeCls = esEnviado
                 ? 'bg-emerald-100 text-emerald-900 border-emerald-200'
