@@ -27,6 +27,7 @@ import { verificarBiometriaParaEmision } from '../utils/biometricAuth.js';
 import { compartirDocumento, descargarBlob } from '../utils/documentHelpers.js';
 import {
   cleanCUIT,
+  extraerVtoCae,
   formatARS,
   formatCUIT,
   formatFechaAR,
@@ -191,13 +192,16 @@ export default function FacturarTab({
           mensaje: `Padrón ARCA verificado: ${res.razonSocial || formatCUIT(digitos)} — ${res.condicionIvaDescripcion}.`
         });
       } else {
+        // Nunca pisar el CUIT (docTipo = 80) ni forzar Consumidor Final si el padrón no responde
         setMostrarFallbackCondicion(true);
+        setCondicionIvaReceptorId((prev) => prev || null);
+        setCondicionIvaDescripcion((prev) => prev || '');
         setEstadoPadron({
           origen: 'fallback',
           cuit: digitos,
           mensaje:
             res?.error ||
-            'El padrón no devolvió la condición frente al IVA. Seleccionala manualmente debajo.'
+            'No se encontró en padrón automático; completá razón social y condición frente al IVA manualmente.'
         });
       }
     }, 350);
@@ -409,22 +413,56 @@ export default function FacturarTab({
             }
           ];
 
+    const docDigGuardado = String(
+      v.receptorDocumento ||
+        (v.docNro > 0 ? v.docNro : '') ||
+        metaGuardada?.receptorDocumento ||
+        (metaGuardada?.docNro > 0 ? metaGuardada.docNro : '') ||
+        ''
+    ).replace(/\D/g, '');
+
+    const docTipoFinal =
+      Number(v.docTipo || metaGuardada?.docTipo) ||
+      (docDigGuardado.length === 11
+        ? 80
+        : docDigGuardado.length >= 7 && docDigGuardado.length <= 8
+          ? 96
+          : 99);
+    const docNroFinal =
+      docTipoFinal === 99
+        ? 0
+        : Number(docDigGuardado || v.docNro || metaGuardada?.docNro || 0);
+
+    const nombreCandidato = String(v.receptorNombre || '').trim();
+    const nombreFinal =
+      nombreCandidato && !(docTipoFinal === 80 && /^consumidor final$/i.test(nombreCandidato))
+        ? nombreCandidato
+        : metaGuardada?.receptorNombre ||
+          (docTipoFinal === 80 && docDigGuardado
+            ? `CUIT ${formatCUIT(docDigGuardado)}`
+            : v.receptorTipo || 'Consumidor Final');
+
     const condIvaDescFinal =
+      v.condicionIvaTexto ||
       v.condicionIvaDescripcion ||
       v.condicionIva ||
       metaGuardada?.condicionIvaDescripcion ||
-      (String(v.receptorDocumento || '').replace(/\D/g, '').length === 11
-        ? 'Responsable Monotributo'
-        : 'Consumidor Final');
+      (docTipoFinal === 80 ? 'Responsable Monotributo' : 'Consumidor Final');
     const condIvaIdFinal =
-      v.condicionIvaReceptorId || metaGuardada?.condicionIvaReceptorId || null;
+      v.condicionIvaReceptorId || metaGuardada?.condicionIvaReceptorId || (docTipoFinal === 99 ? 5 : null);
+
+    const conceptoFinal = v.concepto || metaGuardada?.concepto || 'Servicios';
+    const conceptoCodigoFinal =
+      Number(v.conceptoCodigo || metaGuardada?.conceptoCodigo) ||
+      (conceptoFinal === 'Productos' ? 1 : 2);
+    const vtoCaeFinal = extraerVtoCae(v) || extraerVtoCae(metaGuardada) || '';
 
     return generarComprobantePDF({
       tipo: 'FACTURA',
       cliente,
       receptor: {
-        nombre: v.receptorNombre || v.receptorTipo || 'Consumidor Final',
-        documento: v.receptorDocumento || '',
+        nombre: nombreFinal,
+        documento: docNroFinal > 0 ? String(docNroFinal) : '',
         domicilio: v.receptorDomicilio || metaGuardada?.receptorDomicilio || '',
         condicionIva: condIvaDescFinal,
         condicionIvaReceptorId: condIvaIdFinal
@@ -437,15 +475,19 @@ export default function FacturarTab({
         numeroComprobante: v.numeroComprobante || '00001-00000001',
         puntoVenta: v.puntoVenta || cliente?.Punto_Venta || 1,
         fecha: v.fecha || getHoyISO(),
-        fechaDesde: v.fechaDesde || '',
-        fechaHasta: v.fechaHasta || '',
-        condicionVenta: v.condicionVenta || '',
+        concepto: conceptoFinal,
+        conceptoCodigo: conceptoCodigoFinal,
+        fechaDesde: v.fechaDesde || metaGuardada?.fechaDesde || '',
+        fechaHasta: v.fechaHasta || metaGuardada?.fechaHasta || '',
+        condicionVenta: v.condicionVenta || metaGuardada?.condicionVenta || '',
         condicionIvaReceptorId: condIvaIdFinal,
+        condicionIvaTexto: condIvaDescFinal,
         condicionIvaDescripcion: condIvaDescFinal,
-        docTipo: v.docTipo ?? metaGuardada?.docTipo ?? null,
-        docNro: v.docNro ?? metaGuardada?.docNro ?? null,
-        cae: v.cae || '',
-        vtoCae: v.vtoCae || v.caeVto || ''
+        docTipo: docTipoFinal,
+        docNro: docNroFinal,
+        cae: v.cae || metaGuardada?.cae || '',
+        vtoCae: vtoCaeFinal,
+        caeVto: vtoCaeFinal
       },
       diseno: disenoActual
     });
@@ -578,24 +620,31 @@ export default function FacturarTab({
       const docLimpioEnvio = preVal.docNro > 0 ? String(preVal.docNro) : '';
       const receptorNombreFinal =
         receptorNombre.trim() ||
-        (receptorTipo === 'CUIT / DNI específico'
-          ? docLimpioEnvio || 'Receptor'
-          : 'Consumidor Final');
+        (preVal.docTipo === 80 && docLimpioEnvio
+          ? `CUIT ${formatCUIT(docLimpioEnvio)}`
+          : preVal.docTipo === 96 && docLimpioEnvio
+            ? `DNI ${docLimpioEnvio}`
+            : 'Consumidor Final');
       const receptorDomicilioFinal = receptorDomicilio.trim();
+      const conceptoCodigoFinal = concepto === 'Productos' ? 1 : 2;
+      const fechaDesdeFinal = conceptoCodigoFinal === 2 ? fechaDesde : '';
+      const fechaHastaFinal = conceptoCodigoFinal === 2 ? fechaHasta : '';
 
       const res = await onSolicitarFactura({
         tipoComprobante: preVal.tipoComprobante,
         cbteTipo: preVal.cbteTipo,
         facturaAsociada: preVal.cbteTipo === 13 ? facturaAsociada.trim() : '',
         concepto,
+        conceptoCodigo: conceptoCodigoFinal,
         fecha,
-        fechaDesde: concepto === 'Servicios' ? fechaDesde : '',
-        fechaHasta: concepto === 'Servicios' ? fechaHasta : '',
+        fechaDesde: fechaDesdeFinal,
+        fechaHasta: fechaHastaFinal,
         receptorTipo,
         receptorDocumento: docLimpioEnvio,
         receptorNombre: receptorNombreFinal,
         receptorDomicilio: receptorDomicilioFinal,
         condicionIva: preVal.condicionIvaDescripcion,
+        condicionIvaTexto: preVal.condicionIvaDescripcion,
         condicionIvaDescripcion: preVal.condicionIvaDescripcion,
         condicionIvaReceptorId: preVal.condicionIvaReceptorId,
         docTipo: preVal.docTipo,
@@ -616,9 +665,7 @@ export default function FacturarTab({
 
       // Si ARCA autorizó la factura con CAE, generar inmediatamente el PDF con el diseño del cliente y respaldar en Drive
       const caeEmitido = String(res?.cae || res?.item?.cae || '').trim();
-      const vtoCaeEmitido = String(
-        res?.vtoCae || res?.caeVto || res?.fechaVtoCae || res?.item?.vtoCae || ''
-      ).trim();
+      const vtoCaeEmitido = extraerVtoCae(res);
       const nroEmitido = String(
         res?.nroFormateado ||
           res?.ncFormateada ||
@@ -635,12 +682,21 @@ export default function FacturarTab({
         guardarItemsFacturaLocal(cliente?.CUIT, clavesFactura, itemsParaEmitir);
       }
       guardarMetaFacturaLocal(cliente?.CUIT, clavesFactura, {
+        receptorNombre: receptorNombreFinal,
+        receptorDocumento: docLimpioEnvio,
         receptorDomicilio: receptorDomicilioFinal,
         condicionIvaReceptorId: preVal.condicionIvaReceptorId,
         condicionIvaDescripcion: preVal.condicionIvaDescripcion,
         docTipo: preVal.docTipo,
         docNro: preVal.docNro,
-        cbteTipo: preVal.cbteTipo
+        cbteTipo: preVal.cbteTipo,
+        condicionVenta,
+        concepto,
+        conceptoCodigo: conceptoCodigoFinal,
+        fechaDesde: fechaDesdeFinal,
+        fechaHasta: fechaHastaFinal,
+        vtoCae: vtoCaeEmitido,
+        cae: caeEmitido
       });
 
       if (caeEmitido) {
@@ -651,13 +707,16 @@ export default function FacturarTab({
           numeroComprobante: nroEmitido || String(res?.nroComprobante || '00001-00000001'),
           puntoVenta: ptoVtaEmitido,
           fecha,
-          fechaDesde: concepto === 'Servicios' ? fechaDesde : '',
-          fechaHasta: concepto === 'Servicios' ? fechaHasta : '',
+          concepto,
+          conceptoCodigo: conceptoCodigoFinal,
+          fechaDesde: fechaDesdeFinal,
+          fechaHasta: fechaHastaFinal,
           receptorTipo,
           receptorNombre: receptorNombreFinal,
           receptorDocumento: docLimpioEnvio,
           receptorDomicilio: receptorDomicilioFinal,
           condicionIva: preVal.condicionIvaDescripcion,
+          condicionIvaTexto: preVal.condicionIvaDescripcion,
           condicionIvaDescripcion: preVal.condicionIvaDescripcion,
           condicionIvaReceptorId: preVal.condicionIvaReceptorId,
           docTipo: preVal.docTipo,
@@ -667,6 +726,7 @@ export default function FacturarTab({
           importe: importeNum,
           cae: caeEmitido,
           vtoCae: vtoCaeEmitido,
+          caeVto: vtoCaeEmitido,
           items: itemsParaEmitir
         };
 
@@ -1374,14 +1434,20 @@ export default function FacturarTab({
 
           <button
             type="submit"
-            disabled={consultandoPadron}
-            className="w-full py-4 rounded-2xl bg-ladrillo hover:bg-ladrillo-dark disabled:opacity-60 text-white font-extrabold text-sm shadow-md transition active:scale-[0.99]"
+            disabled={
+              consultandoPadron ||
+              !condicionIvaEfectivaId ||
+              (receptorTipo === 'CUIT / DNI específico' && !docDigitosActual)
+            }
+            className="w-full py-4 rounded-2xl bg-ladrillo hover:bg-ladrillo-dark disabled:opacity-50 text-white font-extrabold text-sm shadow-md transition active:scale-[0.99]"
           >
             {consultandoPadron
               ? 'Consultando Padrón ARCA...'
-              : esModoAutomatico
-                ? `Emitir ${cbteInfo.etiqueta}`
-                : `Solicitar ${cbteInfo.etiqueta}`}
+              : !condicionIvaEfectivaId
+                ? 'Seleccioná la condición frente al IVA para emitir'
+                : esModoAutomatico
+                  ? `Emitir ${cbteInfo.etiqueta}`
+                  : `Solicitar ${cbteInfo.etiqueta}`}
           </button>
         </form>
       </section>

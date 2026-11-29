@@ -827,9 +827,7 @@ export async function consultarReceptorArca(cuitRaw, { signal } = {}) {
         ok: false,
         fallbackManual: true,
         error:
-          data?.error ||
-          data?.mensaje ||
-          'El padrón ARCA no devolvió datos para ese CUIT. Podés elegir la condición fiscal manualmente.'
+          'No se encontró en padrón automático; completá razón social y condición frente al IVA manualmente.'
       };
     }
 
@@ -894,7 +892,7 @@ export async function consultarReceptorArca(cuitRaw, { signal } = {}) {
       condicionIvaDescripcion: condResuelta?.descripcion || '',
       fallbackManual: Boolean(sinCondicion || data?.fallbackManual || data?.modoPrueba),
       error: sinCondicion
-        ? 'No se pudo determinar la condición frente al IVA desde el padrón. Seleccionala manualmente.'
+        ? 'No se encontró en padrón automático; completá razón social y condición frente al IVA manualmente.'
         : ''
     };
   } catch (err) {
@@ -905,9 +903,7 @@ export async function consultarReceptorArca(cuitRaw, { signal } = {}) {
       ok: false,
       fallbackManual: true,
       error:
-        err?.name === 'AbortError'
-          ? 'El padrón ARCA demoró en responder. Seleccioná la condición fiscal manualmente.'
-          : 'No se pudo conectar con el padrón ARCA. Seleccioná la condición fiscal manualmente.'
+        'No se encontró en padrón automático; completá razón social y condición frente al IVA manualmente.'
     };
   } finally {
     clearTimeout(timeoutId);
@@ -957,15 +953,44 @@ export async function requestInvoice({ cuit, pin, payload }) {
     return { ok: true, item: nueva, portalData: db };
   }
 
+  const docDigitos = String(payload.receptorDocumento || payload.docNro || '').replace(/\D/g, '');
+  const docTipoFinal =
+    Number(payload.docTipo) > 0
+      ? Number(payload.docTipo)
+      : docDigitos.length === 11
+        ? 80
+        : docDigitos.length >= 7 && docDigitos.length <= 8
+          ? 96
+          : 99;
+  const docNroFinal = docTipoFinal === 99 ? 0 : Number(docDigitos || payload.docNro || 0);
+  const condIvaIdFinal = Number(payload.condicionIvaReceptorId) || 5;
+  const condIvaTextoFinal = String(
+    payload.condicionIvaTexto ||
+      payload.condicionIvaDescripcion ||
+      payload.condicionIva ||
+      (condIvaIdFinal === 5 ? 'Consumidor Final' : '')
+  ).trim();
+  const cbteTipoFinal =
+    Number(payload.cbteTipo) ||
+    (String(payload.tipoComprobante || '').toLowerCase().includes('crédito') ? 13 : 11);
+
   return postAppsScript('requestInvoice', cuit, pin, {
     ...payload,
-    cbteTipo: payload.cbteTipo || (String(payload.tipoComprobante || '').toLowerCase().includes('crédito') ? 13 : 11),
-    condicionIvaReceptorId: payload.condicionIvaReceptorId,
-    cond_iva_id: payload.condicionIvaReceptorId,
-    docTipo: payload.docTipo,
-    doc_tipo: payload.docTipo,
-    docNro: payload.docNro,
-    doc_nro: payload.docNro,
+    cbteTipo: cbteTipoFinal,
+    cbte_tipo: cbteTipoFinal,
+    conceptoCodigo:
+      Number(payload.conceptoCodigo) || (payload.concepto === 'Productos' ? 1 : 2),
+    docTipo: docTipoFinal,
+    doc_tipo: docTipoFinal,
+    docNro: docNroFinal,
+    doc_nro: docNroFinal,
+    receptorDocumento: docNroFinal > 0 ? String(docNroFinal) : '',
+    receptorNombre: String(payload.receptorNombre || '').trim(),
+    condicionIvaReceptorId: condIvaIdFinal,
+    cond_iva_id: condIvaIdFinal,
+    condicionIvaTexto: condIvaTextoFinal,
+    condicionIva: condIvaTextoFinal,
+    condicionIvaDescripcion: condIvaTextoFinal,
     estado: 'Solicitada'
   });
 }

@@ -269,12 +269,30 @@ export function guardarMetaFacturaLocal(cuit, claves = [], meta = {}) {
   const mapa = leerJsonSeguro(keyMetaFacturas(cuit), {});
   const copia = mapa && typeof mapa === 'object' ? { ...mapa } : {};
   const limpio = {
+    receptorNombre: String(meta.receptorNombre || '').trim(),
+    receptorDocumento: String(meta.receptorDocumento || '').replace(/\D/g, ''),
     receptorDomicilio: String(meta.receptorDomicilio || '').trim(),
     condicionIvaReceptorId: Number(meta.condicionIvaReceptorId) || null,
-    condicionIvaDescripcion: String(meta.condicionIvaDescripcion || meta.condicionIva || '').trim(),
+    condicionIvaDescripcion: String(
+      meta.condicionIvaDescripcion || meta.condicionIvaTexto || meta.condicionIva || ''
+    ).trim(),
     docTipo: meta.docTipo !== undefined && meta.docTipo !== null ? Number(meta.docTipo) : null,
     docNro: meta.docNro !== undefined && meta.docNro !== null ? Number(meta.docNro) : null,
-    cbteTipo: Number(meta.cbteTipo) || null
+    cbteTipo: Number(meta.cbteTipo) || null,
+    condicionVenta: String(meta.condicionVenta || '').trim(),
+    concepto: String(meta.concepto || '').trim(),
+    conceptoCodigo: Number(meta.conceptoCodigo) || null,
+    fechaDesde: String(meta.fechaDesde || '').trim(),
+    fechaHasta: String(meta.fechaHasta || '').trim(),
+    vtoCae: String(
+      meta.vtoCae ||
+        meta.caeVto ||
+        meta.caeFchVto ||
+        meta.fechaVtoCae ||
+        meta.vencimientoCae ||
+        ''
+    ).trim(),
+    cae: String(meta.cae || '').trim()
   };
 
   claves

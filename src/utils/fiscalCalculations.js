@@ -100,11 +100,46 @@ export const limpiarFechasLargasEnTexto = (texto) => {
 };
 
 export const formatFechaAR = (isoDate) => {
-  if (!isoDate) return '-';
-  const raw = limpiarFechasLargasEnTexto(isoDate).trim();
-  const match = raw.match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if (match) return `${match[3]}/${match[2]}/${match[1]}`;
+  if (isoDate === null || isoDate === undefined || isoDate === '') return '-';
+  const raw = limpiarFechasLargasEnTexto(String(isoDate)).trim();
+  if (!raw) return '-';
+  // Formato ISO YYYY-MM-DD (o YYYY/MM/DD)
+  const matchIso = raw.match(/^(\d{4})[-/](\d{2})[-/](\d{2})/);
+  if (matchIso) return `${matchIso[3]}/${matchIso[2]}/${matchIso[1]}`;
+  // Formato ARCA WSFE compacto YYYYMMDD (ej. 20261209 -> 09/12/2026)
+  const matchCompacto = raw.match(/^(\d{4})(\d{2})(\d{2})$/);
+  if (matchCompacto) return `${matchCompacto[3]}/${matchCompacto[2]}/${matchCompacto[1]}`;
+  // Ya está en DD/MM/YYYY
+  const matchAr = raw.match(/^(\d{2})[-/](\d{2})[-/](\d{4})/);
+  if (matchAr) return `${matchAr[1]}/${matchAr[2]}/${matchAr[3]}`;
   return raw;
+};
+
+/**
+ * Extrae el vencimiento de CAE aceptando todos los nombres de campo usados por ARCA,
+ * el puente Vercel y el historial de planilla.
+ */
+export const extraerVtoCae = (obj) => {
+  if (!obj || typeof obj !== 'object') return '';
+  const candidatos = [
+    obj.caeVto,
+    obj.caeFchVto,
+    obj.CAEFchVto,
+    obj.vtoCae,
+    obj.fechaVtoCae,
+    obj.vencimientoCae,
+    obj.item?.caeVto,
+    obj.item?.caeFchVto,
+    obj.item?.CAEFchVto,
+    obj.item?.vtoCae,
+    obj.item?.fechaVtoCae,
+    obj.item?.vencimientoCae
+  ];
+  for (const c of candidatos) {
+    const limpio = String(c ?? '').trim();
+    if (limpio && limpio !== '-') return limpio;
+  }
+  return '';
 };
 
 export const getHoyISO = () => {

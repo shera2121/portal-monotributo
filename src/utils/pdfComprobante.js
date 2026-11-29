@@ -1,6 +1,13 @@
 import { jsPDF } from 'jspdf';
 import QRCode from 'qrcode';
-import { cleanCUIT, formatARS, formatCUIT, formatFechaAR, getHoyISO } from './fiscalCalculations.js';
+import {
+  cleanCUIT,
+  extraerVtoCae,
+  formatARS,
+  formatCUIT,
+  formatFechaAR,
+  getHoyISO
+} from './fiscalCalculations.js';
 import { DISENO_DEFAULT } from './marcaDiseno.js';
 
 function hexToRgb(hex) {
@@ -538,17 +545,38 @@ export async function generarComprobantePDF({
   } else {
     doc.text(`Punto de Venta: ${String(nroParseado.ptoVta).padStart(5, '0')}`, rightX, yDerecha);
     yDerecha += 4.3;
-    if (arcaData?.condicionVenta) {
-      doc.text(`Condición de venta: ${arcaData.condicionVenta}`, rightX, yDerecha);
+    const condicionVentaPdf = String(arcaData?.condicionVenta || '').trim();
+    if (condicionVentaPdf) {
+      doc.text(`Condición de venta: ${condicionVentaPdf}`, rightX, yDerecha);
       yDerecha += 4.3;
     }
-    if (arcaData?.fechaDesde && arcaData?.fechaHasta) {
-      doc.text(
-        `Período: ${formatFechaAR(arcaData.fechaDesde)} al ${formatFechaAR(arcaData.fechaHasta)}`,
-        rightX,
-        yDerecha
-      );
-      yDerecha += 4.3;
+    const conceptoCod = Number(arcaData?.conceptoCodigo) || 0;
+    const esServicios =
+      conceptoCod === 2 ||
+      conceptoCod === 3 ||
+      /servicio/i.test(String(arcaData?.concepto || '')) ||
+      Boolean(arcaData?.fechaDesde && arcaData?.fechaHasta);
+    if (esServicios) {
+      let fDesdePdf = String(arcaData?.fechaDesde || '').trim();
+      let fHastaPdf = String(arcaData?.fechaHasta || '').trim();
+      if (!fDesdePdf || !fHastaPdf) {
+        const mYm = String(fechaEmisionISO || '').match(/^(\d{4})-(\d{2})/);
+        if (mYm) {
+          const anio = Number(mYm[1]);
+          const mes = Number(mYm[2]);
+          const ultDia = new Date(anio, mes, 0).getDate();
+          fDesdePdf = fDesdePdf || `${mYm[1]}-${mYm[2]}-01`;
+          fHastaPdf = fHastaPdf || `${mYm[1]}-${mYm[2]}-${String(ultDia).padStart(2, '0')}`;
+        }
+      }
+      if (fDesdePdf && fHastaPdf) {
+        doc.text(
+          `Período: ${formatFechaAR(fDesdePdf)} al ${formatFechaAR(fHastaPdf)}`,
+          rightX,
+          yDerecha
+        );
+        yDerecha += 4.3;
+      }
     }
   }
 
@@ -560,15 +588,41 @@ export async function generarComprobantePDF({
   doc.line(M, cursorY, W - M, cursorY);
   cursorY += 5;
 
-  // 6. Bloque de Datos del Receptor (RG 5616 — Condición frente al IVA explícita)
-  const recNombre = String(receptor?.nombre || receptor?.receptorNombre || 'Consumidor Final').trim();
-  const recDoc = String(receptor?.documento || receptor?.cuit || receptor?.receptorDocumento || '').trim();
+  // 6. Bloque de Datos del Receptor (RG 5616 — nunca pisar CUIT con "Consumidor Final")
+  const docNroArca =
+    arcaData?.docNro !== undefined && arcaData?.docNro !== null && Number(arcaData.docNro) > 0
+      ? String(Math.trunc(Number(arcaData.docNro)))
+      : '';
+  const recDocRaw = String(
+    receptor?.documento || receptor?.cuit || receptor?.receptorDocumento || docNroArca || ''
+  ).trim();
+  const recDocDig = recDocRaw.replace(/\D/g, '');
+  const docTipoEfectivo =
+    Number(arcaData?.docTipo) > 0
+      ? Number(arcaData.docTipo)
+      : recDocDig.length === 11
+        ? 80
+        : recDocDig.length >= 7 && recDocDig.length <= 8
+          ? 96
+          : 99;
+
+  const nombreCandidato = String(receptor?.nombre || receptor?.receptorNombre || '').trim();
+  const recNombre =
+    nombreCandidato && !(docTipoEfectivo === 80 && /^consumidor final$/i.test(nombreCandidato))
+      ? nombreCandidato
+      : docTipoEfectivo === 80 && recDocDig.length === 11
+        ? `CUIT ${formatCUIT(recDocDig)}`
+        : docTipoEfectivo === 96 && recDocDig
+          ? `DNI ${recDocDig}`
+          : 'Consumidor Final';
+
   const recDom = String(receptor?.domicilio || '').trim();
   const recCondIva = String(
     receptor?.condicionIva ||
+      arcaData?.condicionIvaTexto ||
       arcaData?.condicionIvaDescripcion ||
       arcaData?.condicionIva ||
-      (recDoc.replace(/\D/g, '').length === 11 ? 'Responsable Monotributo' : 'Consumidor Final')
+      (docTipoEfectivo === 80 ? 'Responsable Monotributo' : 'Consumidor Final')
   ).trim();
 
   const recBoxH = recDom ? 22 : 17;
@@ -589,13 +643,15 @@ export async function generarComprobantePDF({
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8.1);
-  const recDocDig = recDoc.replace(/\D/g, '');
-  const docTexto = recDocDig
-    ? `${recDocDig.length === 11 ? 'CUIT' : 'DNI'}: ${
-        recDocDig.length === 11 ? formatCUIT(recDocDig) : recDocDig
-      }`
-    : 'Sin identificar (Consumidor Final)';
-  doc.text(`${docTexto}`, W - M - 3.5, cursorY + 10.2, { align: 'right' });
+  let docTexto = 'Sin identificar (Consumidor Final)';
+  if (docTipoEfectivo === 80 && recDocDig) {
+    docTexto = `CUIT: ${formatCUIT(recDocDig)}`;
+  } else if (docTipoEfectivo === 96 && recDocDig) {
+    docTexto = `DNI: ${recDocDig}`;
+  } else if (docTipoEfectivo !== 99 && recDocDig) {
+    docTexto = `Documento: ${recDocDig}`;
+  }
+  doc.text(docTexto, W - M - 3.5, cursorY + 10.2, { align: 'right' });
 
   doc.setTextColor(30, 41, 59);
   doc.setFont('helvetica', 'bold');
@@ -737,7 +793,13 @@ export async function generarComprobantePDF({
     doc.roundedRect(M, yArca, W - M * 2, 36, 3, 3, 'FD');
 
     const caeValor = String(arcaData?.cae || 'Pendiente de autorización').trim();
-    const vtoCaeValor = arcaData?.vtoCae ? formatFechaAR(arcaData.vtoCae) : '-';
+    const vtoCaeCrudo = extraerVtoCae(arcaData);
+    // Si por algún motivo vino solo fecha emisión y CAE sin vto en registros muy antiguos, estimar +10 días reglamentarios ARCA
+    const vtoCaeValor = vtoCaeCrudo
+      ? formatFechaAR(vtoCaeCrudo)
+      : caeValor && /^\d{14}$/.test(caeValor)
+        ? formatFechaAR(sumarDiasFechaISO(fechaEmisionISO, 10))
+        : '-';
 
     let qrDibujado = false;
     if (qrArcaDataUrl) {
