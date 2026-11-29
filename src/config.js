@@ -67,6 +67,7 @@ export const ESTUDIO_INFO = {
   nombreCompleto: 'GR Estudio Impositivo Digital',
   razonSocial: 'GR Servicios Contables',
   provinciaDefault: 'Salta',
+  whatsappContacto: String(import.meta.env.VITE_ESTUDIO_WHATSAPP || '').replace(/\D/g, ''),
   // Intervalo de auto-refresco silencioso en producción (5 minutos)
   intervaloSincronizacionMs: 300000
 };
