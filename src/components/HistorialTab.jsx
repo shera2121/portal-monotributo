@@ -14,7 +14,9 @@ import {
   XCircle
 } from 'lucide-react';
 import {
+  extraerVtoCae,
   formatARS,
+  formatCUIT,
   formatFechaAR,
   limpiarFechasLargasEnTexto
 } from '../utils/fiscalCalculations.js';
@@ -24,7 +26,11 @@ import {
   generarPdfComprobante,
   generarPdfConstancia
 } from '../utils/documentHelpers.js';
-import { leerDisenoCliente, leerItemsFacturaLocal } from '../utils/marcaDiseno.js';
+import {
+  leerDisenoCliente,
+  leerItemsFacturaLocal,
+  leerMetaFacturaLocal
+} from '../utils/marcaDiseno.js';
 import { generarComprobantePDF } from '../utils/pdfComprobante.js';
 import LoadingOverlay from './LoadingOverlay.jsx';
 
@@ -231,6 +237,11 @@ export default function HistorialTab({
 
   const generarPdfFacturaEstilizado = async (item) => {
     const diseno = leerDisenoCliente(cliente?.CUIT, cliente);
+    const metaGuardada = leerMetaFacturaLocal(cliente?.CUIT, {
+      cae: item.cae,
+      numeroComprobante: item.numeroComprobante,
+      id: item.id
+    });
     const itemsGuardados =
       Array.isArray(item.items) && item.items.length > 0
         ? item.items
@@ -251,25 +262,74 @@ export default function HistorialTab({
             }
           ];
 
+    const docDig = String(
+      item.receptorDocumento ||
+        (item.docNro > 0 ? item.docNro : '') ||
+        metaGuardada?.receptorDocumento ||
+        (metaGuardada?.docNro > 0 ? metaGuardada.docNro : '') ||
+        ''
+    ).replace(/\D/g, '');
+    const docTipoFinal =
+      Number(item.docTipo || metaGuardada?.docTipo) ||
+      (docDig.length === 11 ? 80 : docDig.length >= 7 && docDig.length <= 8 ? 96 : 99);
+    const docNroFinal =
+      docTipoFinal === 99 ? 0 : Number(docDig || item.docNro || metaGuardada?.docNro || 0);
+
+    const nombreItem = String(item.receptorNombre || '').trim();
+    const nombreFinal =
+      nombreItem && !(docTipoFinal === 80 && /^consumidor final$/i.test(nombreItem))
+        ? nombreItem
+        : metaGuardada?.receptorNombre ||
+          (docTipoFinal === 80 && docDig
+            ? `CUIT ${formatCUIT(docDig)}`
+            : item.receptorTipo || 'Consumidor Final');
+
+    const condIvaRec =
+      item.condicionIvaTexto ||
+      item.condicionIvaDescripcion ||
+      item.condicionIva ||
+      metaGuardada?.condicionIvaDescripcion ||
+      (docTipoFinal === 80 ? 'Responsable Monotributo' : 'Consumidor Final');
+    const condIvaIdRec =
+      item.condicionIvaReceptorId || metaGuardada?.condicionIvaReceptorId || (docTipoFinal === 99 ? 5 : null);
+
+    const conceptoFinal = item.concepto || metaGuardada?.concepto || 'Servicios';
+    const conceptoCodigoFinal =
+      Number(item.conceptoCodigo || metaGuardada?.conceptoCodigo) ||
+      (conceptoFinal === 'Productos' ? 1 : 2);
+    const vtoCaeFinal = extraerVtoCae(item) || extraerVtoCae(metaGuardada) || '';
+
     return generarComprobantePDF({
       tipo: 'FACTURA',
       cliente,
       receptor: {
-        nombre: item.receptorNombre || item.receptorTipo || 'Consumidor Final',
-        documento: item.receptorDocumento || ''
+        nombre: nombreFinal,
+        documento: docNroFinal > 0 ? String(docNroFinal) : '',
+        domicilio: item.receptorDomicilio || metaGuardada?.receptorDomicilio || '',
+        condicionIva: condIvaRec,
+        condicionIvaReceptorId: condIvaIdRec
       },
       items: itemsFinal,
       observaciones: item.observacion || '',
       arcaData: {
         tipoComprobante: item.tipoComprobante || 'Factura C',
+        cbteTipo: item.cbteTipo || metaGuardada?.cbteTipo || null,
         numeroComprobante: item.numeroComprobante || '00001-00000001',
         puntoVenta: item.puntoVenta || cliente?.Punto_Venta || 1,
         fecha: item.fecha,
-        fechaDesde: item.fechaDesde || '',
-        fechaHasta: item.fechaHasta || '',
-        condicionVenta: item.condicionVenta || '',
-        cae: item.cae || '',
-        vtoCae: item.vtoCae || item.caeVto || ''
+        concepto: conceptoFinal,
+        conceptoCodigo: conceptoCodigoFinal,
+        fechaDesde: item.fechaDesde || metaGuardada?.fechaDesde || '',
+        fechaHasta: item.fechaHasta || metaGuardada?.fechaHasta || '',
+        condicionVenta: item.condicionVenta || metaGuardada?.condicionVenta || '',
+        condicionIvaReceptorId: condIvaIdRec,
+        condicionIvaTexto: condIvaRec,
+        condicionIvaDescripcion: condIvaRec,
+        docTipo: docTipoFinal,
+        docNro: docNroFinal,
+        cae: item.cae || metaGuardada?.cae || '',
+        vtoCae: vtoCaeFinal,
+        caeVto: vtoCaeFinal
       },
       diseno
     });
