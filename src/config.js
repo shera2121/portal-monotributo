@@ -35,6 +35,13 @@ export const APPS_SCRIPT_URL =
   'https://script.google.com/macros/s/AKfycbxsIZPA3SDAx9DtrXbS6Exfve7irSjNRDTGEeFIjFHhSv1gNWzfPXi_yqGZMtNMwIVQ/exec';
 
 /**
+ * 2B. URL DEL PUENTE ARCA EN VERCEL (Padrón RG 5616 y Facturación Electrónica)
+ */
+export const PUENTE_ARCA_URL = String(
+  import.meta.env.VITE_PUENTE_ARCA_URL || 'https://puente-arca-estudio.vercel.app'
+).replace(/\/+$/, '');
+
+/**
  * 3. MODO DE FACTURACIÓN DIRECTA CON ARCA (SEGURIDAD)
  * MANTENER EN false: Por seguridad contable, todas las solicitudes de
  * Facturas C y Notas de Crédito C ingresan con estado "Solicitada"

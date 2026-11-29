@@ -24,7 +24,11 @@ import {
   generarPdfComprobante,
   generarPdfConstancia
 } from '../utils/documentHelpers.js';
-import { leerDisenoCliente, leerItemsFacturaLocal } from '../utils/marcaDiseno.js';
+import {
+  leerDisenoCliente,
+  leerItemsFacturaLocal,
+  leerMetaFacturaLocal
+} from '../utils/marcaDiseno.js';
 import { generarComprobantePDF } from '../utils/pdfComprobante.js';
 import LoadingOverlay from './LoadingOverlay.jsx';
 
@@ -231,6 +235,11 @@ export default function HistorialTab({
 
   const generarPdfFacturaEstilizado = async (item) => {
     const diseno = leerDisenoCliente(cliente?.CUIT, cliente);
+    const metaGuardada = leerMetaFacturaLocal(cliente?.CUIT, {
+      cae: item.cae,
+      numeroComprobante: item.numeroComprobante,
+      id: item.id
+    });
     const itemsGuardados =
       Array.isArray(item.items) && item.items.length > 0
         ? item.items
@@ -251,23 +260,39 @@ export default function HistorialTab({
             }
           ];
 
+    const condIvaRec =
+      item.condicionIva ||
+      item.condicionIvaDescripcion ||
+      metaGuardada?.condicionIvaDescripcion ||
+      '';
+    const condIvaIdRec =
+      item.condicionIvaReceptorId || metaGuardada?.condicionIvaReceptorId || null;
+
     return generarComprobantePDF({
       tipo: 'FACTURA',
       cliente,
       receptor: {
         nombre: item.receptorNombre || item.receptorTipo || 'Consumidor Final',
-        documento: item.receptorDocumento || ''
+        documento: item.receptorDocumento || '',
+        domicilio: item.receptorDomicilio || metaGuardada?.receptorDomicilio || '',
+        condicionIva: condIvaRec,
+        condicionIvaReceptorId: condIvaIdRec
       },
       items: itemsFinal,
       observaciones: item.observacion || '',
       arcaData: {
         tipoComprobante: item.tipoComprobante || 'Factura C',
+        cbteTipo: item.cbteTipo || metaGuardada?.cbteTipo || null,
         numeroComprobante: item.numeroComprobante || '00001-00000001',
         puntoVenta: item.puntoVenta || cliente?.Punto_Venta || 1,
         fecha: item.fecha,
         fechaDesde: item.fechaDesde || '',
         fechaHasta: item.fechaHasta || '',
         condicionVenta: item.condicionVenta || '',
+        condicionIvaReceptorId: condIvaIdRec,
+        condicionIvaDescripcion: condIvaRec,
+        docTipo: item.docTipo ?? metaGuardada?.docTipo ?? null,
+        docNro: item.docNro ?? metaGuardada?.docNro ?? null,
         cae: item.cae || '',
         vtoCae: item.vtoCae || item.caeVto || ''
       },

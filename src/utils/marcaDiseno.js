@@ -259,6 +259,50 @@ export function leerItemsFacturaLocal(cuit, { cae, numeroComprobante, id } = {})
   return null;
 }
 
+function keyMetaFacturas(cuit) {
+  const c = cleanCUIT(cuit) || 'default';
+  return `gr_facturas_meta_v1_${c}`;
+}
+
+export function guardarMetaFacturaLocal(cuit, claves = [], meta = {}) {
+  if (!meta || typeof meta !== 'object') return;
+  const mapa = leerJsonSeguro(keyMetaFacturas(cuit), {});
+  const copia = mapa && typeof mapa === 'object' ? { ...mapa } : {};
+  const limpio = {
+    receptorDomicilio: String(meta.receptorDomicilio || '').trim(),
+    condicionIvaReceptorId: Number(meta.condicionIvaReceptorId) || null,
+    condicionIvaDescripcion: String(meta.condicionIvaDescripcion || meta.condicionIva || '').trim(),
+    docTipo: meta.docTipo !== undefined && meta.docTipo !== null ? Number(meta.docTipo) : null,
+    docNro: meta.docNro !== undefined && meta.docNro !== null ? Number(meta.docNro) : null,
+    cbteTipo: Number(meta.cbteTipo) || null
+  };
+
+  claves
+    .map((k) => String(k || '').trim())
+    .filter(Boolean)
+    .forEach((k) => {
+      copia[k] = limpio;
+    });
+
+  const keys = Object.keys(copia);
+  if (keys.length > 80) {
+    keys.slice(0, keys.length - 80).forEach((k) => delete copia[k]);
+  }
+  guardarJsonSeguro(keyMetaFacturas(cuit), copia);
+}
+
+export function leerMetaFacturaLocal(cuit, { cae, numeroComprobante, id } = {}) {
+  const mapa = leerJsonSeguro(keyMetaFacturas(cuit), null);
+  if (!mapa || typeof mapa !== 'object') return null;
+  const candidatas = [cae, numeroComprobante, id]
+    .map((k) => String(k || '').trim())
+    .filter(Boolean);
+  for (const k of candidatas) {
+    if (mapa[k] && typeof mapa[k] === 'object') return mapa[k];
+  }
+  return null;
+}
+
 export function blobABase64(blob) {
   return new Promise((resolve, reject) => {
     if (!blob) {

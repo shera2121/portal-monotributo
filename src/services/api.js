@@ -20,7 +20,7 @@
  *   y para el panel Modo Contador (?modo=contador&admin_key=...).
  */
 
-import { APPS_SCRIPT_URL, USE_MOCK_DATA, DEMO_CREDENTIALS } from '../config.js';
+import { APPS_SCRIPT_URL, PUENTE_ARCA_URL, USE_MOCK_DATA, DEMO_CREDENTIALS } from '../config.js';
 import { crearDatosDemoIniciales } from '../data/mockData.js';
 import {
   cleanCUIT,
@@ -28,6 +28,7 @@ import {
   getHoyISO,
   limpiarFechasLargasEnTexto
 } from '../utils/fiscalCalculations.js';
+import { resolverCondicionIvaRG5616 } from '../utils/rg5616.js';
 import { leerStorageSeguro, guardarStorageSeguro, leerJsonSeguro, guardarJsonSeguro } from '../utils/storage.js';
 
 const DEMO_DB_KEY = 'gr_portal_demo_db_v2';
@@ -787,6 +788,136 @@ export async function uploadReceipt({ cuit, pin, payload }) {
 }
 
 /**
+ * 2A. Consultar datos fiscales del receptor en Padrón ARCA (RG 5616)
+ * GET https://puente-arca-estudio.vercel.app/api/receptor?cuit=...
+ * Devuelve { ok, cuit, razonSocial, domicilio, condicionIvaReceptorId, condicionIvaDescripcion, fallbackManual, error }
+ */
+export async function consultarReceptorArca(cuitRaw, { signal } = {}) {
+  const cuitLimpio = cleanCUIT(cuitRaw);
+  if (!/^\d{11}$/.test(cuitLimpio)) {
+    return {
+      ok: false,
+      fallbackManual: true,
+      error: 'Ingresá un CUIT de 11 dígitos para consultar el padrón.'
+    };
+  }
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 8000);
+  const onExternalAbort = () => controller.abort();
+  if (signal) {
+    if (signal.aborted) {
+      clearTimeout(timeoutId);
+      return { ok: false, aborted: true, fallbackManual: false };
+    }
+    signal.addEventListener('abort', onExternalAbort, { once: true });
+  }
+
+  try {
+    const url = `${PUENTE_ARCA_URL}/api/receptor?cuit=${encodeURIComponent(cuitLimpio)}`;
+    const res = await fetch(url, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal: controller.signal
+    });
+
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data?.ok === false) {
+      return {
+        ok: false,
+        fallbackManual: true,
+        error:
+          data?.error ||
+          data?.mensaje ||
+          'El padrón ARCA no devolvió datos para ese CUIT. Podés elegir la condición fiscal manualmente.'
+      };
+    }
+
+    const src = data?.receptor && typeof data.receptor === 'object' ? data.receptor : data;
+    const razonSocial = String(
+      src?.razonSocial ||
+        src?.razon_social ||
+        src?.denominacion ||
+        src?.nombreCompleto ||
+        src?.apellidoNombre ||
+        src?.nombre ||
+        ''
+    ).trim();
+
+    const domicilioObj = src?.domicilioFiscal || src?.domicilio;
+    let domicilio = '';
+    if (typeof domicilioObj === 'string') {
+      domicilio = domicilioObj.trim();
+    } else if (domicilioObj && typeof domicilioObj === 'object') {
+      domicilio = [
+        domicilioObj.direccion,
+        domicilioObj.calle,
+        domicilioObj.localidad,
+        domicilioObj.descripcionProvincia || domicilioObj.provincia
+      ]
+        .filter(Boolean)
+        .join(', ')
+        .trim();
+    } else {
+      domicilio = String(src?.direccion || src?.domicilio_fiscal || '').trim();
+    }
+
+    const idCandidato =
+      src?.condicionIvaReceptorId ??
+      src?.cond_iva_id ??
+      src?.condicionIvaId ??
+      src?.idCondicionIva ??
+      data?.condicionIvaReceptorId ??
+      data?.cond_iva_id ??
+      null;
+
+    const descCandidata = String(
+      src?.condicionIvaDescripcion ||
+        src?.condicionIva ||
+        src?.condicion_iva ||
+        src?.condicionIvaTexto ||
+        src?.descripcionCondicionIva ||
+        data?.condicionIvaDescripcion ||
+        data?.condicionIva ||
+        ''
+    ).trim();
+
+    const condResuelta = resolverCondicionIvaRG5616(idCandidato, descCandidata);
+    const sinCondicion = !condResuelta;
+
+    return {
+      ok: !sinCondicion || Boolean(razonSocial),
+      cuit: cuitLimpio,
+      razonSocial,
+      domicilio,
+      condicionIvaReceptorId: condResuelta?.id || null,
+      condicionIvaDescripcion: condResuelta?.descripcion || '',
+      fallbackManual: Boolean(sinCondicion || data?.fallbackManual || data?.modoPrueba),
+      error: sinCondicion
+        ? 'No se pudo determinar la condición frente al IVA desde el padrón. Seleccionala manualmente.'
+        : ''
+    };
+  } catch (err) {
+    if (err?.name === 'AbortError' && signal?.aborted) {
+      return { ok: false, aborted: true, fallbackManual: false };
+    }
+    return {
+      ok: false,
+      fallbackManual: true,
+      error:
+        err?.name === 'AbortError'
+          ? 'El padrón ARCA demoró en responder. Seleccioná la condición fiscal manualmente.'
+          : 'No se pudo conectar con el padrón ARCA. Seleccioná la condición fiscal manualmente.'
+    };
+  } finally {
+    clearTimeout(timeoutId);
+    if (signal) {
+      signal.removeEventListener('abort', onExternalAbort);
+    }
+  }
+}
+
+/**
  * 2. Solicitar emisión de Factura C o Nota de Crédito C
  */
 export async function requestInvoice({ cuit, pin, payload }) {
@@ -796,6 +927,7 @@ export async function requestInvoice({ cuit, pin, payload }) {
     const nueva = {
       id: `V-${Date.now()}`,
       tipoComprobante: payload.tipoComprobante,
+      cbteTipo: payload.cbteTipo || (String(payload.tipoComprobante || '').toLowerCase().includes('crédito') ? 13 : 11),
       facturaAsociada: payload.facturaAsociada || '',
       numeroComprobante: 'Pendiente de emisión',
       cae: '',
@@ -807,6 +939,11 @@ export async function requestInvoice({ cuit, pin, payload }) {
       receptorTipo: payload.receptorTipo,
       receptorDocumento: payload.receptorDocumento || '',
       receptorNombre: payload.receptorNombre || (payload.receptorTipo === 'Consumidor Final' ? 'Consumidor Final' : payload.receptorDocumento),
+      receptorDomicilio: payload.receptorDomicilio || '',
+      condicionIvaReceptorId: payload.condicionIvaReceptorId || 5,
+      condicionIva: payload.condicionIva || payload.condicionIvaDescripcion || 'Consumidor Final',
+      docTipo: payload.docTipo ?? 99,
+      docNro: payload.docNro ?? 0,
       condicionVenta: payload.condicionVenta,
       descripcion: payload.descripcion,
       importe: Number(payload.importe) || 0,
@@ -822,6 +959,13 @@ export async function requestInvoice({ cuit, pin, payload }) {
 
   return postAppsScript('requestInvoice', cuit, pin, {
     ...payload,
+    cbteTipo: payload.cbteTipo || (String(payload.tipoComprobante || '').toLowerCase().includes('crédito') ? 13 : 11),
+    condicionIvaReceptorId: payload.condicionIvaReceptorId,
+    cond_iva_id: payload.condicionIvaReceptorId,
+    docTipo: payload.docTipo,
+    doc_tipo: payload.docTipo,
+    docNro: payload.docNro,
+    doc_nro: payload.docNro,
     estado: 'Solicitada'
   });
 }
