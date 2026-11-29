@@ -2,44 +2,84 @@
  * ============================================================================
  * VERCEL SERVERLESS FUNCTION — GR CEREBRO CENTRAL DE IA (/api/cerebro)
  * ============================================================================
- * Etapa 3: Motor Gemini API (gemini-3.8-flash) con Function Calling estricto
- * de Nivel 1 (Solo Lectura) para el módulo /admin.
+ * Motor conversacional consultivo en 3 pasos con autodetección del mejor
+ * modelo de chat habilitado en la cuenta de Groq (caché en memoria 10 min):
+ *  - Paso 1: Interpretación con Groq (JSON estricto con fallback sin response_format,
+ *            timeout seguro, temperature 0): corrige errores de tipeo y extrae
+ *            terminosBusqueda + planillasObjetivo.
+ *  - Paso 2: Lectura <1s del Índice Unificado de las 7 Planillas + PWA en Drive
+ *            (admin_consultar_indice_unificado en Apps Script, 9000 ms).
+ *  - Paso 3: Respuesta consultiva con Groq (timeout seguro, temperature 0.2)
+ *            citando siempre [Planilla → Hoja] y proponiendo próximos pasos operativos.
+ *  - Respaldo seguro: si Groq no está configurado o falla, devuelve directamente
+ *            las coincidencias reales del Índice Unificado sin colgar ni devolver 504.
  *
- * Variables de entorno requeridas en Vercel (Settings -> Environment Variables):
- *  - GEMINI_API_KEY   : API Key de Google AI Studio / Gemini API
- *  - APPS_SCRIPT_URL  : URL /exec de la Web App de Google Apps Script del estudio
- *  - GEMINI_MODEL     : (Opcional) Modelo Gemini a utilizar (por defecto: gemini-3.8-flash)
- *
- * Seguridad:
- *  - Verifica sessionToken contra Apps Script (admin_verify_session) ANTES de
- *    invocar a Gemini.
- *  - Nunca hardcodea claves ni expone GEMINI_API_KEY al navegador.
- *  - Solo expone las 4 herramientas de Nivel 1 (Solo Lectura).
+ * Variables de entorno en Vercel:
+ *  - GROQ_API_KEY     : API Key de Groq Cloud (prioritaria)
+ *  - GROQ_MODEL       : (Opcional) Modelo preferido si está habilitado en la cuenta
+ *  - APPS_SCRIPT_URL  : URL /exec de la Web App de Google Apps Script
+ *  - GEMINI_API_KEY   : (Opcional, solo para acción diagnóstica list_models)
  */
 
-const DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash';
-const RETRY_DELAY_MS = 800;
-const MAX_TOOL_ROUNDS = 5;
+const GROQ_CHAT_ENDPOINT = 'https://api.groq.com/openai/v1/chat/completions';
+const GROQ_MODELS_ENDPOINT = 'https://api.groq.com/openai/v1/models';
 
-function obtenerModeloGemini() {
-  return String(process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL).trim() || DEFAULT_GEMINI_MODEL;
+const GROQ_MODELS_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutos
+const TIMEOUT_GROQ_MODELS_MS = 4000;
+const TIMEOUT_VERIFY_MS = 7000;
+const TIMEOUT_STEP1_GROQ_MS = 5500;
+const TIMEOUT_STEP2_INDICE_MS = 9000;
+const TIMEOUT_STEP3_GROQ_MS = 11000;
+const MAX_GROQ_MODEL_ATTEMPTS = 3;
+
+const REGEX_MODELOS_NO_CHAT =
+  /whisper|tts|guard|safeguard|playai|embed|rerank|orpheus|prompt-guard|compound-beta/i;
+
+const FALLBACK_GROQ_CANDIDATES = [
+  'openai/gpt-oss-120b',
+  'llama-3.3-70b-versatile',
+  'meta-llama/llama-4-maverick-17b-128e-instruct',
+  'meta-llama/llama-4-scout-17b-16e-instruct',
+  'qwen/qwen3-32b',
+  'llama-3.1-8b-instant'
+];
+
+// Caché en memoria (10 minutos) de modelos habilitados en Groq
+const cacheModelosGroq = {
+  fetchedAt: 0,
+  keyFingerprint: '',
+  models: []
+};
+
+const SYSTEM_STEP1_INTERPRETER = `Sos el clasificador de consultas del estudio contable GR Servicios Contables (Argentina).
+Tu única tarea es devolver un objeto JSON válido con exactamente estas 3 claves:
+{
+  "consultaCorregida": "pregunta del usuario corrigiendo errores de tipeo evidentes (ej. 'jjorge lopez' -> 'jorge lopez')",
+  "terminosBusqueda": ["array de 1 a 6 términos clave limpios: nombres, apellidos, CUITs sin guiones, impuestos o conceptos clave"],
+  "planillasObjetivo": ["subconjunto de: 'todas', 'pwa', 'comprobantes', 'ganancias', 'maestro', 'vencimientos', 'alertas', 'cm', 'errepar'"]
 }
 
-function esperar(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
+Reglas estrictas:
+- Si la pregunta es de seguimiento (ej. "¿y sus honorarios?" o "¿cuál es su CUIT?"), usá el historial reciente para incluir el nombre o CUIT del cliente referido en "terminosBusqueda".
+- Si la consulta menciona VEP, honorarios, monotributo, clientes, facturas o normativa del estudio, incluí ["pwa", "comprobantes"].
+- Si menciona ganancias o autónomos, incluí ["ganancias"].
+- Si menciona convenio multilateral, CM03, CM05 o DGR, incluí ["cm"].
+- Si menciona Errepar o retenciones de 4ta categoría, incluí ["errepar"].
+- Si menciona vencimientos o alertas ARCA, incluí ["vencimientos", "alertas"].
+- Si busca un cliente por nombre/CUIT o no está claro en qué libro está el dato, usá ["todas"].
+- Devolvé ÚNICAMENTE el objeto JSON puro {...}, sin texto adicional ni bloques markdown.`;
 
-function esErrorSobrecarga(status, mensaje = '') {
-  return (
-    status === 503 ||
-    status === 429 ||
-    /high\s+demand|overloaded|unavailable|rate\s*limit|too\s+many\s+requests|resource_exhausted|quota/i.test(
-      String(mensaje || '')
-    )
-  );
-}
+const SYSTEM_STEP3_CONSULTOR = `Sos el Asistente Contable e Impositivo del estudio de Alfredo Germán Read (GR Servicios Contables — Salta, Argentina), operando dentro del módulo privado /admin bajo estricto Nivel 1 (Solo Lectura).
 
-function normalizarTextoPlano(str = '') {
+REGLAS OBLIGATORIAS:
+1. Respondé en español argentino profesional, claro, estructurado y directo.
+2. Basate ÚNICAMENTE en los datos reales recuperados del Índice Unificado provistos en este turno. NUNCA inventes CUITs, montos, períodos, categorías, vencimientos ni estados que no figuren en los datos recuperados.
+3. Citá SIEMPRE la fuente exacta entre corchetes usando el formato [Planilla → Hoja] (por ejemplo: [DEV_Registro de Comprobantes → Directorio Clientes], [DEV_Registro de Comprobantes → Solicitudes App PWA], [DEV_Registro de Comprobantes → Base_Conocimiento_IA], [Control de Alertas ARCA → ...]).
+4. Si una planilla no tiene ID configurado o no figuran coincidencias para el dato consultado, decilo explícitamente citando los avisos del índice.
+5. Al final de tu respuesta, agregá una sección breve **"Próximos pasos sugeridos"** con acciones concretas y útiles para el contador (qué verificar, qué comunicar al cliente o qué regla vigente de Base_Conocimiento_IA aplica).
+6. Nunca afirmes haber modificado planillas ni emitido comprobantes (estás en modo consulta Nivel 1).`;
+
+function normalizarTexto(str = '') {
   return String(str || '')
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
@@ -47,141 +87,308 @@ function normalizarTextoPlano(str = '') {
     .toLowerCase();
 }
 
-function formatARSLocal(valor) {
-  const num = Number(valor);
-  if (!Number.isFinite(num) || num === 0) return '$ 0,00';
-  const formatted = new Intl.NumberFormat('es-AR', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2
-  }).format(Math.abs(num));
-  return `${num < 0 ? '-' : ''}$ ${formatted}`;
+async function fetchConTimeout(url, options = {}, timeoutMs = 8000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } catch (err) {
+    if (err?.name === 'AbortError') {
+      const timeoutErr = new Error(`Tiempo de espera agotado (${timeoutMs} ms)`);
+      timeoutErr.isTimeout = true;
+      timeoutErr.httpStatus = 504;
+      throw timeoutErr;
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
-const SYSTEM_INSTRUCTION = `Sos el asistente técnico de inteligencia y control de GR Servicios Contables (Estudio del Contador Público Germán Read, Salta, Argentina), operando en el módulo privado /admin bajo estricto Nivel 1 (Solo Lectura).
+function puntuarModeloGroq(modelId, modeloPreferidoEnv) {
+  const id = String(modelId || '').trim();
+  const lower = id.toLowerCase();
 
-REGLAS OBLIGATORIAS E INQUEBRANTABLES:
-1. Basate EXCLUSIVAMENTE en los datos reales devueltos por las herramientas ejecutadas en esta conversación.
-2. NUNCA inventes datos fiscales, CUITs, montos, categorías, vencimientos, alertas ni estados de pago. Si no tenés el dato verificado por una herramienta, decilo explícitamente.
-3. Citá SIEMPRE la planilla y hoja de origen de cada dato (por ejemplo: "DEV_Registro de Comprobantes → Directorio Clientes", "Solicitudes App PWA", "Control Honorarios", "Control Pagos VEP", "Base_Conocimiento_IA", "Control de Vencimientos", "Control de Alertas ARCA" o "Excel Maestro").
-4. Si una herramienta devuelve avisos indicando que falta configurar el ID de una planilla (por ejemplo SHEET_ID_VENCIMIENTOS, SHEET_ID_ALERTAS_ARCA o SHEET_ID_MAESTRO), informalo claramente al contador sin asumir ni completar datos faltantes.
-5. Cuando el contador consulte sobre clientes, VEPs, honorarios, vencimientos, alertas ARCA o criterios/normativa vigente del estudio, invocá primero las herramientas correspondientes antes de responder.
-6. Respondé en español rioplatense profesional, claro, directo y estructurado (viñetas cortas, totales claros e importes en pesos argentinos cuando los devuelva la herramienta).
-7. Estás en Nivel 1 (Solo Lectura): si te piden modificar una planilla, emitir una factura, enviar un VEP o mandar un mensaje a un cliente, explicá que todavía no tenés permisos de escritura/acción habilitados y ofrecé el diagnóstico de solo lectura.`;
+  // Máxima prioridad al modelo configurado explícitamente en process.env.GROQ_MODEL
+  if (modeloPreferidoEnv && lower === modeloPreferidoEnv.toLowerCase()) {
+    return 10000;
+  }
 
-const GEMINI_TOOLS = [
-  {
-    functionDeclarations: [
+  let score = 10;
+
+  if (lower.includes('120b')) score += 120;
+  else if (lower.includes('70b')) score += 105;
+  else if (lower.includes('32b')) score += 75;
+  else if (lower.includes('20b')) score += 62;
+  else if (lower.includes('8b-instant')) score += 50;
+  else if (lower.includes('8b')) score += 40;
+
+  if (lower.includes('llama-4')) score += 95;
+  if (lower.includes('maverick')) score += 90;
+  if (lower.includes('scout')) score += 84;
+  if (lower.includes('gpt-oss')) score += 82;
+  if (lower.includes('qwen')) score += 78;
+  if (lower.includes('deepseek')) score += 74;
+  if (lower.includes('llama-3.3')) score += 35;
+  if (lower.includes('llama-3.1')) score += 20;
+  if (lower.includes('versatile')) score += 12;
+  if (lower.includes('instruct')) score += 6;
+
+  return score;
+}
+
+function ordenarYFiltrarModelosGroq(rawIds = [], modeloPreferidoEnv = '') {
+  const unicos = [];
+  const vistos = new Set();
+
+  for (const raw of rawIds) {
+    const id = String(raw || '').trim();
+    if (!id || vistos.has(id)) continue;
+    if (REGEX_MODELOS_NO_CHAT.test(id)) continue;
+    vistos.add(id);
+    unicos.push(id);
+  }
+
+  unicos.sort((a, b) => {
+    const diff = puntuarModeloGroq(b, modeloPreferidoEnv) - puntuarModeloGroq(a, modeloPreferidoEnv);
+    if (diff !== 0) return diff;
+    return a.localeCompare(b);
+  });
+
+  return unicos;
+}
+
+/**
+ * Consulta y cachea en memoria (10 minutos) la lista real de modelos de chat
+ * habilitados para la GROQ_API_KEY actual.
+ */
+async function obtenerModelosChatGroqDisponibles(groqApiKey) {
+  const modeloPreferidoEnv = String(process.env.GROQ_MODEL || '').trim();
+  const keyFingerprint = `${groqApiKey.slice(0, 6)}:${groqApiKey.slice(-4)}:${modeloPreferidoEnv}`;
+  const ahora = Date.now();
+
+  if (
+    cacheModelosGroq.models.length > 0 &&
+    cacheModelosGroq.keyFingerprint === keyFingerprint &&
+    ahora - cacheModelosGroq.fetchedAt < GROQ_MODELS_CACHE_TTL_MS
+  ) {
+    return cacheModelosGroq.models;
+  }
+
+  try {
+    const resp = await fetchConTimeout(
+      GROQ_MODELS_ENDPOINT,
       {
-        name: 'buscar_cliente',
-        description:
-          'Busca un contribuyente/cliente en "Directorio Clientes" (y en "Excel Maestro" si está configurado) por CUIT sin guiones o por parte del nombre/razón social. Devuelve categoría, cuota Monotributo, estado mes actual VEP, estado de honorarios, modalidad ARCA y semáforo.',
-        parameters: {
-          type: 'OBJECT',
-          properties: {
-            query: {
-              type: 'STRING',
-              description:
-                'CUIT (con o sin guiones) o parte del nombre / razón social del cliente a buscar.'
-            }
-          },
-          required: ['query']
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${groqApiKey}`
         }
       },
-      {
-        name: 'consultar_veps',
-        description:
-          'Consulta VEPs en "Solicitudes App PWA", "Control Pagos VEP" y estado mensual de VEP en "Directorio Clientes", filtrando opcionalmente por estado y/o cliente.',
-        parameters: {
-          type: 'OBJECT',
-          properties: {
-            estado: {
-              type: 'STRING',
-              description:
-                'Filtro de estado: "Solicitado", "Pendiente", "Enviado", "Pagado", "Verificar" o "Todos". Usá "Pendiente" para detectar VEPs pendientes de envío o revisión.'
-            },
-            cliente: {
-              type: 'STRING',
-              description: 'Opcional: nombre o CUIT de un cliente específico para acotar el resultado.'
-            }
-          }
-        }
+      TIMEOUT_GROQ_MODELS_MS
+    );
+
+    const data = await resp.json().catch(() => ({}));
+    if (resp.ok && Array.isArray(data?.data)) {
+      const idsActivos = data.data
+        .filter((m) => m && m.id && m.active !== false)
+        .map((m) => String(m.id).trim());
+
+      const ordenados = ordenarYFiltrarModelosGroq(idsActivos, modeloPreferidoEnv);
+      if (ordenados.length > 0) {
+        cacheModelosGroq.fetchedAt = ahora;
+        cacheModelosGroq.keyFingerprint = keyFingerprint;
+        cacheModelosGroq.models = ordenados;
+        return ordenados;
+      }
+    }
+  } catch {
+    // Si falla la consulta al catálogo, continuar con lista de respaldo ordenada
+  }
+
+  const fallbackLista = ordenarYFiltrarModelosGroq(
+    [modeloPreferidoEnv, ...FALLBACK_GROQ_CANDIDATES].filter(Boolean),
+    modeloPreferidoEnv
+  );
+  return fallbackLista;
+}
+
+function esErrorReintentableConOtroModeloGroq(status, mensaje = '') {
+  const msg = String(mensaje || '');
+  if (status === 429 || status === 503 || status === 404 || status === 403) return true;
+  if (
+    /does\s+not\s+exist|do\s+not\s+have\s+access|not\s+found|decommissioned|deprecated|model.*not.*available|rate\s*limit|too\s+many\s+requests|overloaded|capacity/i.test(
+      msg
+    )
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function esErrorResponseFormatNoSoportado(status, mensaje = '') {
+  if (status !== 400 && status !== 422) return false;
+  return /response_format|json_object|json_validate_failed|structured\s+output|failed\s+to\s+generate\s+json/i.test(
+    String(mensaje || '')
+  );
+}
+
+async function ejecutarChatCompletionGroq({
+  groqApiKey,
+  model,
+  messages,
+  temperature,
+  maxTokens,
+  timeoutMs,
+  usarJsonObject
+}) {
+  const payload = {
+    model,
+    temperature,
+    max_tokens: maxTokens,
+    messages
+  };
+  if (usarJsonObject) {
+    payload.response_format = { type: 'json_object' };
+  }
+
+  const resp = await fetchConTimeout(
+    GROQ_CHAT_ENDPOINT,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${groqApiKey}`
       },
-      {
-        name: 'consultar_honorarios',
-        description:
-          'Consulta el estado de honorarios mensuales en "Directorio Clientes" y los últimos pagos registrados en "Control Honorarios", permitiendo filtrar por Pendiente, Vencido, Pagado o Todos.',
-        parameters: {
-          type: 'OBJECT',
-          properties: {
-            estado: {
-              type: 'STRING',
-              description:
-                'Filtro de estado de honorarios: "Pendiente", "Vencido", "Pagado" o "Todos".'
-            },
-            cliente: {
-              type: 'STRING',
-              description: 'Opcional: nombre o CUIT de un cliente específico.'
-            }
-          }
-        }
-      },
-      {
-        name: 'consultar_vencimientos_y_alertas',
-        description:
-          'Lee las hojas principales de "Control de Vencimientos" (SHEET_ID_VENCIMIENTOS) y "Control de Alertas ARCA" (SHEET_ID_ALERTAS_ARCA) devolviendo próximos vencimientos y últimas alertas registradas.',
-        parameters: {
-          type: 'OBJECT',
-          properties: {
-            tipo: {
-              type: 'STRING',
-              description:
-                'Qué consultar: "todos" (vencimientos + alertas), "vencimientos" o "alertas".'
-            },
-            limite: {
-              type: 'INTEGER',
-              description: 'Cantidad máxima de registros a traer por libro (por defecto 20, máximo 40).'
-            }
-          }
-        }
-      },
-      {
-        name: 'consultar_normativa',
-        description:
-          'Consulta la hoja "Base_Conocimiento_IA" con criterios técnicos, reglas operativas y normativa con vigencia del estudio (Monotributo Art. 20, validación de VEP, DGR Salta / Convenio Multilateral, etc.). Por defecto devuelve solo reglas con Estado = VIGENTE.',
-        parameters: {
-          type: 'OBJECT',
-          properties: {
-            tema: {
-              type: 'STRING',
-              description:
-                'Opcional: palabra clave o tema a filtrar (ej: "Monotributo", "Art. 20", "VEP", "Convenio", "DGR"). Dejar vacío para traer todas las reglas vigentes.'
-            },
-            incluirHistoricas: {
-              type: 'BOOLEAN',
-              description: 'Opcional: true para incluir también reglas históricas o derogadas.'
-            }
+      body: JSON.stringify(payload)
+    },
+    timeoutMs
+  );
+
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    const detalle = data?.error?.message || `HTTP ${resp.status}`;
+    const err = new Error(detalle);
+    err.httpStatus = resp.status;
+    throw err;
+  }
+
+  const content = String(data?.choices?.[0]?.message?.content || '').trim();
+  if (!content) {
+    const errVacio = new Error('Groq devolvió una respuesta vacía.');
+    errVacio.httpStatus = 502;
+    throw errVacio;
+  }
+
+  return content;
+}
+
+/**
+ * Prueba hasta 3 modelos habilitados de Groq manteniendo un presupuesto de tiempo seguro.
+ * Si usarJsonObject está activo y un modelo rechaza response_format, reintenta ese mismo
+ * modelo sin response_format pidiendo JSON puro.
+ */
+async function llamarGroqConRotacion({
+  groqApiKey,
+  modelosCandidatos,
+  messages,
+  temperature,
+  maxTokens,
+  timeoutTotalMs,
+  usarJsonObject = false
+}) {
+  const lista = Array.isArray(modelosCandidatos)
+    ? modelosCandidatos.slice(0, MAX_GROQ_MODEL_ATTEMPTS)
+    : [];
+  if (lista.length === 0) {
+    throw new Error('No hay modelos de chat disponibles en Groq.');
+  }
+
+  const inicio = Date.now();
+  let ultimoError = null;
+
+  for (let i = 0; i < lista.length; i++) {
+    const modelo = lista[i];
+    const restante = timeoutTotalMs - (Date.now() - inicio);
+    if (restante < 1200) break;
+
+    const timeoutIntento = Math.max(1500, Math.min(restante, Math.ceil(timeoutTotalMs * 0.78)));
+
+    try {
+      const content = await ejecutarChatCompletionGroq({
+        groqApiKey,
+        model: modelo,
+        messages,
+        temperature,
+        maxTokens,
+        timeoutMs: timeoutIntento,
+        usarJsonObject
+      });
+      return { content, modelUsed: modelo };
+    } catch (err) {
+      ultimoError = err;
+
+      // Paso 1: si falló por no soportar response_format: json_object, reintentar sin response_format
+      if (usarJsonObject && esErrorResponseFormatNoSoportado(err.httpStatus, err.message)) {
+        const restanteSinRf = timeoutTotalMs - (Date.now() - inicio);
+        if (restanteSinRf >= 1200) {
+          try {
+            const mensajesJsonPuro = [
+              ...messages.slice(0, -1),
+              {
+                role: 'user',
+                content: `${messages[messages.length - 1].content}\n\nIMPORTANTE: Respondé ÚNICAMENTE con un objeto JSON válido comenzando con { y terminando con }. Sin explicaciones.`
+              }
+            ];
+            const contentPuro = await ejecutarChatCompletionGroq({
+              groqApiKey,
+              model: modelo,
+              messages: mensajesJsonPuro,
+              temperature,
+              maxTokens,
+              timeoutMs: Math.max(1500, restanteSinRf),
+              usarJsonObject: false
+            });
+            return { content: contentPuro, modelUsed: modelo };
+          } catch (errSinRf) {
+            ultimoError = errSinRf;
           }
         }
       }
-    ]
+
+      if (esErrorReintentableConOtroModeloGroq(err.httpStatus, err.message) || err.isTimeout) {
+        continue;
+      }
+
+      // Error fatal no ligado al modelo (ej. 401 API key inválida)
+      if (err.httpStatus === 401) {
+        throw new Error(`API Key de Groq inválida o rechazada: ${err.message}`);
+      }
+      continue;
+    }
   }
-];
 
-const MAPA_ACCIONES_APPS_SCRIPT = {
-  buscar_cliente: 'admin_buscar_cliente',
-  consultar_veps: 'admin_consultar_veps',
-  consultar_honorarios: 'admin_consultar_honorarios',
-  consultar_vencimientos_y_alertas: 'admin_consultar_vencimientos_alertas',
-  consultar_normativa: 'admin_consultar_normativa'
-};
+  throw ultimoError || new Error('Ningún modelo de Groq pudo completar la solicitud a tiempo.');
+}
 
-async function llamarAppsScriptAdmin(appsScriptUrl, action, payload) {
-  const resp = await fetch(appsScriptUrl, {
-    method: 'POST',
-    redirect: 'follow',
-    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-    body: JSON.stringify({ action, payload })
-  });
+function extraerObjetoJsonSeguro(textoRaw) {
+  let limpio = String(textoRaw || '').trim();
+  limpio = limpio.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+  const match = limpio.match(/\{[\s\S]*\}/);
+  if (match) limpio = match[0];
+  return JSON.parse(limpio);
+}
+
+async function llamarAppsScriptAdmin(appsScriptUrl, action, payload, timeoutMs = TIMEOUT_STEP2_INDICE_MS) {
+  const resp = await fetchConTimeout(
+    appsScriptUrl,
+    {
+      method: 'POST',
+      redirect: 'follow',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ action, payload })
+    },
+    timeoutMs
+  );
 
   const texto = await resp.text();
   let json = null;
@@ -193,482 +400,160 @@ async function llamarAppsScriptAdmin(appsScriptUrl, action, payload) {
   return json;
 }
 
-async function llamarGeminiUnaVez(geminiApiKey, geminiModel, contents) {
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(geminiModel)}:generateContent`;
-  const resp = await fetch(endpoint, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-goog-api-key': geminiApiKey
-    },
-    body: JSON.stringify({
-      systemInstruction: {
-        parts: [{ text: SYSTEM_INSTRUCTION }]
-      },
-      contents,
-      tools: GEMINI_TOOLS,
-      generationConfig: {
-        temperature: 0.1,
-        maxOutputTokens: 2048
-      }
-    })
-  });
-
-  const data = await resp.json().catch(() => ({}));
-  if (!resp.ok) {
-    const detalle = data?.error?.message || `HTTP ${resp.status}`;
-    const err = new Error(detalle);
-    err.httpStatus = resp.status;
-    throw err;
-  }
-  return data;
-}
-
-/**
- * Llama únicamente al modelo principal (gemini-3.8-flash).
- * Si recibe error 503 ("high demand") o 429, espera 800 ms y reintenta 1 vez.
- * Si vuelve a fallar por sobrecarga, lanza error marcado con `isOverload = true`
- * para activar el respaldo determinístico local de Nivel 1 sin bloquear /admin.
- */
-async function llamarGeminiPrincipalConReintento(geminiApiKey, modeloPrincipal, contents) {
-  let ultimoError = null;
-
-  for (let intento = 1; intento <= 2; intento++) {
-    try {
-      const data = await llamarGeminiUnaVez(geminiApiKey, modeloPrincipal, contents);
-      return { data, modelUsed: modeloPrincipal };
-    } catch (err) {
-      ultimoError = err;
-      const sobrecarga = esErrorSobrecarga(err.httpStatus, err.message);
-      if (sobrecarga) {
-        if (intento === 1) {
-          await esperar(RETRY_DELAY_MS);
-          continue;
-        }
-        const errSobrecarga = new Error(
-          `Alta demanda en Gemini API (${modeloPrincipal}): ${err.message}`
-        );
-        errSobrecarga.isOverload = true;
-        errSobrecarga.httpStatus = err.httpStatus;
-        throw errSobrecarga;
-      }
-      throw new Error(`Error en Gemini API (${modeloPrincipal}): ${err.message}`);
-    }
-  }
-
-  const errFinal = new Error(ultimoError?.message || 'Sobrecarga en Gemini API');
-  errFinal.isOverload = true;
-  throw errFinal;
-}
-
-function extraerQueryCliente(message) {
-  const matchCuitGuiones = String(message || '').match(/\b(\d{2}-\d{8}-\d)\b/);
-  if (matchCuitGuiones) return matchCuitGuiones[1].replace(/\D/g, '');
-
-  const matchCuit11 = String(message || '').match(/\b(\d{11})\b/);
-  if (matchCuit11) return matchCuit11[1];
-
-  // Intentar extraer nombre/razón social luego de "cliente", "contribuyente" o "buscar"
-  const matchNombre = String(message || '').match(
-    /(?:cliente|contribuyente|ficha\s+de|buscar(?:\s+a)?)\s+([A-Za-zÁÉÍÓÚáéíóúÑñ0-9.\s&'-]{2,60})/i
-  );
-  if (matchNombre && matchNombre[1]) {
-    const limpio = matchNombre[1]
-      .replace(/[¿?¡!,.;:]+$/g, '')
-      .replace(/^(el|la|de|del|al|un|una)\s+/i, '')
-      .trim();
-    if (limpio && !/^(tienen|con|pendiente|vep|honorario)/i.test(limpio)) {
-      return limpio;
-    }
-  }
-  return '';
-}
-
-function formatearRespuestaVeps(data) {
-  const lineas = [];
-  const res = data?.resumen || {};
-  lineas.push(`**Resumen de VEPs (Filtro: ${data?.filtroEstado || 'Todos'})**`);
-  lineas.push(
-    `- Solicitudes App PWA encontradas: **${res.solicitudesPwaEncontradas ?? 0}** | Directorio Clientes: **${res.clientesDirectorioEncontrados ?? 0}** | Control Pagos VEP: **${res.pagosControlVepEncontrados ?? 0}**`
-  );
-
-  const sol = Array.isArray(data?.solicitudesPwa) ? data.solicitudesPwa : [];
-  if (sol.length > 0) {
-    lineas.push('');
-    lineas.push('**Solicitudes en "DEV_Registro de Comprobantes → Solicitudes App PWA":**');
-    sol.slice(0, 15).forEach((item) => {
-      lineas.push(
-        `- **${item.cliente}** (CUIT ${item.cuit}) • ${item.impuesto || 'VEP'} • Período: ${item.periodo || 'S/D'} • Importe: ${formatARSLocal(item.importe)} • Estado: **${item.estado}**${item.tienePdfAdjunto ? ' (PDF adjunto)' : ''}`
-      );
-    });
-  }
-
-  const dirVep = Array.isArray(data?.estadoDirectorioVep) ? data.estadoDirectorioVep : [];
-  if (dirVep.length > 0) {
-    lineas.push('');
-    lineas.push('**Estado mensual en "DEV_Registro de Comprobantes → Directorio Clientes":**');
-    dirVep.slice(0, 20).forEach((item) => {
-      lineas.push(
-        `- **${item.cliente}** (CUIT ${item.cuit} • Cat. ${item.categoria}) • Cuota: ${formatARSLocal(item.importe)} • Estado mes: **${item.estado}**`
-      );
-    });
-  }
-
-  const ctrl = Array.isArray(data?.controlPagosVep) ? data.controlPagosVep : [];
-  if (ctrl.length > 0 && sol.length === 0) {
-    lineas.push('');
-    lineas.push('**Últimos registros en "DEV_Registro de Comprobantes → Control Pagos VEP":**');
-    ctrl.slice(0, 10).forEach((item) => {
-      lineas.push(
-        `- **${item.cliente}** (CUIT ${item.cuit}) • Período: ${item.periodo || 'S/D'} • Importe: ${formatARSLocal(item.importe)} • Estado: **${item.estado}**`
-      );
-    });
-  }
-
-  if (sol.length === 0 && dirVep.length === 0 && ctrl.length === 0) {
-    lineas.push('- No se encontraron VEPs que coincidan con ese filtro en las hojas consultadas.');
-  }
-
-  const avisos = Array.isArray(data?.avisos) ? data.avisos : [];
-  if (avisos.length > 0) {
-    lineas.push('');
-    avisos.forEach((a) => lineas.push(`- Aviso: ${a}`));
-  }
-
-  return lineas.join('\n');
-}
-
-function formatearRespuestaHonorarios(data) {
-  const lineas = [];
-  const res = data?.resumen || {};
-  lineas.push(`**Estado de Honorarios (Filtro: ${data?.filtroEstado || 'Todos'})**`);
-  lineas.push(
-    `- Evaluados: **${res.totalEvaluados ?? 0}** | Pendientes: **${res.cantidadPendientes ?? 0}** | Vencidos: **${res.cantidadVencidos ?? 0}** | Verificar/Parcial: **${res.cantidadVerificarOParcial ?? 0}** | Pagados: **${res.cantidadPagados ?? 0}**`
-  );
-  if (res.montoPendienteEstimado > 0) {
-    lineas.push(`- Total estimado pendiente de cobro: **${formatARSLocal(res.montoPendienteEstimado)}**`);
-  }
-
-  const lista = Array.isArray(data?.clientesHonorarios) ? data.clientesHonorarios : [];
-  if (lista.length > 0) {
-    lineas.push('');
-    lineas.push('**Detalle en "DEV_Registro de Comprobantes → Directorio Clientes":**');
-    lista.slice(0, 25).forEach((c) => {
-      lineas.push(
-        `- **${c.cliente}** (CUIT ${c.cuit} • Cat. ${c.categoria}) • Honorario: ${formatARSLocal(c.importeHonorarios)} • Estado: **${c.estadoHonorarios}**`
-      );
-    });
-  } else {
-    lineas.push('- No hay clientes en ese estado en Directorio Clientes.');
-  }
-
-  const pagos = Array.isArray(data?.ultimosPagosControlHonorarios)
-    ? data.ultimosPagosControlHonorarios
-    : [];
-  if (pagos.length > 0) {
-    lineas.push('');
-    lineas.push('**Últimos pagos registrados en "DEV_Registro de Comprobantes → Control Honorarios":**');
-    pagos.slice(0, 5).forEach((p) => {
-      lineas.push(
-        `- **${p.cliente}** • Período: ${p.periodo || 'S/D'} • Pagado: ${formatARSLocal(p.importePagado)} • Estado: **${p.estado}** (${p.fechaRegistro || 's/f'})`
-      );
-    });
-  }
-
-  const avisos = Array.isArray(data?.avisos) ? data.avisos : [];
-  if (avisos.length > 0) {
-    lineas.push('');
-    avisos.forEach((a) => lineas.push(`- Aviso: ${a}`));
-  }
-
-  return lineas.join('\n');
-}
-
-function formatearRespuestaVencimientosAlertas(data) {
-  const lineas = [];
-  lineas.push('**Próximos Vencimientos y Alertas ARCA**');
-
-  const venc = data?.vencimientos;
-  if (venc) {
-    lineas.push('');
-    lineas.push(`**1. ${venc.libro || 'Control de Vencimientos'}:**`);
-    if (!venc.configurado) {
-      lineas.push(`- ${venc.aviso || 'Falta configurar SHEET_ID_VENCIMIENTOS en Propiedades del Script.'}`);
-    } else if (Array.isArray(venc.registros) && venc.registros.length > 0) {
-      venc.registros.slice(0, 12).forEach((reg) => {
-        const origen = reg._origen || venc.libro;
-        const campos = Object.entries(reg)
-          .filter(([k]) => k !== '_origen')
-          .slice(0, 5)
-          .map(([k, v]) => `${k}: ${v}`)
-          .join(' • ');
-        lineas.push(`- ${campos} _(${origen})_`);
-      });
-    } else {
-      lineas.push('- Sin registros cargados en las hojas principales de Control de Vencimientos.');
-    }
-  }
-
-  const al = data?.alertasArca;
-  if (al) {
-    lineas.push('');
-    lineas.push(`**2. ${al.libro || 'Control de Alertas ARCA'}:**`);
-    if (!al.configurado) {
-      lineas.push(`- ${al.aviso || 'Falta configurar SHEET_ID_ALERTAS_ARCA en Propiedades del Script.'}`);
-    } else if (Array.isArray(al.registros) && al.registros.length > 0) {
-      al.registros.slice(0, 12).forEach((reg) => {
-        const origen = reg._origen || al.libro;
-        const campos = Object.entries(reg)
-          .filter(([k]) => k !== '_origen')
-          .slice(0, 5)
-          .map(([k, v]) => `${k}: ${v}`)
-          .join(' • ');
-        lineas.push(`- ${campos} _(${origen})_`);
-      });
-    } else {
-      lineas.push('- Sin alertas recientes registradas en Control de Alertas ARCA.');
-    }
-  }
-
-  const avisos = Array.isArray(data?.avisos) ? data.avisos : [];
-  if (avisos.length > 0) {
-    lineas.push('');
-    avisos.forEach((a) => lineas.push(`- Aviso: ${a}`));
-  }
-
-  return lineas.join('\n');
-}
-
-function formatearRespuestaCliente(data) {
-  const lineas = [];
-  lineas.push(`**Búsqueda de Cliente ("${data?.query || ''}")**`);
-
-  const clientes = Array.isArray(data?.clientes) ? data.clientes : [];
-  if (clientes.length > 0) {
-    lineas.push('');
-    lineas.push('**Coincidencias en "DEV_Registro de Comprobantes → Directorio Clientes":**');
-    clientes.forEach((c) => {
-      lineas.push(
-        `- **${c.cliente}** • CUIT: ${c.cuit} • Cat. **${c.categoria}** (${c.actividad}) • Cuota: ${formatARSLocal(c.cuotaMonotributo)} • Estado VEP mes: **${c.estadoMesActualVep}** • Honorarios: ${formatARSLocal(c.importeHonorarios)} (**${c.estadoHonorarios}**) • Modalidad ARCA: **${c.modalidadArca}**${c.diagnosticoSemaforo ? ` • Semáforo: ${c.diagnosticoSemaforo}` : ''}`
-      );
-    });
-  } else {
-    lineas.push('- No se encontraron coincidencias en "DEV_Registro de Comprobantes → Directorio Clientes".');
-  }
-
-  const maestro = Array.isArray(data?.coincidenciasMaestro) ? data.coincidenciasMaestro : [];
-  if (maestro.length > 0) {
-    lineas.push('');
-    lineas.push('**Coincidencias adicionales en Excel Maestro:**');
-    maestro.slice(0, 8).forEach((m) => {
-      const campos = Object.entries(m.datos || {})
-        .slice(0, 5)
-        .map(([k, v]) => `${k}: ${v}`)
-        .join(' • ');
-      lineas.push(`- **${m.origen}** (fila ${m.fila}): ${campos}`);
-    });
-  }
-
-  const avisos = Array.isArray(data?.avisos) ? data.avisos : [];
-  if (avisos.length > 0) {
-    lineas.push('');
-    avisos.forEach((a) => lineas.push(`- Aviso: ${a}`));
-  }
-
-  return lineas.join('\n');
-}
-
-function formatearRespuestaNormativa(data) {
-  const lineas = [];
-  lineas.push(
-    `**Base de Conocimiento y Normativa (${data?.incluirHistoricas ? 'Vigentes e históricas' : 'Solo VIGENTES'})**`
-  );
-  lineas.push('Fuente: **DEV_Registro de Comprobantes → Base_Conocimiento_IA**');
-
-  const reglas = Array.isArray(data?.reglas) ? data.reglas : [];
-  if (reglas.length > 0) {
-    lineas.push('');
-    reglas.forEach((r) => {
-      lineas.push(
-        `- **${r.id} — ${r.tema}** [${r.categoria || 'General'} | Estado: **${r.estado}**]: ${r.contenidoRegla}${r.fuenteNormativa ? ` _(Fuente: ${r.fuenteNormativa} • Vigencia: ${r.vigenciaDesde || 'S/D'} → ${r.vigenciaHasta || 'Vigente'})_` : ''}`
-      );
-    });
-  } else {
-    lineas.push('- No se encontraron reglas registradas para ese criterio en Base_Conocimiento_IA.');
-  }
-
-  const avisos = Array.isArray(data?.avisos) ? data.avisos : [];
-  if (avisos.length > 0) {
-    lineas.push('');
-    avisos.forEach((a) => lineas.push(`- Aviso: ${a}`));
-  }
-  return lineas.join('\n');
-}
-
-/**
- * Respaldo determinístico local de Nivel 1 (sin depender de Gemini API)
- * para mantener operativo el panel /admin cuando Gemini devuelve 503/429.
- */
-async function ejecutarRespaldoDeterministico(appsScriptUrl, sessionToken, message) {
-  const msgNorm = normalizarTextoPlano(message);
-  const tieneVep = /\bveps?\b/.test(msgNorm);
-  const tieneHonorario = /honorario/.test(msgNorm);
-  const tieneVencOAlerta = /vencim|alerta/.test(msgNorm);
-  const tieneNormativa = /normativ|regla|criterio|vigencia|art\.?\s*20|base\s+de\s+conocimiento/.test(msgNorm);
-  const tieneCuit11 = /\b\d{2}-?\d{8}-?\d\b/.test(String(message || ''));
-  const tieneCliente = /\bcliente\b|\bcontribuyente\b/.test(msgNorm) || tieneCuit11;
-
-  const toolsUsed = [];
-  const bloquesTexto = [];
-
-  const ejecutarAccion = async (toolName, appsScriptAction, args) => {
-    const res = await llamarAppsScriptAdmin(appsScriptUrl, appsScriptAction, {
-      ...args,
-      sessionToken
-    });
-    if (res && res.ok === false && /sesi[oó]n\s+expirada/i.test(res.error || '')) {
-      const errExp = new Error('Sesión expirada');
-      errExp.sessionExpired = true;
-      throw errExp;
-    }
-    toolsUsed.push({
-      name: toolName,
-      args,
-      ok: Boolean(res?.ok),
-      fuentes: Array.isArray(res?.fuentesConsultadas) ? res.fuentesConsultadas : [],
-      avisos: Array.isArray(res?.avisos) ? res.avisos : []
-    });
-    return res;
-  };
-
-  if (tieneVep) {
-    const estado = /pendient|revis/.test(msgNorm)
-      ? 'Pendiente'
-      : /solicit/.test(msgNorm)
-        ? 'Solicitado'
-        : /enviad/.test(msgNorm)
-          ? 'Enviado'
-          : /pagad/.test(msgNorm)
-            ? 'Pagado'
-            : 'Todos';
-    const dataVep = await ejecutarAccion('consultar_veps', 'admin_consultar_veps', { estado });
-    bloquesTexto.push(formatearRespuestaVeps(dataVep));
-  }
-
-  if (tieneHonorario) {
-    const estado = /vencid/.test(msgNorm)
-      ? 'Vencido'
-      : /pendient|adeud|debe/.test(msgNorm)
-        ? 'Pendiente'
-        : /pagad/.test(msgNorm)
-          ? 'Pagado'
-          : 'Todos';
-    const dataHon = await ejecutarAccion('consultar_honorarios', 'admin_consultar_honorarios', {
-      estado
-    });
-    bloquesTexto.push(formatearRespuestaHonorarios(dataHon));
-  }
-
-  if (tieneVencOAlerta) {
-    const tipo =
-      /vencim/.test(msgNorm) && !/alerta/.test(msgNorm)
-        ? 'vencimientos'
-        : /alerta/.test(msgNorm) && !/vencim/.test(msgNorm)
-          ? 'alertas'
-          : 'todos';
-    const dataVA = await ejecutarAccion(
-      'consultar_vencimientos_y_alertas',
-      'admin_consultar_vencimientos_alertas',
-      { tipo, limite: 20 }
-    );
-    bloquesTexto.push(formatearRespuestaVencimientosAlertas(dataVA));
-  }
-
-  if (tieneNormativa) {
-    const incluirHistoricas = /historic|derogad|todas\s+las\s+reglas/.test(msgNorm);
-    const dataNorm = await ejecutarAccion('consultar_normativa', 'admin_consultar_normativa', {
-      tema: '',
-      incluirHistoricas
-    });
-    bloquesTexto.push(formatearRespuestaNormativa(dataNorm));
-  }
-
-  // Solo disparar búsqueda de cliente si tiene CUIT de 11 dígitos o menciona "cliente" sin ser una consulta genérica de VEP/honorarios
-  const queryCliente = extraerQueryCliente(message);
-  if (tieneCuit11 || (tieneCliente && queryCliente && !tieneVep && !tieneHonorario && !tieneNormativa)) {
-    const dataCli = await ejecutarAccion('buscar_cliente', 'admin_buscar_cliente', {
-      query: queryCliente || message
-    });
-    bloquesTexto.push(formatearRespuestaCliente(dataCli));
-  }
-
-  const etiquetaDiscreta = '(Modo directo Nivel 1 por alta demanda en Gemini API)';
-
-  if (bloquesTexto.length === 0) {
-    return {
-      reply:
-        `Gemini API reporta alta demanda momentánea (503/429). Podés consultar directamente sin esperar mencionando **VEP**, **honorarios**, **vencimientos / alertas**, **normativa / criterios** o un **CUIT de 11 dígitos / cliente**.\n\n${etiquetaDiscreta}`,
-      toolsUsed
-    };
-  }
-
-  return {
-    reply: `${bloquesTexto.join('\n\n')}\n\n${etiquetaDiscreta}`,
-    toolsUsed
-  };
-}
-
-async function listarModelosDisponiblesGemini(geminiApiKey) {
-  const url = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(geminiApiKey)}`;
-  const resp = await fetch(url, { method: 'GET' });
-  const data = await resp.json().catch(() => ({}));
-  if (!resp.ok) {
-    const detalle = data?.error?.message || `HTTP ${resp.status}`;
-    throw new Error(`Error consultando modelos en Gemini API: ${detalle}`);
-  }
-
-  const listaCruda = Array.isArray(data?.models) ? data.models : [];
-  const models = listaCruda.map((m) => {
-    const name = String(m?.name || '');
-    return {
-      id: name.replace(/^models\//, ''),
-      name,
-      displayName: String(m?.displayName || ''),
-      description: String(m?.description || ''),
-      supportedGenerationMethods: Array.isArray(m?.supportedGenerationMethods)
-        ? m.supportedGenerationMethods
-        : [],
-      inputTokenLimit: m?.inputTokenLimit ?? null,
-      outputTokenLimit: m?.outputTokenLimit ?? null
-    };
-  });
-
-  const generateContentModels = models
-    .filter((m) => m.supportedGenerationMethods.includes('generateContent'))
-    .map((m) => m.id);
-
-  const modeloPrincipal = obtenerModeloGemini();
-
-  return {
-    ok: true,
-    action: 'list_models',
-    configuredPrimary: modeloPrincipal,
-    totalModels: models.length,
-    generateContentCount: generateContentModels.length,
-    generateContentModels,
-    models
-  };
-}
-
-function normalizarHistorialParaGemini(historyRaw) {
+function normalizarHistorialReciente(historyRaw, maxMensajes = 6) {
   if (!Array.isArray(historyRaw)) return [];
   return historyRaw
-    .slice(-10)
+    .slice(-maxMensajes)
     .filter((m) => m && typeof m.text === 'string' && m.text.trim().length > 0)
     .map((m) => ({
-      role: m.role === 'model' || m.role === 'assistant' ? 'model' : 'user',
-      parts: [{ text: m.text.trim().slice(0, 3000) }]
+      role: m.role === 'model' || m.role === 'assistant' ? 'assistant' : 'user',
+      content: m.text.trim().slice(0, 1800)
     }));
+}
+
+function interpretarConsultaLocal(message) {
+  const norm = normalizarTexto(message);
+  const planillas = [];
+
+  if (/ganancia|autonom/.test(norm)) planillas.push('ganancias');
+  if (/convenio|cm03|cm05|\bcm\b|dgr/.test(norm)) planillas.push('cm');
+  if (/errepar|4ta|cuarta|retencion/.test(norm)) planillas.push('errepar');
+  if (/vencim/.test(norm)) planillas.push('vencimientos');
+  if (/alerta|arca/.test(norm)) planillas.push('alertas');
+  if (/maestro/.test(norm)) planillas.push('maestro');
+  if (/vep|honorario|monotrib|pwa|solicitud|normativ|regla|criterio/.test(norm)) {
+    planillas.push('pwa', 'comprobantes');
+  }
+
+  const stop = new Set([
+    'cual', 'cuales', 'es', 'son', 'el', 'la', 'los', 'las', 'un', 'una', 'de', 'del', 'al', 'a',
+    'en', 'por', 'para', 'con', 'que', 'como', 'quien', 'cuit', 'cuil', 'dni', 'cliente', 'clientes',
+    'buscar', 'buscame', 'mostrame', 'revisa', 'datos', 'estado', 'tienen', 'tiene', 'hola', 'favor'
+  ]);
+
+  const digitos = String(message || '').match(/\b\d{2}-?\d{8}-?\d\b|\b\d{7,11}\b/g) || [];
+  const palabras = norm
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 2 && !stop.has(w));
+
+  const terminosBusqueda = Array.from(
+    new Set([
+      ...digitos.map((d) => d.replace(/\D/g, '')),
+      ...palabras
+    ])
+  ).slice(0, 6);
+
+  return {
+    consultaCorregida: String(message || '').trim(),
+    terminosBusqueda,
+    planillasObjetivo: planillas.length > 0 ? Array.from(new Set(planillas)) : ['todas']
+  };
+}
+
+/**
+ * Paso 1: Interpretación rápida con Groq (JSON estricto con fallback sin response_format)
+ */
+async function paso1InterpretarConGroq(groqApiKey, modelosCandidatos, message, historialReciente) {
+  const resumenHist = historialReciente
+    .slice(-4)
+    .map((m) => `${m.role === 'assistant' ? 'Asistente' : 'Admin'}: ${m.content.slice(0, 300)}`)
+    .join('\n');
+
+  const userPrompt = resumenHist
+    ? `Historial reciente:\n${resumenHist}\n\nConsulta actual del contador:\n${message}`
+    : `Consulta del contador:\n${message}`;
+
+  const { content, modelUsed } = await llamarGroqConRotacion({
+    groqApiKey,
+    modelosCandidatos,
+    temperature: 0,
+    maxTokens: 320,
+    timeoutTotalMs: TIMEOUT_STEP1_GROQ_MS,
+    usarJsonObject: true,
+    messages: [
+      { role: 'system', content: SYSTEM_STEP1_INTERPRETER },
+      { role: 'user', content: userPrompt }
+    ]
+  });
+
+  const parsed = extraerObjetoJsonSeguro(content);
+
+  const consultaCorregida = String(parsed.consultaCorregida || message).trim();
+  const terminosBusqueda = Array.isArray(parsed.terminosBusqueda)
+    ? parsed.terminosBusqueda.map((t) => String(t || '').trim()).filter(Boolean).slice(0, 8)
+    : [];
+  const planillasObjetivo = Array.isArray(parsed.planillasObjetivo)
+    ? parsed.planillasObjetivo.map((p) => String(p || '').trim().toLowerCase()).filter(Boolean)
+    : ['todas'];
+
+  return {
+    consultaCorregida,
+    terminosBusqueda,
+    planillasObjetivo: planillasObjetivo.length > 0 ? planillasObjetivo : ['todas'],
+    modelUsed
+  };
+}
+
+/**
+ * Paso 3: Respuesta consultiva con Groq (temperature 0.2, rotación automática hasta 3 modelos)
+ */
+async function paso3ResponderConGroq(
+  groqApiKey,
+  modelosCandidatos,
+  consultaCorregida,
+  historialReciente,
+  datosIndice
+) {
+  const messages = [
+    { role: 'system', content: SYSTEM_STEP3_CONSULTOR },
+    ...historialReciente,
+    {
+      role: 'user',
+      content: `CONSULTA DEL CONTADOR:\n${consultaCorregida}\n\nDATOS REALES RECUPERADOS DEL ÍNDICE UNIFICADO:\n${datosIndice.contextoCompacto || 'Sin datos disponibles.'}`
+    }
+  ];
+
+  return llamarGroqConRotacion({
+    groqApiKey,
+    modelosCandidatos,
+    temperature: 0.2,
+    maxTokens: 1800,
+    timeoutTotalMs: TIMEOUT_STEP3_GROQ_MS,
+    usarJsonObject: false,
+    messages
+  });
+}
+
+function construirRespuestaRespaldoIndice(datosIndice, motivo) {
+  const lineas = [];
+  lineas.push(
+    `**Consulta directa sobre el Índice Unificado (Actualizado: ${datosIndice.actualizadoEn || 'S/D'})**`
+  );
+  if (motivo) {
+    lineas.push(
+      `_Aviso: ${motivo}. Se muestran directamente las coincidencias reales encontradas en las planillas:_`
+    );
+  }
+
+  const coincidencias = Array.isArray(datosIndice.coincidencias) ? datosIndice.coincidencias : [];
+  if (coincidencias.length > 0) {
+    lineas.push('');
+    lineas.push(`**Coincidencias encontradas (${datosIndice.totalCoincidencias || coincidencias.length}):**`);
+    coincidencias.forEach((c) => lineas.push(`- ${c}`));
+  } else {
+    lineas.push('');
+    lineas.push('- No se encontraron coincidencias exactas en el Índice Unificado para esa búsqueda.');
+  }
+
+  const avisos = Array.isArray(datosIndice.avisos) ? datosIndice.avisos : [];
+  if (avisos.length > 0) {
+    lineas.push('');
+    lineas.push('**Avisos de planillas:**');
+    avisos.forEach((a) => lineas.push(`- ${a}`));
+  }
+
+  return lineas.join('\n');
 }
 
 export default async function handler(req, res) {
@@ -676,24 +561,14 @@ export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
 
-  if (req.method === 'OPTIONS') {
-    return res.status(204).end();
-  }
-
+  if (req.method === 'OPTIONS') return res.status(204).end();
   if (req.method !== 'POST') {
     return res.status(405).json({ ok: false, error: 'Método no permitido. Usá POST.' });
   }
 
-  // 1. Validar variables de entorno requeridas en Vercel
-  const geminiApiKey = String(process.env.GEMINI_API_KEY || '').trim();
+  const groqApiKey = String(process.env.GROQ_API_KEY || '').trim();
   const appsScriptUrl = String(process.env.APPS_SCRIPT_URL || '').trim();
 
-  if (!geminiApiKey) {
-    return res.status(500).json({
-      ok: false,
-      error: 'Falta configurar GEMINI_API_KEY en las Variables de Entorno de Vercel.'
-    });
-  }
   if (!appsScriptUrl || !appsScriptUrl.startsWith('https://script.google.com/')) {
     return res.status(500).json({
       ok: false,
@@ -701,7 +576,6 @@ export default async function handler(req, res) {
     });
   }
 
-  // 2. Parsear body
   let body = req.body;
   if (typeof body === 'string') {
     try {
@@ -715,7 +589,7 @@ export default async function handler(req, res) {
   const action = String(body.action || '').trim().toLowerCase();
   const message = String(body.message || '').trim();
   const sessionToken = String(body.sessionToken || '').trim();
-  const history = Array.isArray(body.history) ? body.history : [];
+  const historialReciente = normalizarHistorialReciente(body.history, 6);
 
   if (!sessionToken) {
     return res.status(401).json({ ok: false, error: 'Sesión expirada' });
@@ -724,11 +598,14 @@ export default async function handler(req, res) {
     return res.status(400).json({ ok: false, error: 'Escribí una consulta antes de enviar.' });
   }
 
-  // 3. Verificar sessionToken contra Google Apps Script ANTES de llamar a Gemini
+  // Verificar sessionToken contra Apps Script ANTES de procesar
   try {
-    const verif = await llamarAppsScriptAdmin(appsScriptUrl, 'admin_verify_session', {
-      sessionToken
-    });
+    const verif = await llamarAppsScriptAdmin(
+      appsScriptUrl,
+      'admin_verify_session',
+      { sessionToken },
+      TIMEOUT_VERIFY_MS
+    );
     if (!verif || verif.ok !== true || verif.valid !== true) {
       return res.status(401).json({ ok: false, error: 'Sesión expirada' });
     }
@@ -739,164 +616,162 @@ export default async function handler(req, res) {
     });
   }
 
-  // 3B. Modo diagnóstico autenticado: listar modelos disponibles para la GEMINI_API_KEY actual
+  // Diagnóstico autenticado de modelos Groq habilitados
   if (action === 'list_models') {
-    try {
-      const diagnosticoModelos = await listarModelosDisponiblesGemini(geminiApiKey);
-      return res.status(200).json(diagnosticoModelos);
-    } catch (errList) {
-      return res.status(502).json({
-        ok: false,
-        error: errList?.message || 'No se pudo consultar el catálogo de modelos de Gemini.'
-      });
+    if (!groqApiKey) {
+      return res.status(400).json({ ok: false, error: 'Falta GROQ_API_KEY en Vercel.' });
     }
-  }
-
-  // 4. Bucle de conversación con modelo principal (gemini-3.8-flash) + respaldo determinístico local Nivel 1
-  const geminiModel = obtenerModeloGemini();
-
-  const contents = [
-    ...normalizarHistorialParaGemini(history),
-    { role: 'user', parts: [{ text: message }] }
-  ];
-
-  const toolsUsed = [];
-
-  try {
-    let respuestaFinal = '';
-
-    for (let ronda = 0; ronda < MAX_TOOL_ROUNDS; ronda++) {
-      const llamada = await llamarGeminiPrincipalConReintento(geminiApiKey, geminiModel, contents);
-      const geminiData = llamada.data;
-      const candidate = geminiData?.candidates?.[0];
-      const modelContent = candidate?.content;
-      const parts = Array.isArray(modelContent?.parts) ? modelContent.parts : [];
-
-      const functionCalls = parts
-        .filter((p) => p && p.functionCall && p.functionCall.name)
-        .map((p) => p.functionCall);
-
-      if (functionCalls.length === 0) {
-        respuestaFinal = parts
-          .filter((p) => typeof p?.text === 'string')
-          .map((p) => p.text)
-          .join('\n')
-          .trim();
-        break;
-      }
-
-      // Agregar turno del modelo con sus functionCalls
-      contents.push({
-        role: 'model',
-        parts
-      });
-
-      const responseParts = [];
-
-      for (const call of functionCalls) {
-        const toolName = String(call.name || '').trim();
-        const toolArgs = call.args && typeof call.args === 'object' ? call.args : {};
-        const appsScriptAction = MAPA_ACCIONES_APPS_SCRIPT[toolName];
-
-        if (!appsScriptAction) {
-          const errObj = {
-            ok: false,
-            error: `Herramienta no autorizada en Nivel 1: ${toolName}`
-          };
-          toolsUsed.push({
-            name: toolName,
-            args: toolArgs,
-            ok: false,
-            fuentes: [],
-            avisos: [errObj.error]
-          });
-          responseParts.push({
-            functionResponse: {
-              name: toolName,
-              response: errObj
-            }
-          });
-          continue;
-        }
-
-        const resultadoTool = await llamarAppsScriptAdmin(appsScriptUrl, appsScriptAction, {
-          ...toolArgs,
-          sessionToken
-        });
-
-        if (resultadoTool && resultadoTool.ok === false && /sesi[oó]n\s+expirada/i.test(resultadoTool.error || '')) {
-          return res.status(401).json({ ok: false, error: 'Sesión expirada' });
-        }
-
-        toolsUsed.push({
-          name: toolName,
-          args: toolArgs,
-          ok: Boolean(resultadoTool?.ok),
-          fuentes: Array.isArray(resultadoTool?.fuentesConsultadas)
-            ? resultadoTool.fuentesConsultadas
-            : [],
-          avisos: Array.isArray(resultadoTool?.avisos) ? resultadoTool.avisos : []
-        });
-
-        responseParts.push({
-          functionResponse: {
-            name: toolName,
-            response: resultadoTool || { ok: false, error: 'Sin respuesta del servidor.' }
-          }
-        });
-      }
-
-      // Devolver resultados reales de las herramientas a Gemini para redactar la respuesta
-      contents.push({
-        role: 'user',
-        parts: responseParts
-      });
-    }
-
-    if (!respuestaFinal) {
-      respuestaFinal =
-        'Se consultaron las herramientas del estudio, pero el modelo no generó un resumen textual. Intentá reformular la consulta.';
-    }
-
+    const modelos = await obtenerModelosChatGroqDisponibles(groqApiKey);
     return res.status(200).json({
       ok: true,
-      reply: respuestaFinal,
-      toolsUsed,
-      model: geminiModel,
-      primaryModel: geminiModel,
-      usedFallback: false,
-      modelStatusMessage: `Respondido por modelo principal (${geminiModel})`,
-      timestamp: new Date().toISOString()
-    });
-  } catch (err) {
-    // Respaldo determinístico local ante 503 ("high demand") o 429 para que /admin nunca quede bloqueado
-    if (err?.isOverload || esErrorSobrecarga(err?.httpStatus, err?.message)) {
-      try {
-        const respaldo = await ejecutarRespaldoDeterministico(appsScriptUrl, sessionToken, message);
-        return res.status(200).json({
-          ok: true,
-          reply: respaldo.reply,
-          toolsUsed: respaldo.toolsUsed,
-          model: 'modo-directo-nivel-1',
-          primaryModel: geminiModel,
-          usedFallback: true,
-          modelStatusMessage: '(Modo directo Nivel 1 por alta demanda en Gemini API)',
-          timestamp: new Date().toISOString()
-        });
-      } catch (errRespaldo) {
-        if (errRespaldo?.sessionExpired || /sesi[oó]n\s+expirada/i.test(errRespaldo?.message || '')) {
-          return res.status(401).json({ ok: false, error: 'Sesión expirada' });
-        }
-        return res.status(502).json({
-          ok: false,
-          error: `Gemini API con alta demanda y fallo en modo directo Nivel 1: ${errRespaldo?.message}`
-        });
-      }
-    }
-
-    return res.status(500).json({
-      ok: false,
-      error: err?.message || 'Error inesperado ejecutando GR Cerebro Central de IA.'
+      action: 'list_models',
+      provider: 'groq',
+      preferredEnvModel: String(process.env.GROQ_MODEL || '').trim() || null,
+      totalChatModels: modelos.length,
+      chatModelsOrdered: modelos
     });
   }
+
+  // Obtener lista priorizada de modelos de chat reales habilitados en la cuenta de Groq (caché 10 min)
+  let modelosGroq = [];
+  if (groqApiKey) {
+    modelosGroq = await obtenerModelosChatGroqDisponibles(groqApiKey);
+  }
+
+  // ==========================================================================
+  // PASO 1: INTERPRETACIÓN CON GROQ (JSON con fallback sin response_format)
+  // ==========================================================================
+  let interpretacion = interpretarConsultaLocal(message);
+  let paso1ConGroq = false;
+  let modeloPaso1 = '';
+
+  if (groqApiKey && modelosGroq.length > 0) {
+    try {
+      const resP1 = await paso1InterpretarConGroq(
+        groqApiKey,
+        modelosGroq,
+        message,
+        historialReciente
+      );
+      interpretacion = resP1;
+      modeloPaso1 = resP1.modelUsed || '';
+      paso1ConGroq = true;
+    } catch {
+      interpretacion = interpretarConsultaLocal(message);
+    }
+  }
+
+  // Si Paso 1 ya encontró un modelo funcionando en esta cuenta, priorizarlo primero para Paso 3
+  const modelosParaPaso3 = modeloPaso1
+    ? [modeloPaso1, ...modelosGroq.filter((m) => m !== modeloPaso1)]
+    : modelosGroq;
+
+  // ==========================================================================
+  // PASO 2: LECTURA DEL ÍNDICE UNIFICADO EN DRIVE (<1s, timeout 9000 ms)
+  // ==========================================================================
+  let datosIndice = null;
+  try {
+    datosIndice = await llamarAppsScriptAdmin(
+      appsScriptUrl,
+      'admin_consultar_indice_unificado',
+      {
+        sessionToken,
+        planillasObjetivo: interpretacion.planillasObjetivo,
+        terminosBusqueda: interpretacion.terminosBusqueda,
+        consultaOriginal: interpretacion.consultaCorregida || message
+      },
+      TIMEOUT_STEP2_INDICE_MS
+    );
+
+    if (
+      datosIndice &&
+      datosIndice.ok === false &&
+      /sesi[oó]n\s+expirada/i.test(datosIndice.error || '')
+    ) {
+      return res.status(401).json({ ok: false, error: 'Sesión expirada' });
+    }
+    if (!datosIndice || datosIndice.ok !== true) {
+      throw new Error(datosIndice?.error || 'No se pudo leer el Índice Unificado.');
+    }
+  } catch (errIndice) {
+    return res.status(502).json({
+      ok: false,
+      error: `Error consultando el Índice Unificado de las 7 Planillas: ${errIndice?.message}`
+    });
+  }
+
+  const toolsUsed = [
+    {
+      name: 'indice_unificado_7_planillas',
+      args: {
+        planillasObjetivo: interpretacion.planillasObjetivo,
+        terminosBusqueda: interpretacion.terminosBusqueda
+      },
+      ok: true,
+      fuentes: Array.isArray(datosIndice.fuentesConsultadas)
+        ? datosIndice.fuentesConsultadas
+        : ['Índice Unificado (7 Planillas + PWA)'],
+      avisos: Array.isArray(datosIndice.avisos) ? datosIndice.avisos : []
+    }
+  ];
+
+  // ==========================================================================
+  // PASO 3: RESPUESTA CONSULTIVA CON GROQ (auto-rotación hasta 3 modelos)
+  // ==========================================================================
+  if (groqApiKey && modelosParaPaso3.length > 0) {
+    try {
+      const { content: replyGroq, modelUsed } = await paso3ResponderConGroq(
+        groqApiKey,
+        modelosParaPaso3,
+        interpretacion.consultaCorregida || message,
+        historialReciente,
+        datosIndice
+      );
+
+      return res.status(200).json({
+        ok: true,
+        reply: replyGroq,
+        toolsUsed,
+        model: modelUsed,
+        primaryModel: modelosGroq[0] || modelUsed,
+        usedFallback: false,
+        paso1ConGroq,
+        indiceActualizadoEn: datosIndice.actualizadoEn || '',
+        modelStatusMessage: `Groq (${modelUsed}) • Índice Unificado`,
+        timestamp: new Date().toISOString()
+      });
+    } catch (errGroq3) {
+      const replyDirecto = construirRespuestaRespaldoIndice(
+        datosIndice,
+        `Groq no pudo responder (${errGroq3?.message || 'sin modelos disponibles'})`
+      );
+      return res.status(200).json({
+        ok: true,
+        reply: replyDirecto,
+        toolsUsed,
+        model: 'indice-unificado-directo',
+        primaryModel: modelosGroq[0] || 'groq',
+        usedFallback: true,
+        indiceActualizadoEn: datosIndice.actualizadoEn || '',
+        modelStatusMessage: 'Índice Unificado directo • Nivel 1 (Respaldo sin IA)',
+        timestamp: new Date().toISOString()
+      });
+    }
+  }
+
+  const replySinGroq = construirRespuestaRespaldoIndice(
+    datosIndice,
+    'GROQ_API_KEY no configurada en Vercel'
+  );
+  return res.status(200).json({
+    ok: true,
+    reply: replySinGroq,
+    toolsUsed,
+    model: 'indice-unificado-directo',
+    primaryModel: 'groq',
+    usedFallback: true,
+    indiceActualizadoEn: datosIndice.actualizadoEn || '',
+    modelStatusMessage: 'Índice Unificado directo • Nivel 1 (Falta GROQ_API_KEY)',
+    timestamp: new Date().toISOString()
+  });
 }
