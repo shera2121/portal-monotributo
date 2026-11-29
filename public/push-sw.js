@@ -26,12 +26,19 @@ self.addEventListener('push', (event) => {
     payload.cuerpo ||
     'Tenés una nueva factura o documento PDF disponible para descargar.';
 
-  const pdfUrl =
-    payload.data?.pdfUrl ||
-    payload.pdfUrl ||
-    payload.data?.url ||
-    payload.url ||
-    '/?seccion=documentos';
+  const esFacturaONc =
+    Boolean(payload.data?.nroFactura || payload.data?.cae) ||
+    /factura|nota\s*de\s*cr[eé]dito|\bnc\b/i.test(`${title} ${body}`);
+
+  // Para Facturas y Notas de Crédito nunca abrir el PDF plano de Google Drive:
+  // abrir la PWA en Mis Documentos para generar el PDF con el diseño de marca del cliente.
+  const pdfUrl = esFacturaONc
+    ? '/?seccion=documentos'
+    : payload.data?.pdfUrl ||
+      payload.pdfUrl ||
+      payload.data?.url ||
+      payload.url ||
+      '/?seccion=documentos';
 
   const options = {
     body,
@@ -60,8 +67,12 @@ self.addEventListener('notificationclick', (event) => {
   event.notification.close();
 
   const notifData = event.notification?.data || {};
+  const notifTexto = `${event.notification?.title || ''} ${event.notification?.body || ''}`;
+  const esFacturaONc =
+    Boolean(notifData.nroFactura || notifData.cae) ||
+    /factura|nota\s*de\s*cr[eé]dito|\bnc\b/i.test(notifTexto);
   const rawUrl =
-    event.action === 'open_app'
+    event.action === 'open_app' || esFacturaONc
       ? '/?seccion=documentos'
       : notifData.pdfUrl || notifData.url || '/?seccion=documentos';
 

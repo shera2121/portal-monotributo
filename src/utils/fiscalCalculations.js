@@ -203,6 +203,17 @@ export const normalizarCliente = (raw = {}, index = 0) => {
       raw.Total_Compras_Gastos ?? raw.comprasGastosAcumulados ?? raw['Compras Acumuladas Bot ($)'],
       0
     ),
+    Estado: String(
+      raw.Estado || raw.estado || raw['Estado Cliente'] || raw['Estado_Cliente'] || ''
+    ).trim(),
+    Motivo_Estado: String(
+      raw.Motivo_Estado ||
+        raw.motivoEstado ||
+        raw['Motivo Estado'] ||
+        raw.motivo ||
+        raw.Motivo ||
+        ''
+    ).trim(),
     Estado_Pago: String(raw.Estado_Pago || raw.estadoPago || raw['Estado Mes'] || raw['Estado Mes Actual'] || 'PENDIENTE').trim(),
     Modalidad_ARCA: modalidadArcaRaw,
     Modo_Facturacion: modalidadArcaRaw,

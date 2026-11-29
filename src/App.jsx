@@ -18,6 +18,7 @@ import {
   getAdminDirectory,
   getPortalData,
   guardarAppsScriptUrl,
+  guardarPdfFacturaEstilizada,
   obtenerAppsScriptUrl,
   requestConstancia,
   requestInvoice,
@@ -142,7 +143,9 @@ function ClientPortalApp() {
   );
   const [solapaHistorialNonce, setSolapaHistorialNonce] = useState(0);
   const [cargando, setCargando] = useState(false);
+  const [accionGlobalMsg, setAccionGlobalMsg] = useState('');
   const [errorLogin, setErrorLogin] = useState('');
+  const [suspensionInfo, setSuspensionInfo] = useState(null);
   const [notificacion, setNotificacion] = useState(null);
 
   // Modal Modo Estudio (compatibilidad con contador)
@@ -193,6 +196,23 @@ function ClientPortalApp() {
     }, 4000);
   };
 
+  const expulsarPorSuspension = (infoSusp, cuitIntentado = '') => {
+    eliminarStorageSeguro(SESSION_KEY);
+    setSesion(null);
+    setPortalData(null);
+    setTabActiva('inicio');
+    setErrorLogin('');
+    setSuspensionInfo({
+      suspendido: true,
+      estado: infoSusp?.estado || 'Suspendido',
+      titulo:
+        infoSusp?.titulo ||
+        'Suspensión temporal. Comunicate con GR Estudio Impositivo Digital para regularizar tu situación.',
+      motivo: String(infoSusp?.motivo || '').trim(),
+      cuit: cleanCUIT(cuitIntentado || sesion?.cuit || '')
+    });
+  };
+
   const cargarDatosCliente = async (
     credenciales,
     { silencioso = false, esVerificacionInicial = false } = {}
@@ -212,7 +232,10 @@ function ClientPortalApp() {
       return false;
     }
 
-    if (!silencioso) setCargando(true);
+    if (!silencioso) {
+      setCargando(true);
+      setSuspensionInfo(null);
+    }
     setErrorLogin('');
     try {
       const consentimientoActual =
@@ -239,6 +262,12 @@ function ClientPortalApp() {
         consentimiento: consentimientoActual
       });
 
+      // Bloqueo y expulsión inmediata si el cliente está Suspendido o dado de Baja
+      if (data && data.suspendido === true) {
+        expulsarPorSuspension(data, cuitNormalizado);
+        return 'suspendido';
+      }
+
       const cuitRespuesta = cleanCUIT(data?.cliente?.CUIT);
       const pinRespuesta = String(
         pinNormalizado || data?.cliente?.PIN || data?.cliente?.Chat_ID || ''
@@ -247,6 +276,7 @@ function ClientPortalApp() {
         throw new Error('No se pudieron validar las credenciales del contribuyente.');
       }
 
+      setSuspensionInfo(null);
       setPortalData(data);
       const nuevaSesion = {
         cuit: cuitRespuesta,
@@ -256,6 +286,10 @@ function ClientPortalApp() {
       guardarJsonSeguro(SESSION_KEY, nuevaSesion);
       return true;
     } catch (err) {
+      if (err?.suspension?.suspendido === true) {
+        expulsarPorSuspension(err.suspension, credenciales?.cuit);
+        return 'suspendido';
+      }
       const msg = err?.message || 'No se pudo iniciar sesión. Revisá tus datos.';
       setErrorLogin(msg);
       if (!silencioso && !esVerificacionInicial) mostrarToast(msg, 'error');
@@ -300,8 +334,11 @@ function ClientPortalApp() {
         'No se pudo validar la huella o el PIN del celular. Intentá nuevamente o ingresá con tu CUIT y PIN del estudio.'
       );
     }
-    const ok = await cargarDatosCliente({ cuit: res.cuit, pin: res.pin });
-    if (!ok) {
+    const estadoLogin = await cargarDatosCliente({ cuit: res.cuit, pin: res.pin });
+    if (estadoLogin === 'suspendido') {
+      return;
+    }
+    if (estadoLogin !== true) {
       throw new Error('No se pudo validar tu acceso con el estudio. Ingresá con tu CUIT y PIN.');
     }
   };
@@ -335,8 +372,8 @@ function ClientPortalApp() {
 
       const tieneBiometriaActiva = Boolean(obtenerPerfilBiometrico());
       if (!tieneBiometriaActiva && tieneCredencialesValidas(sesion) && !portalData) {
-        const ok = await cargarDatosCliente(sesion, { esVerificacionInicial: true });
-        if (!ok) {
+        const estadoLogin = await cargarDatosCliente(sesion, { esVerificacionInicial: true });
+        if (estadoLogin !== true) {
           eliminarStorageSeguro(SESSION_KEY);
           if (!cancelado) setSesion(null);
         }
@@ -387,11 +424,17 @@ function ClientPortalApp() {
 
   const handleRefrescar = async () => {
     if (!sesion) return;
-    const ok = await cargarDatosCliente(sesion);
-    if (ok) mostrarToast('Datos actualizados.');
+    setAccionGlobalMsg(tabActiva === 'historial' ? 'Actualizando historial...' : 'Actualizando datos...');
+    try {
+      const estadoLogin = await cargarDatosCliente(sesion);
+      if (estadoLogin === true) mostrarToast('Datos actualizados.');
+    } finally {
+      setAccionGlobalMsg('');
+    }
   };
 
   const handleSolicitarVep = async (payload) => {
+    setAccionGlobalMsg('Enviando solicitud...');
     try {
       const res = await requestVep({ cuit: sesion.cuit, pin: sesion.pin, payload });
       if (res?.portalData) {
@@ -401,11 +444,18 @@ function ClientPortalApp() {
       }
       mostrarToast(`Solicitud de VEP (${payload.impuesto}) enviada al estudio.`);
     } catch (err) {
+      if (err?.suspension?.suspendido === true) {
+        expulsarPorSuspension(err.suspension, sesion?.cuit);
+        return;
+      }
       mostrarToast(err.message || 'No se pudo enviar la solicitud de VEP.', 'error');
+    } finally {
+      setAccionGlobalMsg('');
     }
   };
 
   const handleSolicitarConstancia = async (payload) => {
+    setAccionGlobalMsg('Enviando solicitud...');
     try {
       const res = await requestConstancia({ cuit: sesion.cuit, pin: sesion.pin, payload });
       if (res?.portalData) {
@@ -415,7 +465,13 @@ function ClientPortalApp() {
       }
       mostrarToast('Pedido de constancia actualizada enviado al estudio.');
     } catch (err) {
+      if (err?.suspension?.suspendido === true) {
+        expulsarPorSuspension(err.suspension, sesion?.cuit);
+        return;
+      }
       mostrarToast(err.message || 'No se pudo solicitar la constancia.', 'error');
+    } finally {
+      setAccionGlobalMsg('');
     }
   };
 
@@ -469,6 +525,10 @@ function ClientPortalApp() {
       }
       return res;
     } catch (err) {
+      if (err?.suspension?.suspendido === true) {
+        expulsarPorSuspension(err.suspension, sesion?.cuit);
+        return null;
+      }
       mostrarToast(err.message || 'Error al solicitar el comprobante.', 'error');
       throw err;
     }
@@ -490,6 +550,10 @@ function ClientPortalApp() {
       }
       return res;
     } catch (err) {
+      if (err?.suspension?.suspendido === true) {
+        expulsarPorSuspension(err.suspension, sesion?.cuit);
+        return null;
+      }
       mostrarToast(err.message || 'No se pudo subir el comprobante.', 'error');
       throw err;
     }
@@ -564,6 +628,11 @@ function ClientPortalApp() {
           onLogin={(creds) => cargarDatosCliente(creds)}
           cargando={cargando}
           errorExterno={errorLogin}
+          suspensionInfo={suspensionInfo}
+          onLimpiarSuspension={() => {
+            setSuspensionInfo(null);
+            setErrorLogin('');
+          }}
           modoDemo={modoDemo}
           onAbrirModoEstudio={() => setModalEstudio(true)}
           privacidadAceptada={privacidadAceptada}
@@ -577,6 +646,13 @@ function ClientPortalApp() {
         />
       ) : (
         <div className="min-h-screen bg-[#F8FAFC] flex flex-col">
+          <LoadingOverlay
+            visible={Boolean(accionGlobalMsg) || activandoBiometria}
+            message={
+              accionGlobalMsg ||
+              (activandoBiometria ? 'Activando acceso biométrico...' : 'Procesando...')
+            }
+          />
           {/* BARRA SUPERIOR FIJA (CENTRADA PARA MÓVIL Y PROLIJA EN PC) */}
           <header className="sticky top-0 z-30 bg-petroleo text-white border-b-4 border-ladrillo shadow-md">
             <div className="max-w-xl mx-auto px-4 py-3 flex items-center justify-between gap-2">
@@ -724,6 +800,13 @@ function ClientPortalApp() {
                 ventas={portalData?.ventas || []}
                 sesionPin={sesion?.pin || ''}
                 onSolicitarFactura={handleSolicitarFactura}
+                onGuardarPdfEstilizado={(pdfPayload) =>
+                  guardarPdfFacturaEstilizada({
+                    cuit: sesion?.cuit || clienteActual.CUIT,
+                    pin: sesion?.pin || '',
+                    ...pdfPayload
+                  })
+                }
                 onToast={mostrarToast}
               />
             )}
@@ -753,6 +836,8 @@ function ClientPortalApp() {
                 solicitudesDocumentos={portalData?.solicitudesTramites || []}
                 solapaInicial={solapaHistorial}
                 solapaNonce={solapaHistorialNonce}
+                actualizando={cargando}
+                onRefrescar={handleRefrescar}
                 onToast={mostrarToast}
               />
             )}

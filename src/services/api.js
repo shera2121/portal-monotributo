@@ -32,6 +32,56 @@ import { leerStorageSeguro, guardarStorageSeguro, leerJsonSeguro, guardarJsonSeg
 
 const DEMO_DB_KEY = 'gr_portal_demo_db_v2';
 const APPS_SCRIPT_STORAGE_KEY = 'gr_apps_script_url';
+const TITULO_SUSPENSION_CLIENTES =
+  'Suspensión temporal. Comunicate con GR Estudio Impositivo Digital para regularizar tu situación.';
+
+/**
+ * Detecta de forma centralizada si el cliente está en estado "Suspendido" o "Baja"
+ * (ya sea por flag explícito `suspendido === true` o por campo `Estado` en planilla/servidor).
+ */
+export function detectarSuspensionAcceso(data = null, registro = null) {
+  const estadoRaw = String(
+    data?.estado ||
+      data?.Estado ||
+      data?.estadoCliente ||
+      registro?.Estado ||
+      registro?.estado ||
+      registro?.['Estado Cliente'] ||
+      registro?.['Estado_Cliente'] ||
+      ''
+  ).trim();
+
+  const estadoLower = estadoRaw.toLowerCase();
+  const esEstadoBloqueado = estadoLower === 'suspendido' || estadoLower === 'baja';
+  const tieneFlagSuspendido =
+    data?.suspendido === true ||
+    registro?.suspendido === true ||
+    String(data?.codigo || data?.code || '').trim().toUpperCase() === 'CLIENTE_SUSPENDIDO';
+
+  if (!tieneFlagSuspendido && !esEstadoBloqueado) {
+    return null;
+  }
+
+  const motivo = String(
+    data?.motivo ||
+      data?.Motivo_Estado ||
+      data?.motivoEstado ||
+      data?.['Motivo Estado'] ||
+      registro?.Motivo_Estado ||
+      registro?.motivoEstado ||
+      registro?.['Motivo Estado'] ||
+      registro?.motivo ||
+      registro?.Motivo ||
+      ''
+  ).trim();
+
+  return {
+    suspendido: true,
+    estado: estadoLower === 'baja' ? 'Baja' : estadoRaw || 'Suspendido',
+    titulo: TITULO_SUSPENSION_CLIENTES,
+    motivo
+  };
+}
 
 export function obtenerAppsScriptUrl() {
   const guardada = leerStorageSeguro(APPS_SCRIPT_STORAGE_KEY, '');
@@ -288,8 +338,17 @@ function derivarEstadoVepDesdeSolicitudes(solicitudes = [], cuotaFallback = 0) {
  * Normaliza cualquier respuesta del backend (nuevo contrato getPortalData o legacy array)
  */
 function normalizarRespuestaPortal(data, cuitBuscado = '', pinBuscado = '') {
+  // 0. Bloqueo centralizado si la respuesta raíz o cliente indica Suspensión / Baja
+  if (data && !Array.isArray(data)) {
+    const suspRaiz = detectarSuspensionAcceso(data, data.cliente || null);
+    if (suspRaiz) return suspRaiz;
+  }
+
   // 1. Nuevo formato estructurado: { cliente, resumen12Meses, ventas, comprasGastos, alertasArca }
   if (data && !Array.isArray(data) && data.cliente) {
+    const suspCliente = detectarSuspensionAcceso(data, data.cliente);
+    if (suspCliente) return suspCliente;
+
     const clienteConModalidad = {
       ...data.cliente,
       Modalidad_ARCA:
@@ -400,6 +459,11 @@ function normalizarRespuestaPortal(data, cuitBuscado = '', pinBuscado = '') {
       return null;
     }
 
+    const suspLegacy = detectarSuspensionAcceso(null, encontrado);
+    if (suspLegacy) {
+      return suspLegacy;
+    }
+
     return {
       cliente: encontrado,
       resumen12Meses: {
@@ -459,9 +523,13 @@ export async function getPortalData({ cuit, pin, urlParams = null, urlManual = n
       );
     }
 
+    const clienteDemoNorm = normalizarCliente(db.cliente);
+    const suspDemo = detectarSuspensionAcceso(db, clienteDemoNorm);
+    if (suspDemo) return suspDemo;
+
     return {
       ...db,
-      cliente: normalizarCliente(db.cliente),
+      cliente: clienteDemoNorm,
       solicitudesTramites: normalizarSolicitudesDocumentos(db, db.cliente?.CUIT || cuitLimpio),
       novedades: normalizarNovedades(db.novedades),
       _demo: true
@@ -488,6 +556,8 @@ export async function getPortalData({ cuit, pin, urlParams = null, urlManual = n
     });
     const res = await fetch(`${urlBase}${sep}${qFirmado.toString()}`, { redirect: 'follow' });
     const json = await res.json();
+    const suspFirmado = detectarSuspensionAcceso(json, json?.cliente || null);
+    if (suspFirmado) return suspFirmado;
     const normalizado = normalizarRespuestaPortal(json, urlParams.cuitParam, urlParams.chatIdParam);
     if (normalizado) return normalizado;
     throw new Error(json?.error || 'El enlace privado expiró o no es válido.');
@@ -510,6 +580,10 @@ export async function getPortalData({ cuit, pin, urlParams = null, urlManual = n
 
   const res = await fetch(`${urlBase}${sep}${qNuevo.toString()}`, { redirect: 'follow' });
   const data = await res.json();
+
+  // Verificar suspensión/baja ANTES de evaluar errores genéricos
+  const suspServidor = detectarSuspensionAcceso(data, data?.cliente || null);
+  if (suspServidor) return suspServidor;
 
   if (data && data.error) {
     throw new Error(data.error);
@@ -549,6 +623,13 @@ async function postAppsScript(action, cuit, pin, payload) {
   const text = await res.text();
   try {
     const json = JSON.parse(text);
+    const suspPost = detectarSuspensionAcceso(json, json?.cliente || null);
+    if (suspPost) {
+      const suspErr = new Error(suspPost.titulo);
+      suspErr.code = 'CLIENTE_SUSPENDIDO';
+      suspErr.suspension = suspPost;
+      throw suspErr;
+    }
     if (json && json.ok === false) {
       const apiErr = new Error(json.error || 'El servidor devolvió un error al procesar la solicitud.');
       apiErr.code = json.codigo || json.code || '';
@@ -851,6 +932,39 @@ export async function savePushSubscription({ cuit, pin, payload }) {
   });
 }
 
+/**
+ * 6. Respaldar en Google Drive (carpeta del cliente) el PDF estilizado de una Factura ARCA
+ * generado por el motor unificado en el navegador con el logotipo y color del cliente.
+ */
+export async function guardarPdfFacturaEstilizada({
+  cuit,
+  pin,
+  puntoVenta = 1,
+  numeroComprobante = '',
+  cae = '',
+  pdfBase64 = '',
+  fileName = 'Factura_ARCA.pdf'
+}) {
+  const cuitLimpio = cleanCUIT(cuit);
+  if (!pdfBase64) {
+    throw new Error('No se recibió el contenido Base64 del PDF.');
+  }
+
+  if (estaEnModoDemo()) {
+    await esperar(300);
+    return { ok: true, demo: true, fileName, mensaje: 'PDF estilizado respaldado en modo demo.' };
+  }
+
+  return postAppsScript('guardarPdfFacturaEstilizada', cuitLimpio, pin, {
+    cuit: cuitLimpio,
+    puntoVenta: Number(puntoVenta) || 1,
+    numeroComprobante: String(numeroComprobante || '').trim(),
+    cae: String(cae || '').trim(),
+    pdfBase64: String(pdfBase64).trim(),
+    fileName: String(fileName || 'Factura_ARCA.pdf').trim()
+  });
+}
+
 // ============================================================================
 // GR CEREBRO CENTRAL DE IA — ETAPA 1: ENDPOINTS EXCLUSIVOS DE ADMINISTRADOR
 // (Aislados por completo de la sesión y endpoints de clientes)
@@ -942,17 +1056,40 @@ export async function adminCerebroChat({ message, sessionToken, history = [] }) 
     throw new Error('Escribí una consulta antes de enviar.');
   }
 
-  const res = await fetch('/api/cerebro', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      message: texto,
-      sessionToken: token,
-      history
-    })
-  });
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 25000);
 
-  const data = await res.json().catch(() => ({}));
+  let res;
+  try {
+    res = await fetch('/api/cerebro', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify({
+        message: texto,
+        sessionToken: token,
+        history: Array.isArray(history) ? history.slice(-6) : []
+      })
+    });
+  } catch (errFetch) {
+    if (errFetch?.name === 'AbortError') {
+      throw new Error(
+        'La consulta excedió los 25 segundos. Probá tocar "Sincronizar 7 Planillas" o reintentar.'
+      );
+    }
+    throw new Error(errFetch?.message || 'Error de conexión con /api/cerebro.');
+  } finally {
+    clearTimeout(timeoutId);
+  }
+
+  const rawText = await res.text();
+  let data = {};
+  try {
+    data = rawText ? JSON.parse(rawText) : {};
+  } catch {
+    throw new Error(`El servidor devolvió una respuesta no JSON (HTTP ${res.status}).`);
+  }
+
   if (res.status === 401 || /sesi[oó]n\s+expirada/i.test(data?.error || '')) {
     const err = new Error(data?.error || 'Sesión expirada');
     err.sessionExpired = true;
@@ -960,6 +1097,23 @@ export async function adminCerebroChat({ message, sessionToken, history = [] }) 
   }
   if (!res.ok || !data || data.ok !== true) {
     throw new Error(data?.error || `Error en /api/cerebro (HTTP ${res.status})`);
+  }
+  return data;
+}
+
+export async function adminForzarReindexado({ sessionToken }) {
+  const token = String(sessionToken || '').trim();
+  if (!token) {
+    const err = new Error('Sesión expirada');
+    err.sessionExpired = true;
+    throw err;
+  }
+  const data = await postAppsScriptAdmin('admin_forzar_reindexado', { sessionToken: token });
+  if (!data || data.ok !== true) {
+    const msg = data?.error || 'No se pudo sincronizar el Índice Unificado de las 7 Planillas.';
+    const err = new Error(msg);
+    if (/sesi[oó]n\s+expirada/i.test(msg)) err.sessionExpired = true;
+    throw err;
   }
   return data;
 }

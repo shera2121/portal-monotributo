@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
 import {
   AlertTriangle,
+  ArrowLeft,
   Fingerprint,
   KeyRound,
   Lock,
+  MessageCircle,
   Shield,
   ShieldCheck,
   Sparkles,
@@ -15,10 +17,15 @@ import { cleanCUIT, formatCUIT } from '../utils/fiscalCalculations.js';
 import InstallPwaBanner from './InstallPwaBanner.jsx';
 import LoadingOverlay from './LoadingOverlay.jsx';
 
+const TITULO_SUSPENSION_DEFAULT =
+  'Suspensión temporal. Comunicate con GR Estudio Impositivo Digital para regularizar tu situación.';
+
 export default function LoginScreen({
   onLogin,
   cargando,
   errorExterno,
+  suspensionInfo = null,
+  onLimpiarSuspension,
   modoDemo,
   onAbrirModoEstudio,
   privacidadAceptada,
@@ -108,10 +115,30 @@ export default function LoginScreen({
   };
 
   const errorMostrar = errorLocal || errorExterno;
+  const estaSuspendido = Boolean(suspensionInfo && suspensionInfo.suspendido === true);
+  const cuitSuspendidoFormateado = formatCUIT(
+    suspensionInfo?.cuit || cuitVisual || perfilBiometrico?.cuit || ''
+  );
+  const mensajeWhatsappSuspension = `Hola GR Estudio Impositivo Digital, me figura un aviso de ${
+    suspensionInfo?.estado || 'Suspensión temporal'
+  } en el Portal de Autogestión${
+    cuitSuspendidoFormateado ? ` (CUIT ${cuitSuspendidoFormateado})` : ''
+  }. Quisiera regularizar mi situación.`;
+  const urlWhatsappSuspension = `https://wa.me/${ESTUDIO_INFO.whatsappContacto || ''}?text=${encodeURIComponent(
+    mensajeWhatsappSuspension
+  )}`;
+
+  const handleVolverCambiarCuit = () => {
+    setCuitVisual('');
+    setPin('');
+    setErrorLocal('');
+    setErrorBiometria('');
+    onLimpiarSuspension?.();
+  };
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] flex flex-col justify-between">
-      <LoadingOverlay visible={estaProcesandoLogin} message="Ingresando a tu portal..." />
+      <LoadingOverlay visible={estaProcesandoLogin} message="Verificando acceso..." />
       {/* Cabecera Institucional */}
       <div className="bg-petroleo text-white border-b-4 border-ladrillo px-4 pt-8 pb-12">
         <div className="max-w-md mx-auto text-center space-y-3">
@@ -141,7 +168,62 @@ export default function LoginScreen({
         <div className="max-w-md mx-auto">
           <InstallPwaBanner />
 
-          <section className="bg-white rounded-3xl shadow-xl border border-slate-200/80 p-6 space-y-5">
+          {estaSuspendido ? (
+            <section className="bg-[#FBF8CC] rounded-3xl shadow-xl border-2 border-[#E36414] p-6 space-y-5">
+              <div className="flex flex-col items-center text-center space-y-3">
+                <div className="w-14 h-14 rounded-2xl bg-[#E36414]/15 border border-[#E36414]/40 text-[#E36414] flex items-center justify-center shadow-sm">
+                  <AlertTriangle className="w-8 h-8" />
+                </div>
+
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider px-3 py-1 rounded-full bg-[#E36414] text-white">
+                  Estado: {suspensionInfo.estado || 'Suspendido'}
+                </span>
+
+                <h2 className="text-base sm:text-lg font-black text-[#0F4C5C] leading-snug">
+                  {suspensionInfo.titulo || TITULO_SUSPENSION_DEFAULT}
+                </h2>
+
+                {cuitSuspendidoFormateado && (
+                  <p className="text-xs font-mono font-bold text-[#0F4C5C]/80">
+                    CUIT consultado: {cuitSuspendidoFormateado}
+                  </p>
+                )}
+              </div>
+
+              {Boolean(String(suspensionInfo.motivo || '').trim()) && (
+                <div className="rounded-2xl bg-white/90 border border-[#E36414]/40 p-4 space-y-1 text-left shadow-sm">
+                  <span className="block text-[11px] font-black uppercase tracking-wide text-[#E36414]">
+                    Detalle registrado:
+                  </span>
+                  <p className="text-xs sm:text-sm font-semibold text-slate-800 leading-relaxed">
+                    {suspensionInfo.motivo}
+                  </p>
+                </div>
+              )}
+
+              <div className="space-y-2.5 pt-1">
+                <a
+                  href={urlWhatsappSuspension}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full py-3.5 px-4 rounded-2xl bg-[#0F4C5C] hover:bg-[#0B3B47] text-white font-extrabold text-sm shadow-md flex items-center justify-center gap-2 transition active:scale-[0.99]"
+                >
+                  <MessageCircle className="w-5 h-5 shrink-0 text-[#FBF8CC]" />
+                  <span>Contactar al Estudio por WhatsApp</span>
+                </a>
+
+                <button
+                  type="button"
+                  onClick={handleVolverCambiarCuit}
+                  className="w-full py-3 px-4 rounded-2xl bg-white hover:bg-slate-50 border-2 border-[#0F4C5C]/25 text-[#0F4C5C] font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 transition active:scale-[0.99]"
+                >
+                  <ArrowLeft className="w-4 h-4 shrink-0" />
+                  <span>Volver / Cambiar CUIT</span>
+                </button>
+              </div>
+            </section>
+          ) : (
+            <section className="bg-white rounded-3xl shadow-xl border border-slate-200/80 p-6 space-y-5">
             <div className="flex items-center gap-3 pb-3 border-b border-slate-100">
               <div className="w-11 h-11 rounded-2xl bg-petroleo-50 text-petroleo flex items-center justify-center shrink-0">
                 <Lock className="w-5 h-5" />
@@ -346,6 +428,7 @@ export default function LoginScreen({
               </button>
             </div>
           </section>
+          )}
         </div>
       </main>
 
