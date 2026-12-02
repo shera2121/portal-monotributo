@@ -47,6 +47,7 @@ import {
 } from '../utils/pushNotifications.js';
 import { BarComparativaChart, DoughnutMedidorIndividual } from './ChartsMonotributo.jsx';
 import InstallPwaBanner from './InstallPwaBanner.jsx';
+import LegalPrivacidadCard from './LegalPrivacidadCard.jsx';
 import LoadingOverlay from './LoadingOverlay.jsx';
 import NovedadesBanner from './NovedadesBanner.jsx';
 
@@ -61,12 +62,15 @@ const REDES_PAGO = ['PagoMisCuentas', 'Red Link', 'Interbanking'];
 
 export default function InicioTab({
   cliente,
+  consentimiento = null,
   calculos,
   alertasArca = [],
   novedades = [],
   cantidadDocumentos = 0,
   actualizando = false,
   onActualizarInforme,
+  onRevocarConsentimiento,
+  onVerPoliticaPrivacidad,
   onGuardarSuscripcionPush,
   onSolicitarVep,
   onSolicitarConstancia,
@@ -1015,6 +1019,15 @@ export default function InicioTab({
             </button>
           )}
         </section>
+
+        {/* PERFIL DEL CLIENTE — LEGAL Y PRIVACIDAD (VERSIÓN 2.1) */}
+        <LegalPrivacidadCard
+          cliente={cliente}
+          consentimiento={consentimiento}
+          onRevocarConsentimiento={onRevocarConsentimiento}
+          onVerPolitica={onVerPoliticaPrivacidad}
+          onToast={onToast}
+        />
       </div>
 
       {/* ====================================================================

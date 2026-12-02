@@ -1,8 +1,8 @@
 import React from 'react';
 import { FileCheck2, Mail, MapPin, Shield, X } from 'lucide-react';
 
-export const PRIVACY_POLICY_VERSION = '2026-11-v1';
-export const PRIVACY_CONSENT_STORAGE_KEY = 'gr_privacy_consent_v1';
+export const PRIVACY_POLICY_VERSION = '2.1';
+export const PRIVACY_CONSENT_STORAGE_KEY = 'gr_privacy_consent_v21';
 
 export default function PrivacyPolicyModal({ abierto, onCerrar, onAceptar }) {
   if (!abierto) return null;

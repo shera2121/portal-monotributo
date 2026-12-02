@@ -258,7 +258,8 @@ export const normalizarCliente = (raw = {}, index = 0) => {
     vepDisponible: raw.vepDisponible || null,
     vepSolicitadoPendiente: Boolean(raw.vepSolicitadoPendiente),
     solicitudVepPendiente: raw.solicitudVepPendiente || null,
-    constanciaDisponible: raw.constanciaDisponible || null
+    constanciaDisponible: raw.constanciaDisponible || null,
+    consentimiento: raw.consentimiento || null
   };
 };
 

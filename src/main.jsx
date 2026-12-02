@@ -3,16 +3,30 @@ import ReactDOM from 'react-dom/client';
 import App from './App.jsx';
 import './index.css';
 
-// Registro automático del Service Worker de la PWA (generado por vite-plugin-pwa)
+// Registro automático del Service Worker solo en producción;
+// en desarrollo local (localhost) desregistra cualquier SW previo para evitar bundles cacheados.
 import { registerSW } from 'virtual:pwa-register';
 
 if (typeof window !== 'undefined') {
-  registerSW({
-    immediate: true,
-    onOfflineReady() {
-      console.info('GR Estudio Digital lista para abrir rápido desde el celular.');
+  if (import.meta.env.PROD) {
+    registerSW({
+      immediate: true,
+      onOfflineReady() {
+        console.info('GR Estudio Digital lista para abrir rápido desde el celular.');
+      }
+    });
+  } else if ('serviceWorker' in navigator) {
+    navigator.serviceWorker
+      .getRegistrations()
+      .then((regs) => Promise.all(regs.map((r) => r.unregister())))
+      .catch(() => {});
+    if ('caches' in window) {
+      caches
+        .keys()
+        .then((keys) => Promise.all(keys.map((k) => caches.delete(k))))
+        .catch(() => {});
     }
-  });
+  }
 }
 
 ReactDOM.createRoot(document.getElementById('root')).render(

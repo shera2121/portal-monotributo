@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -20,13 +20,16 @@ import {
   guardarAppsScriptUrl,
   guardarPdfFacturaEstilizada,
   obtenerAppsScriptUrl,
+  registrarConsentimiento,
   requestConstancia,
   requestInvoice,
   requestVep,
   resetearDatosDemo,
+  revocarConsentimiento,
   savePushSubscription,
   uploadReceipt
 } from './services/api.js';
+import { normalizarConsentimientoBackend } from './utils/consentimiento.js';
 import { calcularEstadoMonotributo, cleanCUIT, formatCUIT } from './utils/fiscalCalculations.js';
 import {
   eliminarStorageSeguro,
@@ -36,9 +39,11 @@ import {
 import BottomNav from './components/BottomNav.jsx';
 import AdminPanel from './components/AdminPanel.jsx';
 import CargarComprobanteTab from './components/CargarComprobanteTab.jsx';
+import ConsentimientoGate from './components/ConsentimientoGate.jsx';
 import FacturarTab from './components/FacturarTab.jsx';
 import HistorialTab from './components/HistorialTab.jsx';
 import InicioTab from './components/InicioTab.jsx';
+import LegalPrivacidadCard from './components/LegalPrivacidadCard.jsx';
 import LoadingOverlay from './components/LoadingOverlay.jsx';
 import LoginScreen from './components/LoginScreen.jsx';
 import SimuladorTab from './components/SimuladorTab.jsx';
@@ -55,6 +60,7 @@ import {
 } from './utils/biometricAuth.js';
 
 const SESSION_KEY = 'gr_portal_session_v2';
+let verificacionInicialPromesa = null;
 
 function tieneCredencialesValidas(creds) {
   if (!creds || typeof creds !== 'object') return false;
@@ -147,6 +153,7 @@ function ClientPortalApp() {
   const [errorLogin, setErrorLogin] = useState('');
   const [suspensionInfo, setSuspensionInfo] = useState(null);
   const [notificacion, setNotificacion] = useState(null);
+  const peticionPortalEnCursoRef = useRef(null);
 
   // Modal Modo Estudio (compatibilidad con contador)
   const [modalEstudio, setModalEstudio] = useState(false);
@@ -155,8 +162,9 @@ function ClientPortalApp() {
   const [directorioEstudio, setDirectorioEstudio] = useState([]);
   const [cargandoEstudio, setCargandoEstudio] = useState(false);
 
-  // Política de Privacidad y Términos (Ley 25.326)
+  // Política de Privacidad y Términos (Ley 25.326) y Modal Legal / Perfil
   const [modalPrivacidad, setModalPrivacidad] = useState(false);
+  const [modalLegalPerfil, setModalLegalPerfil] = useState(false);
   const [privacidadAceptada, setPrivacidadAceptada] = useState(() => {
     const saved = leerJsonSeguro(PRIVACY_CONSENT_STORAGE_KEY, null);
     return Boolean(saved?.accepted && saved?.version === PRIVACY_POLICY_VERSION);
@@ -189,11 +197,12 @@ function ClientPortalApp() {
     }
   };
 
-  const mostrarToast = (mensaje, tipo = 'exito') => {
-    setNotificacion({ mensaje, tipo });
+  const mostrarToast = (mensaje, tipo = 'exito', accion = null) => {
+    setNotificacion({ mensaje, tipo, accion });
+    const duracion = accion ? 9000 : 4000;
     setTimeout(() => {
       setNotificacion((actual) => (actual?.mensaje === mensaje ? null : actual));
-    }, 4000);
+    }, duracion);
   };
 
   const expulsarPorSuspension = (infoSusp, cuitIntentado = '') => {
@@ -232,22 +241,17 @@ function ClientPortalApp() {
       return false;
     }
 
+    if (peticionPortalEnCursoRef.current) {
+      return peticionPortalEnCursoRef.current;
+    }
+
     if (!silencioso) {
       setCargando(true);
       setSuspensionInfo(null);
     }
     setErrorLogin('');
+    const ejecutarCarga = (async () => {
     try {
-      const consentimientoActual =
-        leerJsonSeguro(PRIVACY_CONSENT_STORAGE_KEY, null) ||
-        (privacidadAceptada
-          ? {
-              accepted: true,
-              version: PRIVACY_POLICY_VERSION,
-              timestamp: new Date().toISOString()
-            }
-          : null);
-
       const cuitNormalizado = cleanCUIT(
         esLinkFirmado ? credenciales.urlParams.cuitParam || credenciales.cuit : credenciales.cuit
       );
@@ -258,8 +262,7 @@ function ClientPortalApp() {
       const data = await getPortalData({
         ...credenciales,
         cuit: cuitNormalizado,
-        pin: pinNormalizado,
-        consentimiento: consentimientoActual
+        pin: pinNormalizado
       });
 
       // Bloqueo y expulsión inmediata si el cliente está Suspendido o dado de Baja
@@ -295,8 +298,13 @@ function ClientPortalApp() {
       if (!silencioso && !esVerificacionInicial) mostrarToast(msg, 'error');
       return false;
     } finally {
+      peticionPortalEnCursoRef.current = null;
       if (!silencioso) setCargando(false);
     }
+    })();
+
+    peticionPortalEnCursoRef.current = ejecutarCarga;
+    return ejecutarCarga;
   };
 
   const handleActivarBiometria = async () => {
@@ -357,8 +365,14 @@ function ClientPortalApp() {
     let cancelado = false;
 
     const verificarSesionAlInicio = async () => {
+      if (verificacionInicialPromesa) {
+        await verificacionInicialPromesa;
+        if (!cancelado) setVerificandoSesionInicial(false);
+        return;
+      }
+
       if (debeVerificarLinkFirmado) {
-        await cargarDatosCliente(
+        verificacionInicialPromesa = cargarDatosCliente(
           {
             cuit: parametrosUrl.cuitParam,
             pin: parametrosUrl.chatIdParam,
@@ -366,13 +380,17 @@ function ClientPortalApp() {
           },
           { esVerificacionInicial: true }
         );
+        await verificacionInicialPromesa;
+        verificacionInicialPromesa = null;
         if (!cancelado) setVerificandoSesionInicial(false);
         return;
       }
 
       const tieneBiometriaActiva = Boolean(obtenerPerfilBiometrico());
       if (!tieneBiometriaActiva && tieneCredencialesValidas(sesion) && !portalData) {
-        const estadoLogin = await cargarDatosCliente(sesion, { esVerificacionInicial: true });
+        verificacionInicialPromesa = cargarDatosCliente(sesion, { esVerificacionInicial: true });
+        const estadoLogin = await verificacionInicialPromesa;
+        verificacionInicialPromesa = null;
         if (estadoLogin !== true) {
           eliminarStorageSeguro(SESSION_KEY);
           if (!cancelado) setSesion(null);
@@ -402,6 +420,93 @@ function ClientPortalApp() {
   }, [sesion, Boolean(portalData), modoDemo]);
 
   const clienteActual = portalData?.cliente || null;
+  const consentimientoActual = useMemo(
+    () =>
+      normalizarConsentimientoBackend(
+        portalData?.consentimiento || portalData?.cliente?.consentimiento || null
+      ),
+    [portalData]
+  );
+
+  const handleRegistrarConsentimiento = async (datosAceptacion) => {
+    if (!sesion || !clienteActual) return;
+    const res = await registrarConsentimiento({
+      cuit: sesion.cuit || clienteActual.CUIT,
+      pin: sesion.pin,
+      nombre: datosAceptacion?.nombre || clienteActual.Cliente,
+      canal: datosAceptacion?.canal,
+      userAgent: datosAceptacion?.userAgent,
+      aceptoTerminos: true,
+      aceptoPrivacidad: true,
+      aceptoAutorizacion: true
+    });
+
+    const nuevoConsentimiento = normalizarConsentimientoBackend(res?.consentimiento || null);
+    if (nuevoConsentimiento.requerido) {
+      throw new Error(
+        res?.error || 'El servidor no confirmó la vigencia del consentimiento v2.1.'
+      );
+    }
+
+    setPortalData((prev) =>
+      prev
+        ? {
+            ...prev,
+            consentimiento: nuevoConsentimiento,
+            cliente: prev.cliente
+              ? { ...prev.cliente, consentimiento: nuevoConsentimiento }
+              : prev.cliente
+          }
+        : prev
+    );
+    registrarConsentimientoPrivacidad(true);
+    mostrarToast(
+      '¡Consentimiento v2.1 registrado correctamente! Ya podés operar en tu portal.',
+      'exito',
+      nuevoConsentimiento.pdfUrl
+        ? {
+            label: 'Descargar copia PDF',
+            url: nuevoConsentimiento.pdfUrl
+          }
+        : {
+            label: 'Ver mi copia PDF',
+            onClick: () => setModalLegalPerfil(true)
+          }
+    );
+  };
+
+  const handleRevocarConsentimiento = async (datosRevocacion) => {
+    if (!sesion || !clienteActual) return;
+    setAccionGlobalMsg('Registrando revocación de consentimiento...');
+    try {
+      const res = await revocarConsentimiento({
+        cuit: sesion.cuit || clienteActual.CUIT,
+        pin: sesion.pin,
+        canal: datosRevocacion?.canal,
+        userAgent: datosRevocacion?.userAgent,
+        motivo: datosRevocacion?.motivo
+      });
+      const revocado = normalizarConsentimientoBackend(
+        res?.consentimiento || { estado: 'REVOCADO' }
+      );
+      setModalLegalPerfil(false);
+      setPortalData((prev) =>
+        prev
+          ? {
+              ...prev,
+              consentimiento: revocado,
+              cliente: prev.cliente ? { ...prev.cliente, consentimiento: revocado } : prev.cliente
+            }
+          : prev
+      );
+      mostrarToast(
+        'Consentimiento revocado. Se notificó a GR Estudio Impositivo Digital.',
+        'exito'
+      );
+    } finally {
+      setAccionGlobalMsg('');
+    }
+  };
 
   // Cálculos 100% REALES (nunca reciben ni mezclan montos del Simulador)
   const calculosReales = useMemo(() => {
@@ -414,6 +519,7 @@ function ClientPortalApp() {
   );
 
   const handleCerrarSesion = () => {
+    verificacionInicialPromesa = null;
     eliminarStorageSeguro(SESSION_KEY);
     setSesion(null);
     setPortalData(null);
@@ -433,12 +539,32 @@ function ClientPortalApp() {
     }
   };
 
+  const actualizarPortalDataPreservandoConsentimiento = (nuevoPortalData) => {
+    if (!nuevoPortalData) return;
+    setPortalData((prev) => {
+      const consNuevo =
+        nuevoPortalData.consentimiento || nuevoPortalData.cliente?.consentimiento || null;
+      const consPrevio = prev?.consentimiento || prev?.cliente?.consentimiento || null;
+      const consFinal = consNuevo || consPrevio;
+      return {
+        ...nuevoPortalData,
+        ...(consFinal ? { consentimiento: consFinal } : {}),
+        cliente: nuevoPortalData.cliente
+          ? {
+              ...nuevoPortalData.cliente,
+              ...(consFinal ? { consentimiento: consFinal } : {})
+            }
+          : nuevoPortalData.cliente
+      };
+    });
+  };
+
   const handleSolicitarVep = async (payload) => {
     setAccionGlobalMsg('Enviando solicitud...');
     try {
       const res = await requestVep({ cuit: sesion.cuit, pin: sesion.pin, payload });
       if (res?.portalData) {
-        setPortalData(res.portalData);
+        actualizarPortalDataPreservandoConsentimiento(res.portalData);
       } else {
         await cargarDatosCliente(sesion, { silencioso: true });
       }
@@ -459,7 +585,7 @@ function ClientPortalApp() {
     try {
       const res = await requestConstancia({ cuit: sesion.cuit, pin: sesion.pin, payload });
       if (res?.portalData) {
-        setPortalData(res.portalData);
+        actualizarPortalDataPreservandoConsentimiento(res.portalData);
       } else {
         await cargarDatosCliente(sesion, { silencioso: true });
       }
@@ -501,7 +627,7 @@ function ClientPortalApp() {
     try {
       const res = await requestInvoice({ cuit: sesion.cuit, pin: sesion.pin, payload });
       if (res?.portalData) {
-        setPortalData(res.portalData);
+        actualizarPortalDataPreservandoConsentimiento(res.portalData);
       } else {
         await cargarDatosCliente(sesion, { silencioso: true });
       }
@@ -538,7 +664,7 @@ function ClientPortalApp() {
     try {
       const res = await uploadReceipt({ cuit: sesion.cuit, pin: sesion.pin, payload });
       if (res?.portalData) {
-        setPortalData(res.portalData);
+        actualizarPortalDataPreservandoConsentimiento(res.portalData);
       } else {
         await cargarDatosCliente(sesion, { silencioso: true });
       }
@@ -602,18 +728,38 @@ function ClientPortalApp() {
       {notificacion && (
         <div className="fixed top-4 inset-x-0 z-50 flex justify-center px-4 pointer-events-none">
           <div
-            className={`max-w-md w-full pointer-events-auto flex items-center gap-2.5 px-4 py-3 rounded-2xl shadow-xl border text-xs font-extrabold ${
+            className={`max-w-md w-full pointer-events-auto flex items-center justify-between gap-2.5 px-4 py-3 rounded-2xl shadow-xl border text-xs font-extrabold ${
               notificacion.tipo === 'error'
                 ? 'bg-red-600 text-white border-red-700'
                 : 'bg-petroleo text-white border-petroleo-dark'
             }`}
           >
-            {notificacion.tipo === 'error' ? (
-              <AlertTriangle className="w-4 h-4 shrink-0 text-hueso" />
-            ) : (
-              <CheckCircle2 className="w-4 h-4 shrink-0 text-hueso" />
-            )}
-            <span className="leading-snug">{notificacion.mensaje}</span>
+            <div className="flex items-center gap-2.5 min-w-0">
+              {notificacion.tipo === 'error' ? (
+                <AlertTriangle className="w-4 h-4 shrink-0 text-hueso" />
+              ) : (
+                <CheckCircle2 className="w-4 h-4 shrink-0 text-hueso" />
+              )}
+              <span className="leading-snug">{notificacion.mensaje}</span>
+            </div>
+            {notificacion.accion?.url ? (
+              <a
+                href={notificacion.accion.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-2.5 py-1.5 rounded-xl bg-[#FBF8CC] text-[#0F4C5C] font-black text-[11px] shrink-0 hover:bg-white transition"
+              >
+                {notificacion.accion.label}
+              </a>
+            ) : notificacion.accion?.onClick ? (
+              <button
+                type="button"
+                onClick={notificacion.accion.onClick}
+                className="px-2.5 py-1.5 rounded-xl bg-[#FBF8CC] text-[#0F4C5C] font-black text-[11px] shrink-0 hover:bg-white transition"
+              >
+                {notificacion.accion.label}
+              </button>
+            ) : null}
           </div>
         </div>
       )}
@@ -643,6 +789,13 @@ function ClientPortalApp() {
           perfilBiometrico={perfilBiometrico}
           onLoginBiometrico={handleLoginBiometrico}
           onEliminarBiometria={handleEliminarBiometria}
+        />
+      ) : consentimientoActual.requerido ? (
+        <ConsentimientoGate
+          cliente={clienteActual}
+          consentimiento={consentimientoActual}
+          onAceptarConsentimiento={handleRegistrarConsentimiento}
+          onCerrarSesion={handleCerrarSesion}
         />
       ) : (
         <div className="min-h-screen bg-[#F8FAFC] flex flex-col">
@@ -765,12 +918,15 @@ function ClientPortalApp() {
             {tabActiva === 'inicio' && (
               <InicioTab
                 cliente={clienteActual}
+                consentimiento={consentimientoActual}
                 calculos={calculosReales}
                 alertasArca={portalData?.alertasArca || []}
                 novedades={portalData?.novedades || []}
                 cantidadDocumentos={(portalData?.solicitudesTramites || []).length}
                 actualizando={cargando}
                 onActualizarInforme={handleRefrescar}
+                onRevocarConsentimiento={handleRevocarConsentimiento}
+                onVerPoliticaPrivacidad={() => setModalPrivacidad(true)}
                 onGuardarSuscripcionPush={(subData) =>
                   savePushSubscription({
                     cuit: sesion?.cuit || clienteActual.CUIT,
@@ -850,11 +1006,11 @@ function ClientPortalApp() {
             <footer className="mt-6 pt-4 border-t border-slate-200/80 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
               <button
                 type="button"
-                onClick={() => setModalPrivacidad(true)}
+                onClick={() => setModalLegalPerfil(true)}
                 className="inline-flex items-center gap-1.5 font-bold text-petroleo hover:text-ladrillo hover:underline transition"
               >
                 <Shield className="w-3.5 h-3.5" />
-                <span>Política de Privacidad</span>
+                <span>Legal y Privacidad (v2.1)</span>
               </button>
 
               {biometriaDisponible &&
@@ -890,6 +1046,46 @@ function ClientPortalApp() {
             }}
             badgeAlertas={alertasNoLeidas}
           />
+        </div>
+      )}
+
+      {/* MODAL LEGAL Y PRIVACIDAD DEL PERFIL (DESCARGA PDF + REVOCACIÓN) */}
+      {modalLegalPerfil && clienteActual && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/65 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => setModalLegalPerfil(false)}
+        >
+          <div
+            className="bg-[#F8FAFC] w-full max-w-md rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden max-h-[90vh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="bg-petroleo text-white px-5 py-4 flex items-center justify-between border-b-4 border-ladrillo">
+              <div className="flex items-center gap-2">
+                <Shield className="w-5 h-5 text-hueso" />
+                <h4 className="font-extrabold text-base">Perfil — Legal y Privacidad</h4>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalLegalPerfil(false)}
+                className="p-1 rounded-lg hover:bg-white/15"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-4">
+              <LegalPrivacidadCard
+                cliente={clienteActual}
+                consentimiento={consentimientoActual}
+                onRevocarConsentimiento={handleRevocarConsentimiento}
+                onVerPolitica={() => {
+                  setModalLegalPerfil(false);
+                  setModalPrivacidad(true);
+                }}
+                onToast={mostrarToast}
+                compacto
+              />
+            </div>
+          </div>
         </div>
       )}
 

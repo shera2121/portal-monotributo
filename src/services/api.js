@@ -29,6 +29,10 @@ import {
   limpiarFechasLargasEnTexto
 } from '../utils/fiscalCalculations.js';
 import { resolverCondicionIvaRG5616 } from '../utils/rg5616.js';
+import {
+  VERSION_TERMINOS_VIGENTE,
+  normalizarConsentimientoBackend
+} from '../utils/consentimiento.js';
 import { leerStorageSeguro, guardarStorageSeguro, leerJsonSeguro, guardarJsonSeguro } from '../utils/storage.js';
 
 const DEMO_DB_KEY = 'gr_portal_demo_db_v2';
@@ -85,6 +89,10 @@ export function detectarSuspensionAcceso(data = null, registro = null) {
 }
 
 export function obtenerAppsScriptUrl() {
+  const envUrl = String(import.meta.env.VITE_APPS_SCRIPT_URL || '').trim();
+  if (envUrl && envUrl.startsWith('https://script.google.com/')) {
+    return envUrl;
+  }
   const guardada = leerStorageSeguro(APPS_SCRIPT_STORAGE_KEY, '');
   return (guardada || APPS_SCRIPT_URL || '').trim();
 }
@@ -419,8 +427,13 @@ function normalizarRespuestaPortal(data, cuitBuscado = '', pinBuscado = '') {
       cli.solicitudVepPendiente = derivado.ultimoPendiente;
     }
 
+    const consentimientoNorm = normalizarConsentimientoBackend(
+      data.consentimiento || data.cliente?.consentimiento || null
+    );
+
     return {
       cliente: cli,
+      consentimiento: consentimientoNorm,
       resumen12Meses: resumen,
       ventas: Array.isArray(data.ventas) ? data.ventas : [],
       comprasGastos: Array.isArray(data.comprasGastos) ? data.comprasGastos : [],
@@ -467,6 +480,7 @@ function normalizarRespuestaPortal(data, cuitBuscado = '', pinBuscado = '') {
 
     return {
       cliente: encontrado,
+      consentimiento: normalizarConsentimientoBackend(encontrado.consentimiento || null),
       resumen12Meses: {
         ventasAcumuladas: encontrado.Total_Ventas_Facturadas,
         comprasGastosAcumulados: encontrado.Total_Compras_Gastos,
@@ -531,6 +545,7 @@ export async function getPortalData({ cuit, pin, urlParams = null, urlManual = n
     return {
       ...db,
       cliente: clienteDemoNorm,
+      consentimiento: normalizarConsentimientoBackend(db.consentimiento || null),
       solicitudesTramites: normalizarSolicitudesDocumentos(db, db.cliente?.CUIT || cuitLimpio),
       novedades: normalizarNovedades(db.novedades),
       _demo: true
@@ -565,6 +580,8 @@ export async function getPortalData({ cuit, pin, urlParams = null, urlManual = n
   }
 
   // Caso B: Contrato nuevo + parámetros de transición (cuit, pin y chat_id)
+  // Importante: NO enviar privacy_accepted por GET para evitar auto-aceptación legacy;
+  // la aceptación oficial v2.1 se registra exclusivamente vía POST action='registrarConsentimiento'.
   const qNuevo = new URLSearchParams({
     action: 'getPortalData',
     modo: 'login_cliente',
@@ -572,12 +589,6 @@ export async function getPortalData({ cuit, pin, urlParams = null, urlManual = n
     pin: pinLimpio,
     chat_id: pinLimpio
   });
-
-  if (consentimiento?.accepted) {
-    qNuevo.set('privacy_accepted', 'true');
-    if (consentimiento.version) qNuevo.set('privacy_version', consentimiento.version);
-    if (consentimiento.timestamp) qNuevo.set('privacy_at', consentimiento.timestamp);
-  }
 
   const res = await fetch(`${urlBase}${sep}${qNuevo.toString()}`, { redirect: 'follow' });
   const data = await res.json();
@@ -607,21 +618,34 @@ async function postAppsScript(action, cuit, pin, payload) {
     throw new Error('Falta configurar la URL de Google Apps Script en src/config.js.');
   }
 
-  const res = await fetch(urlBase, {
-    method: 'POST',
-    redirect: 'follow',
-    headers: {
-      'Content-Type': 'text/plain;charset=utf-8'
-    },
-    body: JSON.stringify({
-      action,
-      cuit: cleanCUIT(cuit),
-      pin: String(pin || '').trim(),
-      payload
-    })
-  });
+  let res;
+  try {
+    res = await fetch(urlBase, {
+      method: 'POST',
+      redirect: 'follow',
+      headers: {
+        'Content-Type': 'text/plain;charset=utf-8'
+      },
+      body: JSON.stringify({
+        action,
+        cuit: cleanCUIT(cuit),
+        pin: String(pin || '').trim(),
+        payload
+      })
+    });
+  } catch (errNet) {
+    throw new Error(
+      `Error de red al enviar "${action}" al servidor del estudio: ${errNet?.message || 'sin conexión o bloqueado por el navegador'}.`
+    );
+  }
 
   const text = await res.text();
+  if (!res.ok) {
+    throw new Error(
+      `El servidor Apps Script devolvió HTTP ${res.status} al ejecutar "${action}".`
+    );
+  }
+
   try {
     const json = JSON.parse(text);
     const suspPost = detectarSuspensionAcceso(json, json?.cliente || null);
@@ -1132,6 +1156,118 @@ export async function guardarPdfFacturaEstilizada({
     pdfBase64: String(pdfBase64).trim(),
     fileName: String(fileName || 'Factura_ARCA.pdf').trim()
   });
+}
+
+/**
+ * 6B. Registrar aceptación obligatoria de Consentimiento Legal v2.1 (App Android / Portal PWA)
+ */
+export async function registrarConsentimiento({
+  cuit,
+  pin,
+  nombre = '',
+  canal = 'Portal PWA',
+  userAgent = '',
+  aceptoTerminos = true,
+  aceptoPrivacidad = true,
+  aceptoAutorizacion = true
+}) {
+  const cuitLimpio = cleanCUIT(cuit);
+  if (!aceptoTerminos || !aceptoPrivacidad || !aceptoAutorizacion) {
+    throw new Error('Debés confirmar los 3 documentos legales v2.1 antes de continuar.');
+  }
+
+  if (estaEnModoDemo()) {
+    await esperar(450);
+    const db = obtenerDbDemo();
+    const fechaAhora = new Date().toLocaleString('es-AR');
+    const consentimientoDemo = {
+      requerido: false,
+      aceptado: true,
+      estado: 'ACEPTADO',
+      versionVigente: VERSION_TERMINOS_VIGENTE,
+      versionAceptada: VERSION_TERMINOS_VIGENTE,
+      fechaAceptacion: fechaAhora,
+      fechaRevocacion: null,
+      pdfUrl: null
+    };
+    db.consentimiento = consentimientoDemo;
+    guardarDbDemo(db);
+    return { ok: true, consentimiento: consentimientoDemo };
+  }
+
+  const res = await postAppsScript('registrarConsentimiento', cuitLimpio, pin, {
+    cuit: cuitLimpio,
+    nombre: String(nombre || '').trim(),
+    canal: String(canal || 'Portal PWA').trim(),
+    userAgent: String(userAgent || '').trim(),
+    versionTerminos: VERSION_TERMINOS_VIGENTE,
+    versionPrivacidad: VERSION_TERMINOS_VIGENTE,
+    aceptoTerminos: true,
+    aceptoPrivacidad: true,
+    aceptoAutorizacion: true,
+    confirmado: true
+  });
+
+  if (res && typeof res.raw === 'string' && !res.consentimiento) {
+    throw new Error(
+      'El servidor Apps Script devolvió una respuesta no JSON al registrar el consentimiento. Verificá que la URL /exec corresponda al despliegue vigente (Versión 39).'
+    );
+  }
+
+  return {
+    ...res,
+    consentimiento: normalizarConsentimientoBackend(res?.consentimiento || null)
+  };
+}
+
+/**
+ * 6C. Revocar consentimiento legal desde Perfil / Legal y Privacidad
+ */
+export async function revocarConsentimiento({
+  cuit,
+  pin,
+  canal = 'Portal PWA',
+  userAgent = '',
+  motivo = 'Revocado desde Portal PWA / App Android'
+}) {
+  const cuitLimpio = cleanCUIT(cuit);
+
+  if (estaEnModoDemo()) {
+    await esperar(380);
+    const db = obtenerDbDemo();
+    const fechaAhora = new Date().toLocaleString('es-AR');
+    const consentimientoRev = {
+      requerido: true,
+      aceptado: false,
+      estado: 'REVOCADO',
+      versionVigente: VERSION_TERMINOS_VIGENTE,
+      versionAceptada: null,
+      fechaAceptacion: null,
+      fechaRevocacion: fechaAhora,
+      pdfUrl: null
+    };
+    db.consentimiento = consentimientoRev;
+    guardarDbDemo(db);
+    return { ok: true, consentimiento: consentimientoRev };
+  }
+
+  const res = await postAppsScript('revocarConsentimiento', cuitLimpio, pin, {
+    cuit: cuitLimpio,
+    canal: String(canal || 'Portal PWA').trim(),
+    userAgent: String(userAgent || '').trim(),
+    motivo: String(motivo || '').trim()
+  });
+
+  if (res && typeof res.raw === 'string' && !res.consentimiento) {
+    throw new Error(
+      'El servidor Apps Script devolvió una respuesta no JSON al revocar el consentimiento. Verificá el despliegue vigente (Versión 39).'
+    );
+  }
+
+  return {
+    ...res,
+    consentimiento: normalizarConsentimientoBackend(res?.consentimiento || { estado: 'REVOCADO' })
+  };
 }
 
 // ============================================================================
