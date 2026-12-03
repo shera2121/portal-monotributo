@@ -19,6 +19,7 @@ import {
   getPortalData,
   guardarAppsScriptUrl,
   guardarPdfFacturaEstilizada,
+  limpiarCacheDemoResidual,
   obtenerAppsScriptUrl,
   registrarConsentimiento,
   requestConstancia,
@@ -154,6 +155,8 @@ function ClientPortalApp() {
   const [suspensionInfo, setSuspensionInfo] = useState(null);
   const [notificacion, setNotificacion] = useState(null);
   const peticionPortalEnCursoRef = useRef(null);
+  const peticionCuitEnCursoRef = useRef('');
+  const sesionEpochRef = useRef(0);
 
   // Modal Modo Estudio (compatibilidad con contador)
   const [modalEstudio, setModalEstudio] = useState(false);
@@ -206,10 +209,15 @@ function ClientPortalApp() {
   };
 
   const expulsarPorSuspension = (infoSusp, cuitIntentado = '') => {
+    sesionEpochRef.current += 1;
+    peticionPortalEnCursoRef.current = null;
+    peticionCuitEnCursoRef.current = '';
+    verificacionInicialPromesa = null;
     eliminarStorageSeguro(SESSION_KEY);
     setSesion(null);
     setPortalData(null);
     setTabActiva('inicio');
+    setSolapaHistorial('compras');
     setErrorLogin('');
     setSuspensionInfo({
       suspendido: true,
@@ -241,9 +249,38 @@ function ClientPortalApp() {
       return false;
     }
 
-    if (peticionPortalEnCursoRef.current) {
+    const cuitNormalizado = cleanCUIT(
+      esLinkFirmado ? credenciales.urlParams.cuitParam || credenciales.cuit : credenciales.cuit
+    );
+    const pinNormalizado = String(
+      esLinkFirmado ? credenciales.urlParams.chatIdParam || credenciales.pin : credenciales.pin
+    ).trim();
+
+    // Solo reutilizar una promesa en curso si corresponde exactamente al MISMO CUIT
+    if (
+      peticionPortalEnCursoRef.current &&
+      peticionCuitEnCursoRef.current === cuitNormalizado
+    ) {
       return peticionPortalEnCursoRef.current;
     }
+
+    // Si cambia el CUIT respecto al cliente cargado en memoria, purgar todo estado previo de inmediato
+    const cuitEnMemoria = cleanCUIT(portalData?.cliente?.CUIT || sesion?.cuit || '');
+    if (cuitEnMemoria && cuitEnMemoria !== cuitNormalizado) {
+      sesionEpochRef.current += 1;
+      peticionPortalEnCursoRef.current = null;
+      peticionCuitEnCursoRef.current = '';
+      verificacionInicialPromesa = null;
+      limpiarCacheDemoResidual();
+      setPortalData(null);
+      setSesion(null);
+      eliminarStorageSeguro(SESSION_KEY);
+      setTabActiva('inicio');
+      setSolapaHistorial('compras');
+      setBannerBiometriaOculto(false);
+    }
+
+    const epochPeticion = sesionEpochRef.current;
 
     if (!silencioso) {
       setCargando(true);
@@ -252,18 +289,16 @@ function ClientPortalApp() {
     setErrorLogin('');
     const ejecutarCarga = (async () => {
     try {
-      const cuitNormalizado = cleanCUIT(
-        esLinkFirmado ? credenciales.urlParams.cuitParam || credenciales.cuit : credenciales.cuit
-      );
-      const pinNormalizado = String(
-        esLinkFirmado ? credenciales.urlParams.chatIdParam || credenciales.pin : credenciales.pin
-      ).trim();
-
       const data = await getPortalData({
         ...credenciales,
         cuit: cuitNormalizado,
         pin: pinNormalizado
       });
+
+      // Descartar respuesta obsoleta si la sesión se cerró o cambió de CUIT mientras viajaba
+      if (epochPeticion !== sesionEpochRef.current) {
+        return false;
+      }
 
       // Bloqueo y expulsión inmediata si el cliente está Suspendido o dado de Baja
       if (data && data.suspendido === true) {
@@ -275,7 +310,7 @@ function ClientPortalApp() {
       const pinRespuesta = String(
         pinNormalizado || data?.cliente?.PIN || data?.cliente?.Chat_ID || ''
       ).trim();
-      if (!/^\d{11}$/.test(cuitRespuesta) || !pinRespuesta) {
+      if (!/^\d{11}$/.test(cuitRespuesta) || cuitRespuesta !== cuitNormalizado || !pinRespuesta) {
         throw new Error('No se pudieron validar las credenciales del contribuyente.');
       }
 
@@ -289,6 +324,9 @@ function ClientPortalApp() {
       guardarJsonSeguro(SESSION_KEY, nuevaSesion);
       return true;
     } catch (err) {
+      if (epochPeticion !== sesionEpochRef.current) {
+        return false;
+      }
       if (err?.suspension?.suspendido === true) {
         expulsarPorSuspension(err.suspension, credenciales?.cuit);
         return 'suspendido';
@@ -298,12 +336,16 @@ function ClientPortalApp() {
       if (!silencioso && !esVerificacionInicial) mostrarToast(msg, 'error');
       return false;
     } finally {
-      peticionPortalEnCursoRef.current = null;
-      if (!silencioso) setCargando(false);
+      if (peticionPortalEnCursoRef.current === ejecutarCarga) {
+        peticionPortalEnCursoRef.current = null;
+        peticionCuitEnCursoRef.current = '';
+      }
+      if (!silencioso && epochPeticion === sesionEpochRef.current) setCargando(false);
     }
     })();
 
     peticionPortalEnCursoRef.current = ejecutarCarga;
+    peticionCuitEnCursoRef.current = cuitNormalizado;
     return ejecutarCarga;
   };
 
@@ -519,11 +561,19 @@ function ClientPortalApp() {
   );
 
   const handleCerrarSesion = () => {
+    sesionEpochRef.current += 1;
+    peticionPortalEnCursoRef.current = null;
+    peticionCuitEnCursoRef.current = '';
     verificacionInicialPromesa = null;
+    limpiarCacheDemoResidual();
     eliminarStorageSeguro(SESSION_KEY);
     setSesion(null);
     setPortalData(null);
+    setSuspensionInfo(null);
+    setCargando(false);
     setTabActiva('inicio');
+    setSolapaHistorial('compras');
+    setBannerBiometriaOculto(false);
     setErrorLogin('');
     mostrarToast('Sesión cerrada correctamente.');
   };
@@ -917,6 +967,7 @@ function ClientPortalApp() {
 
             {tabActiva === 'inicio' && (
               <InicioTab
+                key={clienteActual.CUIT}
                 cliente={clienteActual}
                 consentimiento={consentimientoActual}
                 calculos={calculosReales}
@@ -952,6 +1003,7 @@ function ClientPortalApp() {
 
             {tabActiva === 'facturar' && (
               <FacturarTab
+                key={clienteActual.CUIT}
                 cliente={clienteActual}
                 ventas={portalData?.ventas || []}
                 sesionPin={sesion?.pin || ''}
@@ -969,6 +1021,7 @@ function ClientPortalApp() {
 
             {tabActiva === 'cargar' && (
               <CargarComprobanteTab
+                key={clienteActual.CUIT}
                 comprasGastos={portalData?.comprasGastos || []}
                 modoDemo={modoDemo}
                 onAnalizarComprobante={(payload) =>
@@ -986,6 +1039,7 @@ function ClientPortalApp() {
 
             {tabActiva === 'historial' && (
               <HistorialTab
+                key={clienteActual.CUIT}
                 cliente={clienteActual}
                 ventas={portalData?.ventas || []}
                 comprasGastos={portalData?.comprasGastos || []}

@@ -27,6 +27,7 @@ import { verificarBiometriaParaEmision } from '../utils/biometricAuth.js';
 import { compartirDocumento, descargarBlob } from '../utils/documentHelpers.js';
 import {
   cleanCUIT,
+  esActividadVentaCosasMuebles,
   extraerVtoCae,
   formatARS,
   formatCUIT,
@@ -92,11 +93,20 @@ export default function FacturarTab({
 
   useEffect(() => {
     setDisenoMarca(leerDisenoCliente(cliente?.CUIT, cliente));
-  }, [cliente?.CUIT]);
+    setConcepto(
+      cliente?.esVentaBienes || esActividadVentaCosasMuebles(cliente?.Actividad)
+        ? 'Productos'
+        : 'Servicios'
+    );
+  }, [cliente?.CUIT, cliente?.Actividad, cliente?.esVentaBienes]);
 
   const [tipoComprobante, setTipoComprobante] = useState('Factura C');
   const [facturaAsociada, setFacturaAsociada] = useState('');
-  const [concepto, setConcepto] = useState('Servicios');
+  const [concepto, setConcepto] = useState(() =>
+    cliente?.esVentaBienes || esActividadVentaCosasMuebles(cliente?.Actividad)
+      ? 'Productos'
+      : 'Servicios'
+  );
   const [fecha, setFecha] = useState(getHoyISO());
   const [fechaDesde, setFechaDesde] = useState(rangoMes.inicio);
   const [fechaHasta, setFechaHasta] = useState(rangoMes.fin);

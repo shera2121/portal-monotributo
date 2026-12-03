@@ -25,6 +25,8 @@ import { crearDatosDemoIniciales } from '../data/mockData.js';
 import {
   cleanCUIT,
   normalizarCliente,
+  normalizarTextoSinAcentos,
+  parseMontoSeguro,
   getHoyISO,
   limpiarFechasLargasEnTexto
 } from '../utils/fiscalCalculations.js';
@@ -33,7 +35,13 @@ import {
   VERSION_TERMINOS_VIGENTE,
   normalizarConsentimientoBackend
 } from '../utils/consentimiento.js';
-import { leerStorageSeguro, guardarStorageSeguro, leerJsonSeguro, guardarJsonSeguro } from '../utils/storage.js';
+import {
+  leerStorageSeguro,
+  guardarStorageSeguro,
+  eliminarStorageSeguro,
+  leerJsonSeguro,
+  guardarJsonSeguro
+} from '../utils/storage.js';
 
 const DEMO_DB_KEY = 'gr_portal_demo_db_v2';
 const APPS_SCRIPT_STORAGE_KEY = 'gr_apps_script_url';
@@ -89,12 +97,19 @@ export function detectarSuspensionAcceso(data = null, registro = null) {
 }
 
 export function obtenerAppsScriptUrl() {
-  const envUrl = String(import.meta.env.VITE_APPS_SCRIPT_URL || '').trim();
+  const metaEnv = (typeof import.meta !== 'undefined' && import.meta.env) || {};
+  const envUrl = String(metaEnv.VITE_APPS_SCRIPT_URL || '').trim();
   if (envUrl && envUrl.startsWith('https://script.google.com/')) {
     return envUrl;
   }
   const guardada = leerStorageSeguro(APPS_SCRIPT_STORAGE_KEY, '');
   return (guardada || APPS_SCRIPT_URL || '').trim();
+}
+
+export function limpiarCacheDemoResidual() {
+  if (!estaEnModoDemo()) {
+    eliminarStorageSeguro(DEMO_DB_KEY);
+  }
 }
 
 export function guardarAppsScriptUrl(url) {
@@ -343,10 +358,144 @@ function derivarEstadoVepDesdeSolicitudes(solicitudes = [], cuotaFallback = 0) {
   return { ultimoEnviado, ultimoPendiente };
 }
 
+function coincidePropietarioFila(row, cuitNorm, nombreNorm, camposCuitPropios = []) {
+  for (const campo of camposCuitPropios) {
+    const rowCuit = cleanCUIT(row?.[campo] || '');
+    if (rowCuit && cuitNorm && rowCuit !== cuitNorm) {
+      return false;
+    }
+  }
+
+  const rawNombreFila =
+    row?.cliente ??
+    row?.Cliente ??
+    row?.clienteTelegram ??
+    row?.['Cliente (Telegram)'] ??
+    row?.nombreCliente ??
+    '';
+  const rowNombreNorm = normalizarTextoSinAcentos(rawNombreFila);
+  if (
+    rowNombreNorm &&
+    nombreNorm &&
+    !/^cliente\s*#\d+$/.test(nombreNorm) &&
+    nombreNorm !== 'contribuyente' &&
+    rowNombreNorm !== nombreNorm
+  ) {
+    return false;
+  }
+
+  return true;
+}
+
+/**
+ * Filtra y normaliza comprobantes de ventas asegurando aislamiento estricto por CUIT/cliente
+ * y descartando filas vacías de planilla. Nunca inyecta comprobantes mock cuando viene [].
+ */
+export function normalizarVentasCliente(rawVentas, cuitCliente = '', nombreCliente = '') {
+  if (!Array.isArray(rawVentas) || rawVentas.length === 0) {
+    return { items: [], rechazadosPorCliente: 0 };
+  }
+
+  const cuitNorm = cleanCUIT(cuitCliente);
+  const nombreNorm = normalizarTextoSinAcentos(nombreCliente);
+  const camposCuitEmisorCliente = [
+    'cuit',
+    'CUIT',
+    'Cuit',
+    'cuitCliente',
+    'cuit_cliente',
+    'cuitEmisor',
+    'emisorCuit'
+  ];
+
+  let rechazadosPorCliente = 0;
+  const items = [];
+
+  for (const row of rawVentas) {
+    if (!row || typeof row !== 'object') continue;
+
+    if (!coincidePropietarioFila(row, cuitNorm, nombreNorm, camposCuitEmisorCliente)) {
+      rechazadosPorCliente += 1;
+      continue;
+    }
+
+    const importe = parseMontoSeguro(row.importe ?? row.total ?? row.monto, 0);
+    const cae = String(row.cae || '').trim();
+    const nro = String(row.numeroComprobante || '').trim();
+    const desc = String(row.descripcion || '').trim();
+    const arch = String(row.archivoUrl || row.pdfUrl || '').trim();
+    const nroSignificativo =
+      Boolean(nro) && !/^(s\/n|s\/d|-|sin\s*n[uú]mero)$/i.test(nro);
+
+    // Descartar filas fantasma completamente vacías de Google Sheets
+    if (importe <= 0 && !cae && !nroSignificativo && !desc && !arch) {
+      continue;
+    }
+
+    items.push({
+      ...row,
+      importe
+    });
+  }
+
+  return { items, rechazadosPorCliente };
+}
+
+/**
+ * Filtra y normaliza comprobantes de compras/gastos asegurando aislamiento por CUIT/cliente
+ * (sin confundir `cuitEmisor`, que en compras pertenece al proveedor).
+ */
+export function normalizarComprasCliente(rawCompras, cuitCliente = '', nombreCliente = '') {
+  if (!Array.isArray(rawCompras) || rawCompras.length === 0) {
+    return { items: [], rechazadosPorCliente: 0 };
+  }
+
+  const cuitNorm = cleanCUIT(cuitCliente);
+  const nombreNorm = normalizarTextoSinAcentos(nombreCliente);
+  const camposCuitCompradorCliente = [
+    'cuit',
+    'CUIT',
+    'Cuit',
+    'cuitCliente',
+    'cuit_cliente',
+    'cuitReceptor'
+  ];
+
+  let rechazadosPorCliente = 0;
+  const items = [];
+
+  for (const row of rawCompras) {
+    if (!row || typeof row !== 'object') continue;
+
+    if (!coincidePropietarioFila(row, cuitNorm, nombreNorm, camposCuitCompradorCliente)) {
+      rechazadosPorCliente += 1;
+      continue;
+    }
+
+    const importe = parseMontoSeguro(row.importe ?? row.total ?? row.monto, 0);
+    const cae = String(row.cae || '').trim();
+    const proveedor = String(row.proveedor || row.entidad || '').trim();
+    const obs = String(row.observacion || '').trim();
+    const arch = String(row.archivoUrl || row.archivoNombre || '').trim();
+    const esConciliacion = String(row.tipoOperacion || '').toUpperCase() === 'CONCILIACION';
+
+    if (importe <= 0 && !cae && !proveedor && !obs && !arch && !esConciliacion) {
+      continue;
+    }
+
+    items.push({
+      ...row,
+      importe
+    });
+  }
+
+  return { items, rechazadosPorCliente };
+}
+
 /**
  * Normaliza cualquier respuesta del backend (nuevo contrato getPortalData o legacy array)
  */
-function normalizarRespuestaPortal(data, cuitBuscado = '', pinBuscado = '') {
+export function normalizarRespuestaPortal(data, cuitBuscado = '', pinBuscado = '') {
   // 0. Bloqueo centralizado si la respuesta raíz o cliente indica Suspensión / Baja
   if (data && !Array.isArray(data)) {
     const suspRaiz = detectarSuspensionAcceso(data, data.cliente || null);
@@ -395,17 +544,37 @@ function normalizarRespuestaPortal(data, cuitBuscado = '', pinBuscado = '') {
       return null;
     }
 
-    const resumen = data.resumen12Meses || {
-      ventasAcumuladas: cli.Total_Ventas_Facturadas,
-      comprasGastosAcumulados: cli.Total_Compras_Gastos,
-      ultimaActualizacion: new Date().toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })
-    };
+    const ventasNorm = normalizarVentasCliente(data.ventas, cuitClienteNorm, cli.Cliente);
+    const comprasNorm = normalizarComprasCliente(data.comprasGastos, cuitClienteNorm, cli.Cliente);
+
+    const resumen =
+      data.resumen12Meses && typeof data.resumen12Meses === 'object'
+        ? { ...data.resumen12Meses }
+        : {
+            ventasAcumuladas: cli.Total_Ventas_Facturadas,
+            comprasGastosAcumulados: cli.Total_Compras_Gastos,
+            ultimaActualizacion: new Date().toLocaleTimeString('es-AR', {
+              hour: '2-digit',
+              minute: '2-digit'
+            })
+          };
 
     if (resumen.ventasAcumuladas !== undefined && cli.Total_Ventas_Facturadas === 0) {
-      cli.Total_Ventas_Facturadas = Number(resumen.ventasAcumuladas) || 0;
+      cli.Total_Ventas_Facturadas = parseMontoSeguro(resumen.ventasAcumuladas, 0);
     }
     if (resumen.comprasGastosAcumulados !== undefined && cli.Total_Compras_Gastos === 0) {
-      cli.Total_Compras_Gastos = Number(resumen.comprasGastosAcumulados) || 0;
+      cli.Total_Compras_Gastos = parseMontoSeguro(resumen.comprasGastosAcumulados, 0);
+    }
+
+    // Si la respuesta filtró comprobantes ajenos y el cliente quedó con 0 comprobantes propios,
+    // evitar arrastrar acumulados contaminados de otro CUIT.
+    if (ventasNorm.rechazadosPorCliente > 0 && ventasNorm.items.length === 0) {
+      cli.Total_Ventas_Facturadas = 0;
+      resumen.ventasAcumuladas = 0;
+    }
+    if (comprasNorm.rechazadosPorCliente > 0 && comprasNorm.items.length === 0) {
+      cli.Total_Compras_Gastos = 0;
+      resumen.comprasGastosAcumulados = 0;
     }
 
     const solicitudesNorm = normalizarSolicitudesDocumentos(data, cli.CUIT || cuitBuscado);
@@ -431,13 +600,21 @@ function normalizarRespuestaPortal(data, cuitBuscado = '', pinBuscado = '') {
       data.consentimiento || data.cliente?.consentimiento || null
     );
 
+    const alertasNorm = Array.isArray(data.alertasArca)
+      ? data.alertasArca.filter((a) => {
+          if (!a || typeof a !== 'object') return false;
+          const aCuit = cleanCUIT(a.cuit || a.CUIT || '');
+          return !aCuit || aCuit === cuitClienteNorm;
+        })
+      : [];
+
     return {
       cliente: cli,
       consentimiento: consentimientoNorm,
       resumen12Meses: resumen,
-      ventas: Array.isArray(data.ventas) ? data.ventas : [],
-      comprasGastos: Array.isArray(data.comprasGastos) ? data.comprasGastos : [],
-      alertasArca: Array.isArray(data.alertasArca) ? data.alertasArca : [],
+      ventas: ventasNorm.items,
+      comprasGastos: comprasNorm.items,
+      alertasArca: alertasNorm,
       solicitudesTramites: solicitudesNorm,
       novedades: normalizarNovedades(data.novedades || data.banners)
     };
@@ -552,7 +729,8 @@ export async function getPortalData({ cuit, pin, urlParams = null, urlManual = n
     };
   }
 
-  // MODO PRODUCCIÓN (Google Apps Script)
+  // MODO PRODUCCIÓN (Google Apps Script) — limpiar cualquier residuo de base demo local
+  limpiarCacheDemoResidual();
   const urlBase = (urlManual || obtenerAppsScriptUrl()).trim();
   if (!urlBase || !urlBase.startsWith('https://script.google.com/')) {
     throw new Error('No está configurada la URL de Google Apps Script. Revisá src/config.js o configurála desde Modo Estudio.');

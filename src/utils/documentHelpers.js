@@ -98,7 +98,7 @@ export function generarPdfConstancia(cliente) {
     lineas: [
       { etiqueta: 'CUIT', valor: formatCUIT(c.CUIT) },
       { etiqueta: 'Categoria Vigente', valor: `Categoria ${c.Categoria_Actual || 'A'}` },
-      { etiqueta: 'Actividad', valor: c.Actividad || 'Servicios' },
+      { etiqueta: 'Actividad', valor: c.Actividad || c.Tipo_Actividad_Monotributo || 'Sin especificar' },
       { etiqueta: 'Jurisdiccion', valor: c.Localidad || 'Salta' },
       { etiqueta: 'Cuota Mensual', valor: formatARS(c.Importe_Cuota) },
       { etiqueta: 'Fecha de Emision', valor: formatFechaAR(c.constanciaDisponible?.fechaEmision || new Date().toISOString().slice(0, 10)) },

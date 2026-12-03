@@ -69,12 +69,13 @@ function keyPresupuestosSeq(cuit) {
 }
 
 export function leerDisenoCliente(cuit, cliente = null) {
-  const guardado = leerJsonSeguro(keyDiseno(cuit), null);
+  const cuitLimpio = cleanCUIT(cuit);
+  const guardado = cuitLimpio.length === 11 ? leerJsonSeguro(keyDiseno(cuitLimpio), null) : null;
   const base = {
     ...DISENO_DEFAULT,
     nombreComercial: cliente?.NombreFantasia || cliente?.Cliente || '',
     domicilioComercial: cliente?.Localidad ? `${cliente.Localidad}, Argentina` : 'Salta, Argentina',
-    ingresosBrutos: cleanCUIT(cuit) || ''
+    ingresosBrutos: cuitLimpio || ''
   };
   if (!guardado || typeof guardado !== 'object') return base;
   return {
@@ -195,7 +196,9 @@ export function consumirSiguienteNumeroPresupuesto(cuit) {
 }
 
 export function leerPresupuestosCliente(cuit) {
-  const lista = leerJsonSeguro(keyPresupuestos(cuit), []);
+  const cuitLimpio = cleanCUIT(cuit);
+  if (cuitLimpio.length !== 11) return [];
+  const lista = leerJsonSeguro(keyPresupuestos(cuitLimpio), []);
   return Array.isArray(lista) ? lista : [];
 }
 
@@ -248,7 +251,9 @@ export function guardarItemsFacturaLocal(cuit, claves = [], items = []) {
 }
 
 export function leerItemsFacturaLocal(cuit, { cae, numeroComprobante, id } = {}) {
-  const mapa = leerJsonSeguro(keyItemsFacturas(cuit), null);
+  const cuitLimpio = cleanCUIT(cuit);
+  if (cuitLimpio.length !== 11) return null;
+  const mapa = leerJsonSeguro(keyItemsFacturas(cuitLimpio), null);
   if (!mapa || typeof mapa !== 'object') return null;
   const candidatas = [cae, numeroComprobante, id]
     .map((k) => String(k || '').trim())
@@ -310,7 +315,9 @@ export function guardarMetaFacturaLocal(cuit, claves = [], meta = {}) {
 }
 
 export function leerMetaFacturaLocal(cuit, { cae, numeroComprobante, id } = {}) {
-  const mapa = leerJsonSeguro(keyMetaFacturas(cuit), null);
+  const cuitLimpio = cleanCUIT(cuit);
+  if (cuitLimpio.length !== 11) return null;
+  const mapa = leerJsonSeguro(keyMetaFacturas(cuitLimpio), null);
   if (!mapa || typeof mapa !== 'object') return null;
   const candidatas = [cae, numeroComprobante, id]
     .map((k) => String(k || '').trim())

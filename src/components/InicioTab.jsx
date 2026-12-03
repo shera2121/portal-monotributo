@@ -338,10 +338,19 @@ export default function InicioTab({
         <div className="bg-petroleo text-white p-4 sm:p-5">
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-hueso bg-white/10 px-2.5 py-0.5 rounded-full">
-                <Briefcase className="w-3 h-3" />
-                {cliente.Actividad}
-              </span>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-hueso bg-white/10 px-2.5 py-0.5 rounded-full">
+                  <Briefcase className="w-3 h-3" />
+                  {cliente.Actividad || calculos.tipoActividadLabel}
+                </span>
+                {calculos.esVentaBienes &&
+                  String(cliente.Actividad || '').trim().toLowerCase() !==
+                    'venta de cosas muebles' && (
+                    <span className="inline-flex items-center text-[10px] font-extrabold uppercase tracking-wider text-white bg-ladrillo/90 px-2 py-0.5 rounded-full">
+                      Venta de cosas muebles
+                    </span>
+                  )}
+              </div>
               <h2 className="text-lg sm:text-xl font-black tracking-tight mt-2 leading-tight truncate">
                 {cliente.Cliente}
               </h2>
@@ -641,7 +650,7 @@ export default function InicioTab({
                 Datos reales (Últimos 12 meses)
               </span>
               <h4 className="text-base font-black text-petroleo">
-                Categoría {cliente.Categoria_Actual} • {cliente.Actividad}
+                Categoría {cliente.Categoria_Actual} • {calculos.esVentaBienes ? 'Venta de cosas muebles' : 'Servicios'}
               </h4>
             </div>
             <span className={`text-[11px] font-extrabold px-2.5 py-1 rounded-full border ${calculos.bgBadge}`}>
@@ -916,7 +925,7 @@ export default function InicioTab({
                     Gastos ({calculos.porcLimiteTexto} Cat. K)
                   </h5>
                   <span className="text-[10px] font-semibold text-slate-500 block">
-                    {calculos.esVentaBienes ? 'Venta de Bienes' : 'Servicios'}
+                    {calculos.esVentaBienes ? 'Venta de cosas muebles' : 'Servicios'}
                   </span>
                 </div>
                 <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full border shrink-0 whitespace-nowrap ${badgeGastos.cls}`}>

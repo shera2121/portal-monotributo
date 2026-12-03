@@ -9,8 +9,9 @@
  * las Variables de Entorno de Vercel (Settings -> Environment Variables).
  */
 
-const envMock = import.meta.env.VITE_USE_MOCK_DATA;
-const envAppsScriptUrl = import.meta.env.VITE_APPS_SCRIPT_URL || '';
+const metaEnv = (typeof import.meta !== 'undefined' && import.meta.env) || {};
+const envMock = metaEnv.VITE_USE_MOCK_DATA;
+const envAppsScriptUrl = metaEnv.VITE_APPS_SCRIPT_URL || '';
 
 /**
  * 1. MODO PRUEBA vs. MODO REAL
@@ -38,7 +39,7 @@ export const APPS_SCRIPT_URL =
  * 2B. URL DEL PUENTE ARCA EN VERCEL (Padrón RG 5616 y Facturación Electrónica)
  */
 export const PUENTE_ARCA_URL = String(
-  import.meta.env.VITE_PUENTE_ARCA_URL || 'https://puente-arca-estudio.vercel.app'
+  metaEnv.VITE_PUENTE_ARCA_URL || 'https://puente-arca-estudio.vercel.app'
 ).replace(/\/+$/, '');
 
 /**
@@ -63,7 +64,7 @@ export const TOPE_CONSUMIDOR_FINAL = 10000000;
  * La clave privada VAPID permanece exclusivamente en tu Centro de Control / servidor.
  */
 export const VAPID_PUBLIC_KEY =
-  import.meta.env.VITE_VAPID_PUBLIC_KEY ||
+  metaEnv.VITE_VAPID_PUBLIC_KEY ||
   'BBGt5g6phAgGSygPsGTpoCDXMAUiRMuTCafeArvobXmQOBErdtG6OcpClUQO_2boH493GT0tmT6Z4ECgATejogA';
 
 /**
@@ -74,7 +75,7 @@ export const ESTUDIO_INFO = {
   nombreCompleto: 'GR Estudio Impositivo Digital',
   razonSocial: 'GR Servicios Contables',
   provinciaDefault: 'Salta',
-  whatsappContacto: String(import.meta.env.VITE_ESTUDIO_WHATSAPP || '').replace(/\D/g, ''),
+  whatsappContacto: String(metaEnv.VITE_ESTUDIO_WHATSAPP || '').replace(/\D/g, ''),
   // Intervalo de auto-refresco silencioso en producción (5 minutos)
   intervaloSincronizacionMs: 300000
 };

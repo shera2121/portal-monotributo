@@ -162,24 +162,133 @@ export const getRangoMesActual = () => {
   return { inicio, fin };
 };
 
-export const normalizarCliente = (raw = {}, index = 0) => {
-  const cat =
-    String(raw.Categoria_Actual || raw['Categoría'] || raw.Categoria || raw.categoria || 'A')
-      .replace(/categor[ií]a/i, '')
+const CATEGORIAS_VALIDAS = new Set(['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K']);
+
+/**
+ * Normaliza un texto en minúsculas, sin tildes ni diacríticos y con espacios colapsados.
+ */
+export const normalizarTextoSinAcentos = (valor = '') =>
+  String(valor ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+
+/**
+ * Determina si la actividad declarada corresponde al régimen de "Venta de cosas muebles"
+ * (tope de compras Art. 20 del 80% s/ Cat. K y tabla de cuota de bienes), reconociendo
+ * variantes como "Venta de muebles", "Venta de cosas muebles", "Bienes", "Comercio",
+ * "Productos", "Mercaderías", etc. (case-insensitive y sin acentos).
+ */
+export const esActividadVentaCosasMuebles = (actividadRaw = '') => {
+  const norm = normalizarTextoSinAcentos(actividadRaw);
+  if (!norm) return false;
+
+  // Excluir frases explícitas de locación/prestación de servicios aunque incluyan "venta de servicios"
+  if (/\b(prestacion|locacion|venta)\s+de\s+servicios?\b/.test(norm)) {
+    return false;
+  }
+
+  return /\b(cosas?\s+muebles?|venta\s+de\s+muebles?|muebles?|bienes?|comercio|comercial(?:es)?|productos?|mercaderias?|reventa|fabricacion|elaboracion|almacen|kiosco|tienda|indumentaria|ferreteria|panaderia|carniceria|verduleria|mayorista|minorista|ventas?)\b/.test(
+    norm
+  );
+};
+
+/**
+ * Extrae la letra válida de categoría de Monotributo (A..K) sin usar ningún fallback 'C'.
+ * Soporta formatos "A", "a", "Cat. A", "Categoría A" y variantes de nombres de propiedad.
+ */
+export const extraerCategoriaMonotributo = (raw = {}) => {
+  if (!raw || typeof raw !== 'object') return '';
+  const candidatos = [
+    raw.Categoria_Actual,
+    raw.categoriaActual,
+    raw.categoria_actual,
+    raw['Categoría Actual'],
+    raw['Categoria Actual'],
+    raw['Categoría'],
+    raw.Categoria,
+    raw.categoria,
+    raw.cat,
+    raw.Cat
+  ];
+
+  for (const cand of candidatos) {
+    const str = String(cand ?? '').trim();
+    if (!str || str.startsWith('#') || /^s\/d$/i.test(str)) continue;
+    const sinPrefijo = str
+      .replace(/categor[ií]a/gi, ' ')
+      .replace(/\bcat\.?\b/gi, ' ')
       .trim()
-      .toUpperCase() || 'A';
+      .toUpperCase();
+    if (CATEGORIAS_VALIDAS.has(sinPrefijo)) return sinPrefijo;
+    const match = sinPrefijo.match(/\b([A-K])\b/);
+    if (match && CATEGORIAS_VALIDAS.has(match[1])) return match[1];
+  }
+  return '';
+};
+
+/**
+ * Extrae la actividad declarada del cliente desde cualquiera de las variantes de campo
+ * de Google Sheets / Apps Script sin forzar "Servicios" cuando viene informada otra clave.
+ */
+export const extraerActividadCliente = (raw = {}) => {
+  if (!raw || typeof raw !== 'object') return '';
+  const candidatos = [
+    raw.Actividad,
+    raw.actividad,
+    raw.tipoActividad,
+    raw.tipo_actividad,
+    raw.Tipo_Actividad,
+    raw['Tipo de Actividad'],
+    raw['Tipo Actividad'],
+    raw['Actividad (Servicios / Cosas Muebles)'],
+    raw['Actividad (Servicios / Venta)'],
+    raw.actividadPrincipal,
+    raw.Actividad_Principal,
+    raw.Rubro,
+    raw.rubro
+  ];
+
+  for (const cand of candidatos) {
+    const limpio = String(cand ?? '').trim();
+    if (limpio && !limpio.startsWith('#') && !/^s\/d$/i.test(limpio)) {
+      return limpio;
+    }
+  }
+  if (raw.esVentaBienes === true) return 'Venta de cosas muebles';
+  return '';
+};
+
+export const normalizarCliente = (raw = {}, index = 0) => {
+  const catExtraida = extraerCategoriaMonotributo(raw);
+  const cat = catExtraida || 'A';
 
   const escalaObj = ESCALA_MONOTRIBUTO.find((e) => e.cat === cat) || ESCALA_MONOTRIBUTO[0];
-  const actividadStr = String(
-    raw.Actividad ||
-      raw.actividad ||
-      raw['Actividad (Servicios / Cosas Muebles)'] ||
-      raw['Actividad (Servicios / Venta)'] ||
-      'Servicios'
-  ).trim();
-  const esBienes = /mueble|producto|venta/i.test(actividadStr);
-  const topeRaw = parseMontoSeguro(raw.Tope_Categoria_Actual || raw['Tope Anual Proyectado c/ IPC ($)']);
+  const actividadExtraida = extraerActividadCliente(raw);
+  const esBienes =
+    Boolean(raw.esVentaBienes) || esActividadVentaCosasMuebles(actividadExtraida);
+  const tipoActividadMonotributo = esBienes ? 'Venta de cosas muebles' : 'Servicios';
+  const actividadStr = actividadExtraida || tipoActividadMonotributo;
+
+  const topeRaw = parseMontoSeguro(
+    raw.Tope_Categoria_Actual ??
+      raw.topeCategoria ??
+      raw.tope_categoria ??
+      raw['Tope Anual Proyectado c/ IPC ($)'],
+    0
+  );
   const cuotaDefault = esBienes ? escalaObj.cuotaBienes : escalaObj.cuotaServicios;
+  const cuotaRaw = parseMontoSeguro(
+    raw.Importe_Cuota ??
+      raw.cuotaMensual ??
+      raw.cuota ??
+      raw['Importe Cuota'] ??
+      raw['Importe Cuota Mes'] ??
+      raw['Importe Cuota Mensual ($)'],
+    0
+  );
   const limiteComprasRaw = parseMontoSeguro(
     raw.Limite_Compras_Art20_CatK ||
       raw['Límite Anual Compras 40% / 80% s/ Cat. K ($)'] ||
@@ -223,8 +332,10 @@ export const normalizarCliente = (raw = {}, index = 0) => {
     PIN: String(raw.PIN || raw.pin || raw.Chat_ID || raw['Chat ID'] || 'S/D').trim(),
     Localidad: String(raw.Localidad || raw.localidad || 'Salta').trim(),
     Actividad: actividadStr,
+    Tipo_Actividad_Monotributo: tipoActividadMonotributo,
+    esVentaBienes: esBienes,
     Categoria_Actual: cat,
-    Importe_Cuota: parseMontoSeguro(raw.Importe_Cuota || raw.cuota || raw['Importe Cuota'] || raw['Importe Cuota Mes'], cuotaDefault),
+    Importe_Cuota: cuotaRaw > 0 ? cuotaRaw : cuotaDefault,
     Dia_Vencimiento: diaVenc,
     Fecha_Proximo_Vencimiento: String(raw.Fecha_Proximo_Vencimiento || raw.proximoVencimiento || fechaVencDefault),
     Tope_Categoria_Actual: topeRaw > 0 ? topeRaw : escalaObj.tope,
@@ -297,7 +408,7 @@ export function calcularEstadoMonotributo(cliente, montoSimuladoVentas = 0, mont
   const ventasTotales = ventasBase + simVentas;
   const comprasTotales = comprasBase + simCompras;
 
-  const catActualStr = String(cli?.Categoria_Actual || 'A').toUpperCase();
+  const catActualStr = extraerCategoriaMonotributo(cli) || 'A';
   const escalaActualObj = ESCALA_MONOTRIBUTO.find((e) => e.cat === catActualStr) || ESCALA_MONOTRIBUTO[0];
   const topeCat = Math.max(1, parseMontoSeguro(cli?.Tope_Categoria_Actual, escalaActualObj.tope));
   const topeMaxVentasProyectado = TOPE_MAXIMO_ANUAL;
@@ -312,7 +423,10 @@ export function calcularEstadoMonotributo(cliente, montoSimuladoVentas = 0, mont
 
   // REGLA ART. 20 LEY DE MONOTRIBUTO (EXACTA):
   // El 40% (Servicios) o 80% (Venta de Cosas Muebles) se calcula SIEMPRE sobre el tope anual de Categoría K
-  const esVentaBienes = /mueble|producto|venta/i.test(String(cli?.Actividad || ''));
+  const textoActividadEvaluada = extraerActividadCliente(cli) || String(cli?.Actividad || '');
+  const esVentaBienes =
+    Boolean(cli?.esVentaBienes) || esActividadVentaCosasMuebles(textoActividadEvaluada);
+  const tipoActividadLabel = esVentaBienes ? 'Venta de cosas muebles' : 'Servicios';
   const coefLimiteCompras = esVentaBienes ? 0.8 : 0.4;
   const porcLimiteTexto = esVentaBienes ? '80%' : '40%';
   const limiteComprasArt20CatK = Math.round(TOPE_CATEGORIA_K_VIGENTE * coefLimiteCompras * 100) / 100;
@@ -392,7 +506,7 @@ export function calcularEstadoMonotributo(cliente, montoSimuladoVentas = 0, mont
   if (estado === 'VERDE') {
     recomendaciones = [
       `Facturación saludable: tenés un margen disponible de ${formatARS(margenDisponible)} antes del tope proyectado de Categoría ${catActualStr}.`,
-      `Compras controladas (Art. 20): para ${cli?.Actividad || 'Servicios'} tu límite anual es el ${porcLimiteTexto} del tope de Categoría K (${formatARS(limiteComprasArt20CatK)}). Llevás ${porcentajeComprasArt20.toFixed(1)}% utilizado y te quedan ${formatARS(margenGastosDisponible)}.`
+      `Compras controladas (Art. 20): para ${textoActividadEvaluada || tipoActividadLabel} tu límite anual es el ${porcLimiteTexto} del tope de Categoría K (${formatARS(limiteComprasArt20CatK)}). Llevás ${porcentajeComprasArt20.toFixed(1)}% utilizado y te quedan ${formatARS(margenGastosDisponible)}.`
     ];
   } else if (estado === 'AMARILLO') {
     recomendaciones = [
@@ -445,6 +559,7 @@ export function calcularEstadoMonotributo(cliente, montoSimuladoVentas = 0, mont
     bgBadge,
     bgBanner,
     esVentaBienes,
+    tipoActividadLabel,
     porcLimiteTexto,
     porcentajeComprasArt20,
     limiteComprasArt20CatK,

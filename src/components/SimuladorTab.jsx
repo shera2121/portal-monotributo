@@ -574,7 +574,7 @@ export default function SimuladorTab({ cliente }) {
                   Gastos ({simulacion.porcLimiteTexto} Cat. K)
                 </h4>
                 <span className="text-[10px] font-semibold text-slate-500 block">
-                  {simulacion.esVentaBienes ? 'Venta de Bienes' : 'Servicios'}
+                  {simulacion.esVentaBienes ? 'Venta de cosas muebles' : 'Servicios'}
                 </span>
               </div>
               <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full border shrink-0 whitespace-nowrap ${badgeGastos.cls}`}>
