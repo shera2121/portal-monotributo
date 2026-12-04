@@ -21,7 +21,11 @@ import {
   parseInputSimulador,
   parseMontoSeguro
 } from '../utils/fiscalCalculations.js';
-import { BarComparativaChart, DoughnutMedidorIndividual } from './ChartsMonotributo.jsx';
+import {
+  BarComparativaChart,
+  BarProyeccionCuotasChart,
+  DoughnutMedidorIndividual
+} from './ChartsMonotributo.jsx';
 
 /**
  * 5.ª PESTAÑA: SIMULADOR DE MONOTRIBUTO (ESTADO 100% AISLADO)
@@ -274,7 +278,9 @@ export default function SimuladorTab({ cliente }) {
             </div>
 
             <div className={`rounded-xl p-2.5 ${esExclusion ? 'bg-red-600/35 border border-red-400/60' : 'bg-white/10'}`}>
-              <span className="text-[10px] uppercase font-bold text-hueso/80 block">Nueva cuota mensual</span>
+              <span className="text-[10px] uppercase font-bold text-hueso/80 block">
+                Nueva cuota mensual ({simulacion.condicionPrevisionalFiscal})
+              </span>
               {esExclusion ? (
                 <div className="mt-0.5">
                   <strong className="text-sm sm:text-base font-black text-red-200 leading-tight block">
@@ -285,9 +291,23 @@ export default function SimuladorTab({ cliente }) {
                   </span>
                 </div>
               ) : (
-                <strong className="text-base font-black text-emerald-300 block mt-0.5 whitespace-nowrap tabular-nums">
-                  {simulacion.cuotaProyectada !== null ? formatARS(simulacion.cuotaProyectada) : 'Consultar estudio'}
-                </strong>
+                <>
+                  <strong className="text-base font-black text-emerald-300 block mt-0.5 whitespace-nowrap tabular-nums">
+                    {simulacion.cuotaProyectada !== null
+                      ? simulacion.cuotaProyectada <= 0
+                        ? 'EXENTO ($ 0,00)'
+                        : formatARS(simulacion.cuotaProyectada)
+                      : 'Consultar estudio'}
+                  </strong>
+                  {simulacion.cuotaProyectadaDesglose && (
+                    <span className="text-[10px] text-hueso/85 font-semibold block mt-0.5 leading-snug">
+                      Imp: {formatARS(simulacion.cuotaProyectadaDesglose.impuesto)} · SIPA:{' '}
+                      {formatARS(simulacion.cuotaProyectadaDesglose.sipa)} · O.S.:{' '}
+                      {formatARS(simulacion.cuotaProyectadaDesglose.obraSocial)} · IIBB:{' '}
+                      {formatARS(simulacion.cuotaProyectadaDesglose.iibb)}
+                    </span>
+                  )}
+                </>
               )}
             </div>
           </div>
@@ -647,6 +667,57 @@ export default function SimuladorTab({ cliente }) {
           limiteComprasAnual={simulacion.limiteComprasArt20CatK}
           porcLimiteTexto={simulacion.porcLimiteTexto}
         />
+      </section>
+
+      {/* PROYECCIÓN DE CUOTA PERSONALIZADA POR CATEGORÍA (A–K) SEGÚN PERFIL COL V + COL W */}
+      <section className="bg-white rounded-3xl shadow-sm border border-slate-200/80 p-4 sm:p-5 space-y-3">
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <span className="text-[10px] font-extrabold uppercase text-ladrillo inline-flex items-center gap-1">
+              <Calculator className="w-3.5 h-3.5" />
+              Cuota personalizada según tu perfil
+            </span>
+            <h3 className="text-sm font-black text-petroleo">
+              Proyección por categoría (A–K) · {simulacion.condicionPrevisionalFiscal}
+            </h3>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              IIBB Unificado: <strong>{simulacion.aplicaIibbUnificado}</strong> •{' '}
+              {simulacion.aplicaLimitePrecioUnitario
+                ? 'Actividad Bienes (80% compras Art. 20)'
+                : 'Actividad Servicios (40% compras Art. 20 · sin límite precio unitario)'}
+            </p>
+          </div>
+        </div>
+
+        {simulacion.exencionesActivas && simulacion.exencionesActivas.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {simulacion.exencionesActivas.map((ex, idx) => (
+              <span
+                key={idx}
+                className="text-[10px] font-extrabold bg-hueso text-petroleo border border-hueso-border px-2 py-0.5 rounded-full"
+              >
+                {ex}
+              </span>
+            ))}
+          </div>
+        )}
+
+        <BarProyeccionCuotasChart
+          proyeccionCategorias={simulacion.proyeccionCategorias}
+          condicionPrevisionalFiscal={simulacion.condicionPrevisionalFiscal}
+          aplicaIibbUnificado={simulacion.aplicaIibbUnificado}
+        />
+
+        <div className="flex items-center justify-center gap-4 text-[10px] font-bold text-slate-600 pt-1">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-2.5 h-2.5 rounded-sm bg-petroleo inline-block" />
+            Cat. actual ({cliente.Categoria_Actual})
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-2.5 h-2.5 rounded-sm bg-ladrillo inline-block" />
+            Cat. proyectada ({simulacion.categoriaProyectadaVentas})
+          </span>
+        </div>
       </section>
     </div>
   );

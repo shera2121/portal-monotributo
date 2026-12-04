@@ -147,12 +147,25 @@ export default function InicioTab({
   const [enviandoConstancia, setEnviandoConstancia] = useState(false);
 
   const estadoPagoNorm = String(cliente?.Estado_Pago || 'PENDIENTE').toUpperCase();
-  const estiloPago =
-    estadoPagoNorm.includes('PAG')
+  const esExentoCuota = Boolean(cliente?.esExentoCuota || calculos?.esExentoCuota || estadoPagoNorm.includes('EXENTO'));
+  const estiloPago = esExentoCuota
+    ? { label: 'EXENTO ($0)', cls: 'bg-sky-100 text-petroleo border-petroleo/30' }
+    : estadoPagoNorm.includes('PAG')
       ? { label: 'Pagado', cls: 'bg-emerald-100 text-emerald-800 border-emerald-200' }
       : estadoPagoNorm.includes('VENC')
         ? { label: 'Vencido', cls: 'bg-red-100 text-red-800 border-red-200' }
         : { label: 'Pendiente', cls: 'bg-amber-100 text-amber-900 border-amber-200' };
+
+  const cuotaDesgloseActual = cliente?.cuotaDesglose || calculos?.cuotaActualDesglose || null;
+  const exencionesActivas = Array.isArray(cliente?.exencionesActivas)
+    ? cliente.exencionesActivas
+    : Array.isArray(calculos?.exencionesActivas)
+      ? calculos.exencionesActivas
+      : [];
+  const condicionPerfilLabel =
+    cliente?.condicionPrevisionalFiscal || calculos?.condicionPrevisionalFiscal || 'General';
+  const aplicaIibbLabel =
+    cliente?.aplicaIibbUnificado || calculos?.aplicaIibbUnificado || 'SI';
 
   const semaforo =
     calculos.estado === 'VERDE'
@@ -350,6 +363,11 @@ export default function InicioTab({
                       Venta de cosas muebles
                     </span>
                   )}
+                {condicionPerfilLabel !== 'General' && (
+                  <span className="inline-flex items-center text-[10px] font-extrabold tracking-wide text-petroleo bg-hueso px-2 py-0.5 rounded-full">
+                    {condicionPerfilLabel}
+                  </span>
+                )}
               </div>
               <h2 className="text-lg sm:text-xl font-black tracking-tight mt-2 leading-tight truncate">
                 {cliente.Cliente}
@@ -438,11 +456,73 @@ export default function InicioTab({
           <div className="text-right">
             <span className="text-[11px] font-bold uppercase text-slate-500 block">Importe cuota</span>
             <p className="text-base font-black text-petroleo mt-0.5">
-              {formatARS(cliente.Importe_Cuota)}
+              {esExentoCuota ? '$ 0,00' : formatARS(cliente.Importe_Cuota)}
             </p>
-            <span className="text-[11px] text-slate-500">Cat. {cliente.Categoria_Actual}</span>
+            <span className="text-[11px] text-slate-500">
+              Cat. {cliente.Categoria_Actual} · IIBB {aplicaIibbLabel}
+            </span>
           </div>
         </div>
+
+        {/* Desglose personalizado de cuota según Columna V (Condición Previsional/Fiscal) y Columna W (IIBB) */}
+        {cuotaDesgloseActual && (
+          <div className="mt-3 pt-3 border-t border-slate-100 space-y-2">
+            <div className="flex items-center justify-between gap-2 text-[11px]">
+              <span className="font-extrabold text-petroleo">
+                Perfil: {condicionPerfilLabel}
+              </span>
+              <span className="text-[10px] font-bold text-slate-500">
+                IIBB Unificado: {aplicaIibbLabel}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+              <div className="rounded-xl bg-[#F8FAFC] border border-slate-200/70 px-2.5 py-2">
+                <span className="text-[10px] font-bold text-slate-500 block">Impuesto</span>
+                <strong className="text-slate-900 font-black tabular-nums">
+                  {formatARS(cuotaDesgloseActual.impuesto)}
+                </strong>
+              </div>
+              <div className="rounded-xl bg-[#F8FAFC] border border-slate-200/70 px-2.5 py-2">
+                <span className="text-[10px] font-bold text-slate-500 block">SIPA</span>
+                <strong className="text-slate-900 font-black tabular-nums">
+                  {formatARS(cuotaDesgloseActual.sipa)}
+                </strong>
+              </div>
+              <div className="rounded-xl bg-[#F8FAFC] border border-slate-200/70 px-2.5 py-2">
+                <span className="text-[10px] font-bold text-slate-500 block">Obra Social</span>
+                <strong className="text-slate-900 font-black tabular-nums">
+                  {formatARS(cuotaDesgloseActual.obraSocial)}
+                </strong>
+              </div>
+              <div className="rounded-xl bg-[#F8FAFC] border border-slate-200/70 px-2.5 py-2">
+                <span className="text-[10px] font-bold text-slate-500 block">IIBB</span>
+                <strong className="text-slate-900 font-black tabular-nums">
+                  {formatARS(cuotaDesgloseActual.iibb)}
+                </strong>
+              </div>
+            </div>
+
+            {exencionesActivas.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 pt-0.5">
+                {exencionesActivas.map((ex, idx) => (
+                  <span
+                    key={idx}
+                    className="text-[10px] font-extrabold bg-hueso/90 text-petroleo border border-hueso-border px-2 py-0.5 rounded-full"
+                  >
+                    {ex}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {esExentoCuota && (
+              <div className="rounded-xl bg-sky-50 border border-petroleo/25 px-3 py-2 text-[11px] font-bold text-petroleo">
+                Tu cuota mensual calculada es <strong>$ 0,00 (EXENTO)</strong> según tu condición tributaria y previsional vigente. No se generan alertas de deuda VEP.
+              </div>
+            )}
+          </div>
+        )}
       </section>
 
       {/* 3. ACCESOS RÁPIDOS A TRÁMITES */}

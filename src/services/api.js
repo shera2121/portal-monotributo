@@ -523,6 +523,22 @@ export function normalizarRespuestaPortal(data, cuitBuscado = '', pinBuscado = '
         data.modoFacturacion,
       facturacionAutomatica:
         data.cliente.facturacionAutomatica ?? data.facturacionAutomatica,
+      condicionPrevisionalFiscal:
+        data.cliente.condicionPrevisionalFiscal ??
+        data.condicionPrevisionalFiscal ??
+        data.cliente.Condicion_Previsional_Fiscal,
+      aplicaIibbUnificado:
+        data.cliente.aplicaIibbUnificado ??
+        data.aplicaIibbUnificado ??
+        data.cliente.Aplica_IIBB_Unificado,
+      cuotaDesglose:
+        data.cliente.cuotaDesglose ?? data.cuotaDesglose,
+      exencionesActivas:
+        data.cliente.exencionesActivas ?? data.exencionesActivas,
+      aplicaLimitePrecioUnitario:
+        data.cliente.aplicaLimitePrecioUnitario ?? data.aplicaLimitePrecioUnitario,
+      tablaCategoriasDesglose:
+        data.cliente.tablaCategoriasDesglose ?? data.tablaCategoriasDesglose,
       vepDisponible:
         data.cliente.vepDisponible !== undefined ? data.cliente.vepDisponible : data.vepDisponible,
       vepSolicitadoPendiente:

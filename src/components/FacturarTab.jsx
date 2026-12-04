@@ -27,6 +27,7 @@ import { verificarBiometriaParaEmision } from '../utils/biometricAuth.js';
 import { compartirDocumento, descargarBlob } from '../utils/documentHelpers.js';
 import {
   cleanCUIT,
+  esActividadForzarServiciosArca,
   esActividadVentaCosasMuebles,
   extraerVtoCae,
   formatARS,
@@ -100,16 +101,31 @@ export default function FacturarTab({
     );
   }, [cliente?.CUIT, cliente?.Actividad, cliente?.esVentaBienes]);
 
+  const forzarServiciosArca = useMemo(
+    () => esActividadForzarServiciosArca(cliente?.Actividad),
+    [cliente?.Actividad]
+  );
+
   const [tipoComprobante, setTipoComprobante] = useState('Factura C');
   const [facturaAsociada, setFacturaAsociada] = useState('');
   const [concepto, setConcepto] = useState(() =>
-    cliente?.esVentaBienes || esActividadVentaCosasMuebles(cliente?.Actividad)
-      ? 'Productos'
-      : 'Servicios'
+    esActividadForzarServiciosArca(cliente?.Actividad)
+      ? 'Servicios'
+      : cliente?.esVentaBienes || esActividadVentaCosasMuebles(cliente?.Actividad)
+        ? 'Productos'
+        : 'Servicios'
   );
   const [fecha, setFecha] = useState(getHoyISO());
   const [fechaDesde, setFechaDesde] = useState(rangoMes.inicio);
   const [fechaHasta, setFechaHasta] = useState(rangoMes.fin);
+
+  useEffect(() => {
+    if (forzarServiciosArca) {
+      setConcepto('Servicios');
+      setFechaDesde((prev) => prev || rangoMes.inicio);
+      setFechaHasta((prev) => prev || rangoMes.fin);
+    }
+  }, [forzarServiciosArca, rangoMes.inicio, rangoMes.fin]);
   const [receptorTipo, setReceptorTipo] = useState('Consumidor Final');
   const [receptorDocumento, setReceptorDocumento] = useState('');
   const [receptorNombre, setReceptorNombre] = useState('');
@@ -636,19 +652,26 @@ export default function FacturarTab({
             ? `DNI ${docLimpioEnvio}`
             : 'Consumidor Final');
       const receptorDomicilioFinal = receptorDomicilio.trim();
-      const conceptoCodigoFinal = concepto === 'Productos' ? 1 : 2;
-      const fechaDesdeFinal = conceptoCodigoFinal === 2 ? fechaDesde : '';
-      const fechaHastaFinal = conceptoCodigoFinal === 2 ? fechaHasta : '';
+      const conceptoFinal = forzarServiciosArca ? 'Servicios' : concepto;
+      const conceptoCodigoFinal = forzarServiciosArca ? 2 : conceptoFinal === 'Productos' ? 1 : 2;
+      const fechaDesdeFinal =
+        conceptoCodigoFinal === 2 ? fechaDesde || rangoMes.inicio : '';
+      const fechaHastaFinal =
+        conceptoCodigoFinal === 2 ? fechaHasta || rangoMes.fin : '';
+      const fchServDesdeArca = fechaDesdeFinal ? fechaDesdeFinal.replace(/-/g, '') : '';
+      const fchServHastaArca = fechaHastaFinal ? fechaHastaFinal.replace(/-/g, '') : '';
 
       const res = await onSolicitarFactura({
         tipoComprobante: preVal.tipoComprobante,
         cbteTipo: preVal.cbteTipo,
         facturaAsociada: preVal.cbteTipo === 13 ? facturaAsociada.trim() : '',
-        concepto,
+        concepto: conceptoFinal,
         conceptoCodigo: conceptoCodigoFinal,
         fecha,
         fechaDesde: fechaDesdeFinal,
         fechaHasta: fechaHastaFinal,
+        FchServDesde: fchServDesdeArca,
+        FchServHasta: fchServHastaArca,
         receptorTipo,
         receptorDocumento: docLimpioEnvio,
         receptorNombre: receptorNombreFinal,
@@ -1103,22 +1126,43 @@ export default function FacturarTab({
           {/* Concepto y Fecha */}
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-extrabold text-slate-700 mb-1">Concepto</label>
+              <div className="flex items-center justify-between gap-1 mb-1">
+                <label className="block text-xs font-extrabold text-slate-700">Concepto</label>
+                {forzarServiciosArca && (
+                  <span className="inline-flex items-center gap-0.5 text-[9px] font-extrabold text-petroleo bg-petroleo-50 border border-petroleo/20 px-1.5 py-0.5 rounded-full">
+                    <Lock className="w-2.5 h-2.5" />
+                    Servicios (2)
+                  </span>
+                )}
+              </div>
               <div className="grid grid-cols-2 gap-1.5">
-                {['Servicios', 'Productos'].map((c) => (
-                  <button
-                    key={c}
-                    type="button"
-                    onClick={() => setConcepto(c)}
-                    className={`py-2.5 rounded-xl text-xs font-extrabold border-2 transition ${
-                      concepto === c
-                        ? 'bg-petroleo-50 border-petroleo text-petroleo'
-                        : 'bg-slate-50 border-slate-200 text-slate-600'
-                    }`}
-                  >
-                    {c}
-                  </button>
-                ))}
+                {['Servicios', 'Productos'].map((c) => {
+                  const bloqueadoPorActividad = forzarServiciosArca && c === 'Productos';
+                  return (
+                    <button
+                      key={c}
+                      type="button"
+                      disabled={bloqueadoPorActividad}
+                      onClick={() => {
+                        if (!bloqueadoPorActividad) setConcepto(c);
+                      }}
+                      title={
+                        bloqueadoPorActividad
+                          ? `ARCA exige Concepto 2 (Servicios) con fechas de período para ${cliente?.Actividad}`
+                          : undefined
+                      }
+                      className={`py-2.5 rounded-xl text-xs font-extrabold border-2 transition ${
+                        concepto === c
+                          ? 'bg-petroleo-50 border-petroleo text-petroleo'
+                          : bloqueadoPorActividad
+                            ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed opacity-60'
+                            : 'bg-slate-50 border-slate-200 text-slate-600'
+                      }`}
+                    >
+                      {c}
+                    </button>
+                  );
+                })}
               </div>
             </div>
 

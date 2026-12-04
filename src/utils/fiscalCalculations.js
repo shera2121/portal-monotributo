@@ -185,6 +185,13 @@ export const esActividadVentaCosasMuebles = (actividadRaw = '') => {
   const norm = normalizarTextoSinAcentos(actividadRaw);
   if (!norm) return false;
 
+  // Toda actividad que comience con "Servicios" ("Servicios", "Servicios - Profesional",
+  // "Servicios - Locación Inmuebles") aplica topes y límite de compras (40%) de Servicios,
+  // sin límite de precio unitario.
+  if (/^servicios\b/.test(norm)) {
+    return false;
+  }
+
   // Excluir frases explícitas de locación/prestación de servicios aunque incluyan "venta de servicios"
   if (/\b(prestacion|locacion|venta)\s+de\s+servicios?\b/.test(norm)) {
     return false;
@@ -194,6 +201,187 @@ export const esActividadVentaCosasMuebles = (actividadRaw = '') => {
     norm
   );
 };
+
+export const esActividadServiciosMonotributo = (actividadRaw = '') =>
+  !esActividadVentaCosasMuebles(actividadRaw);
+
+/**
+ * En facturación ARCA fuerza Concepto = 2 (Servicios) y fechas de período (FchServDesde/FchServHasta)
+ * cuando la actividad sea "Servicios - Locación Inmuebles" o "Servicios - Profesional".
+ */
+export const esActividadForzarServiciosArca = (actividadRaw = '') => {
+  const norm = normalizarTextoSinAcentos(actividadRaw);
+  if (!norm) return false;
+  if (/^servicios\s*-\s*(locacion|profesional)/.test(norm)) return true;
+  if (
+    norm.startsWith('servicios') &&
+    (norm.includes('locacion') || norm.includes('inmueble') || norm.includes('profesional'))
+  ) {
+    return true;
+  }
+  return false;
+};
+
+export const normalizarAplicaIibbUnificado = (valorRaw = 'SI') => {
+  const norm = normalizarTextoSinAcentos(valorRaw).toUpperCase();
+  if (!norm) return 'SI';
+  if (
+    norm === 'NO' ||
+    norm === 'N' ||
+    norm === 'FALSE' ||
+    norm === '0' ||
+    norm.includes('EXENTO') ||
+    norm.includes('CONVENIO')
+  ) {
+    return 'NO';
+  }
+  return 'SI';
+};
+
+export const normalizarCondicionPrevisionalFiscal = (valorRaw = 'General') => {
+  const norm = normalizarTextoSinAcentos(valorRaw);
+  if (!norm || norm === 'general') return 'General';
+
+  const esLocacion = norm.includes('locacion') || norm.includes('alquiler') || norm.includes('inmueble');
+  const esHasta2 = norm.includes('hasta 2') || norm.includes('2 inm') || norm.includes('27.737') || norm.includes('27737');
+  const es3Inm = norm.includes('3 inm') || norm.includes('tres inm');
+  const esJub24241 = norm.includes('24.241') || norm.includes('24241');
+  const esJubAnterior = norm.includes('jubilado') && norm.includes('anterior');
+  const esRelDep = norm.includes('dependencia');
+  const esProfCaja = (norm.includes('profesional') && norm.includes('caja')) || norm.includes('caja provincial');
+  const esExentoPrev =
+    norm.includes('exento previsional') ||
+    norm.includes('exento prev') ||
+    esJubAnterior ||
+    esRelDep ||
+    esProfCaja;
+
+  if (esLocacion && esHasta2) {
+    if (esJub24241 || (norm.includes('jubilado') && !esJubAnterior)) {
+      return 'Locación (Hasta 2 Inm.) + Jubilado 24.241';
+    }
+    if (esExentoPrev) {
+      return 'Locación (Hasta 2 Inm.) + Exento Previsional';
+    }
+    return 'Locación (Hasta 2 Inmuebles)';
+  }
+  if (esLocacion && es3Inm) return 'Locación (3 Inmuebles)';
+  if (esJub24241) return 'Jubilado Ley 24.241';
+  if (esJubAnterior) return 'Jubilado Ley Anterior';
+  if (esRelDep) return 'Relación de Dependencia';
+  if (esProfCaja) return 'Profesional (Caja Provincial)';
+  return 'General';
+};
+
+/**
+ * Calcula el desglose oficial y total de cuota mensual según:
+ * - Categoría (A..K)
+ * - Actividad (Servicios* vs Cosas Muebles)
+ * - Columna V (condicionPrevisionalFiscal)
+ * - Columna W (aplicaIibbUnificado: "SI" / "NO")
+ * Usa primero tablaCategoriasDesglose (leída en vivo de Tabla Categorías ARCA!A2:R12) si está disponible.
+ */
+export function calcularCuotaPersonalizada(catRaw = 'A', opciones = {}) {
+  const cat = String(catRaw || 'A').trim().toUpperCase().replace(/[^A-K]/g, '').slice(0, 1) || 'A';
+  const tablaLive = Array.isArray(opciones.tablaCategoriasDesglose) && opciones.tablaCategoriasDesglose.length > 0
+    ? opciones.tablaCategoriasDesglose
+    : null;
+
+  const filaLive = tablaLive
+    ? tablaLive.find((r) => String(r.categoria || r.cat || '').trim().toUpperCase() === cat)
+    : null;
+  const filaCatALive = tablaLive
+    ? tablaLive.find((r) => String(r.categoria || r.cat || '').trim().toUpperCase() === 'A')
+    : null;
+  const filaFb = ESCALA_MONOTRIBUTO.find((e) => e.cat === cat) || ESCALA_MONOTRIBUTO[0];
+
+  const impuestoServicios = parseMontoSeguro(filaLive?.impuestoServicios, filaFb.impuestoServicios);
+  const impuestoMuebles = parseMontoSeguro(filaLive?.impuestoMuebles, filaFb.impuestoMuebles);
+  const sipaBase = parseMontoSeguro(filaLive?.sipa, filaFb.sipa);
+  const sipaCatA = parseMontoSeguro(filaCatALive?.sipa, ESCALA_MONOTRIBUTO[0].sipa);
+  const obraSocialBase = parseMontoSeguro(filaLive?.obraSocial, filaFb.obraSocial);
+  const iibbBase = filaLive && filaLive.iibb !== undefined
+    ? parseMontoSeguro(filaLive.iibb, filaFb.iibb)
+    : filaFb.iibb;
+
+  const actividadStr = String(opciones.actividad || '');
+  const esVentaBienes =
+    opciones.esVentaBienes !== undefined
+      ? Boolean(opciones.esVentaBienes)
+      : esActividadVentaCosasMuebles(actividadStr);
+  const condicion = normalizarCondicionPrevisionalFiscal(opciones.condicionPrevisionalFiscal);
+  const aplicaIibbUnificado = normalizarAplicaIibbUnificado(opciones.aplicaIibbUnificado);
+  const aplicaIibb = aplicaIibbUnificado === 'SI';
+
+  let impuesto = esVentaBienes ? impuestoMuebles : impuestoServicios;
+  let sipa = sipaBase;
+  let obraSocial = obraSocialBase;
+  const iibb = aplicaIibb ? iibbBase : 0;
+  const exencionesActivas = [];
+
+  if (condicion === 'Jubilado Ley 24.241') {
+    sipa = sipaCatA;
+    obraSocial = 0;
+    exencionesActivas.push('SIPA reducido Cat. A (Jubilado Ley 24.241)');
+    exencionesActivas.push('Exento Obra Social ($0)');
+  } else if (
+    condicion === 'Jubilado Ley Anterior' ||
+    condicion === 'Relación de Dependencia' ||
+    condicion === 'Profesional (Caja Provincial)'
+  ) {
+    sipa = 0;
+    obraSocial = 0;
+    exencionesActivas.push('Exento Aporte SIPA ($0)');
+    exencionesActivas.push('Exento Obra Social ($0)');
+  } else if (condicion === 'Locación (Hasta 2 Inmuebles)') {
+    impuesto = 0;
+    exencionesActivas.push('Exento Impuesto Integrado (Ley 27.737 - Hasta 2 inmuebles)');
+  } else if (condicion === 'Locación (Hasta 2 Inm.) + Jubilado 24.241') {
+    impuesto = 0;
+    sipa = sipaCatA;
+    obraSocial = 0;
+    exencionesActivas.push('Exento Impuesto Integrado (Ley 27.737)');
+    exencionesActivas.push('SIPA reducido Cat. A (Jubilado Ley 24.241)');
+    exencionesActivas.push('Exento Obra Social ($0)');
+  } else if (condicion === 'Locación (Hasta 2 Inm.) + Exento Previsional') {
+    impuesto = 0;
+    sipa = 0;
+    obraSocial = 0;
+    exencionesActivas.push('Exento Impuesto Integrado (Ley 27.737)');
+    exencionesActivas.push('Exento Aporte SIPA ($0)');
+    exencionesActivas.push('Exento Obra Social ($0)');
+  } else if (condicion === 'Locación (3 Inmuebles)') {
+    impuesto = impuestoServicios;
+    sipa = sipaBase;
+    obraSocial = obraSocialBase;
+  }
+
+  if (!aplicaIibb) {
+    exencionesActivas.push('Sin IIBB Unificado ($0)');
+  }
+
+  const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+  const impuestoR = r2(impuesto);
+  const sipaR = r2(sipa);
+  const obraSocialR = r2(obraSocial);
+  const iibbR = r2(iibb);
+  const total = r2(impuestoR + sipaR + obraSocialR + iibbR);
+
+  return {
+    cat,
+    condicionPrevisionalFiscal: condicion,
+    aplicaIibbUnificado,
+    cuotaDesglose: {
+      impuesto: impuestoR,
+      sipa: sipaR,
+      obraSocial: obraSocialR,
+      iibb: iibbR,
+      total
+    },
+    exencionesActivas,
+    esExentoTotal: total <= 0
+  };
+}
 
 /**
  * Extrae la letra válida de categoría de Monotributo (A..K) sin usar ningún fallback 'C'.
@@ -267,10 +455,51 @@ export const normalizarCliente = (raw = {}, index = 0) => {
 
   const escalaObj = ESCALA_MONOTRIBUTO.find((e) => e.cat === cat) || ESCALA_MONOTRIBUTO[0];
   const actividadExtraida = extraerActividadCliente(raw);
-  const esBienes =
-    Boolean(raw.esVentaBienes) || esActividadVentaCosasMuebles(actividadExtraida);
+  const esServiciosExplicito = actividadExtraida && /^servicios\b/.test(normalizarTextoSinAcentos(actividadExtraida));
+  const esBienes = esServiciosExplicito
+    ? false
+    : Boolean(raw.esVentaBienes) || esActividadVentaCosasMuebles(actividadExtraida);
   const tipoActividadMonotributo = esBienes ? 'Venta de cosas muebles' : 'Servicios';
   const actividadStr = actividadExtraida || tipoActividadMonotributo;
+
+  const condicionPrevisionalFiscal = normalizarCondicionPrevisionalFiscal(
+    raw.condicionPrevisionalFiscal ??
+      raw.Condicion_Previsional_Fiscal ??
+      raw['Condición Previsional / Fiscal'] ??
+      'General'
+  );
+  const aplicaIibbUnificado = normalizarAplicaIibbUnificado(
+    raw.aplicaIibbUnificado ??
+      raw.Aplica_IIBB_Unificado ??
+      raw['Aplica IIBB Unificado'] ??
+      'SI'
+  );
+  const tablaCategoriasDesglose = Array.isArray(raw.tablaCategoriasDesglose)
+    ? raw.tablaCategoriasDesglose
+    : null;
+
+  const calcPerfil = calcularCuotaPersonalizada(cat, {
+    actividad: actividadStr,
+    esVentaBienes: esBienes,
+    condicionPrevisionalFiscal,
+    aplicaIibbUnificado,
+    tablaCategoriasDesglose
+  });
+
+  const cuotaDesgloseRaw = raw.cuotaDesglose && typeof raw.cuotaDesglose === 'object'
+    ? {
+        impuesto: parseMontoSeguro(raw.cuotaDesglose.impuesto, calcPerfil.cuotaDesglose.impuesto),
+        sipa: parseMontoSeguro(raw.cuotaDesglose.sipa, calcPerfil.cuotaDesglose.sipa),
+        obraSocial: parseMontoSeguro(raw.cuotaDesglose.obraSocial, calcPerfil.cuotaDesglose.obraSocial),
+        iibb: parseMontoSeguro(raw.cuotaDesglose.iibb, calcPerfil.cuotaDesglose.iibb),
+        total: parseMontoSeguro(raw.cuotaDesglose.total, calcPerfil.cuotaDesglose.total)
+      }
+    : calcPerfil.cuotaDesglose;
+
+  const exencionesActivas = Array.isArray(raw.exencionesActivas)
+    ? raw.exencionesActivas
+    : calcPerfil.exencionesActivas;
+  const esExentoCuota = cuotaDesgloseRaw.total <= 0;
 
   const topeRaw = parseMontoSeguro(
     raw.Tope_Categoria_Actual ??
@@ -279,7 +508,10 @@ export const normalizarCliente = (raw = {}, index = 0) => {
       raw['Tope Anual Proyectado c/ IPC ($)'],
     0
   );
-  const cuotaDefault = esBienes ? escalaObj.cuotaBienes : escalaObj.cuotaServicios;
+  const tieneCuotaExplicita =
+    raw.Importe_Cuota !== undefined &&
+    raw.Importe_Cuota !== null &&
+    String(raw.Importe_Cuota).trim() !== '';
   const cuotaRaw = parseMontoSeguro(
     raw.Importe_Cuota ??
       raw.cuotaMensual ??
@@ -289,6 +521,13 @@ export const normalizarCliente = (raw = {}, index = 0) => {
       raw['Importe Cuota Mensual ($)'],
     0
   );
+  const importeCuotaFinal = esExentoCuota
+    ? 0
+    : cuotaRaw > 0
+      ? cuotaRaw
+      : tieneCuotaExplicita && cuotaRaw === 0 && esExentoCuota
+        ? 0
+        : cuotaDesgloseRaw.total;
   const limiteComprasRaw = parseMontoSeguro(
     raw.Limite_Compras_Art20_CatK ||
       raw['Límite Anual Compras 40% / 80% s/ Cat. K ($)'] ||
@@ -334,8 +573,15 @@ export const normalizarCliente = (raw = {}, index = 0) => {
     Actividad: actividadStr,
     Tipo_Actividad_Monotributo: tipoActividadMonotributo,
     esVentaBienes: esBienes,
+    aplicaLimitePrecioUnitario: !esBienes,
     Categoria_Actual: cat,
-    Importe_Cuota: cuotaRaw > 0 ? cuotaRaw : cuotaDefault,
+    Importe_Cuota: importeCuotaFinal,
+    condicionPrevisionalFiscal,
+    aplicaIibbUnificado,
+    cuotaDesglose: cuotaDesgloseRaw,
+    exencionesActivas,
+    esExentoCuota,
+    tablaCategoriasDesglose,
     Dia_Vencimiento: diaVenc,
     Fecha_Proximo_Vencimiento: String(raw.Fecha_Proximo_Vencimiento || raw.proximoVencimiento || fechaVencDefault),
     Tope_Categoria_Actual: topeRaw > 0 ? topeRaw : escalaObj.tope,
@@ -360,7 +606,9 @@ export const normalizarCliente = (raw = {}, index = 0) => {
         raw.Motivo ||
         ''
     ).trim(),
-    Estado_Pago: String(raw.Estado_Pago || raw.estadoPago || raw['Estado Mes'] || raw['Estado Mes Actual'] || 'PENDIENTE').trim(),
+    Estado_Pago: esExentoCuota
+      ? 'EXENTO ($0)'
+      : String(raw.Estado_Pago || raw.estadoPago || raw['Estado Mes'] || raw['Estado Mes Actual'] || 'PENDIENTE').trim(),
     Modalidad_ARCA: modalidadArcaRaw,
     Modo_Facturacion: modalidadArcaRaw,
     facturacionAutomatica: esAutomaticoWs,
@@ -424,8 +672,11 @@ export function calcularEstadoMonotributo(cliente, montoSimuladoVentas = 0, mont
   // REGLA ART. 20 LEY DE MONOTRIBUTO (EXACTA):
   // El 40% (Servicios) o 80% (Venta de Cosas Muebles) se calcula SIEMPRE sobre el tope anual de Categoría K
   const textoActividadEvaluada = extraerActividadCliente(cli) || String(cli?.Actividad || '');
-  const esVentaBienes =
-    Boolean(cli?.esVentaBienes) || esActividadVentaCosasMuebles(textoActividadEvaluada);
+  const esServiciosAct = textoActividadEvaluada && /^servicios\b/.test(normalizarTextoSinAcentos(textoActividadEvaluada));
+  const esVentaBienes = esServiciosAct
+    ? false
+    : Boolean(cli?.esVentaBienes) || esActividadVentaCosasMuebles(textoActividadEvaluada);
+  const aplicaLimitePrecioUnitario = esVentaBienes;
   const tipoActividadLabel = esVentaBienes ? 'Venta de cosas muebles' : 'Servicios';
   const coefLimiteCompras = esVentaBienes ? 0.8 : 0.4;
   const porcLimiteTexto = esVentaBienes ? '80%' : '40%';
@@ -441,16 +692,66 @@ export function calcularEstadoMonotributo(cliente, montoSimuladoVentas = 0, mont
   const margenGastosDisponible = Math.max(0, limiteComprasArt20CatK - comprasTotales);
   const excesoGastosArt20 = Math.max(0, comprasTotales - limiteComprasArt20CatK);
 
-  // Categoría sugerida según Ventas + nueva cuota mensual estimada
+  // Perfil previsional / fiscal (Columna V + Columna W) y proyección de cuotas personalizadas A..K
+  const condicionPrevisionalFiscal = normalizarCondicionPrevisionalFiscal(
+    cli?.condicionPrevisionalFiscal || 'General'
+  );
+  const aplicaIibbUnificado = normalizarAplicaIibbUnificado(
+    cli?.aplicaIibbUnificado || 'SI'
+  );
+  const tablaCategoriasDesglose = Array.isArray(cli?.tablaCategoriasDesglose)
+    ? cli.tablaCategoriasDesglose
+    : null;
+  const perfilOpts = {
+    actividad: textoActividadEvaluada || tipoActividadLabel,
+    esVentaBienes,
+    condicionPrevisionalFiscal,
+    aplicaIibbUnificado,
+    tablaCategoriasDesglose
+  };
+
+  const perfilActual = calcularCuotaPersonalizada(catActualStr, perfilOpts);
+  const cuotaActualDesglose =
+    cli?.cuotaDesglose && typeof cli.cuotaDesglose === 'object'
+      ? {
+          impuesto: parseMontoSeguro(cli.cuotaDesglose.impuesto, perfilActual.cuotaDesglose.impuesto),
+          sipa: parseMontoSeguro(cli.cuotaDesglose.sipa, perfilActual.cuotaDesglose.sipa),
+          obraSocial: parseMontoSeguro(cli.cuotaDesglose.obraSocial, perfilActual.cuotaDesglose.obraSocial),
+          iibb: parseMontoSeguro(cli.cuotaDesglose.iibb, perfilActual.cuotaDesglose.iibb),
+          total: parseMontoSeguro(cli.cuotaDesglose.total, perfilActual.cuotaDesglose.total)
+        }
+      : perfilActual.cuotaDesglose;
+  const exencionesActivas = Array.isArray(cli?.exencionesActivas)
+    ? cli.exencionesActivas
+    : perfilActual.exencionesActivas;
+  const esExentoCuota = cuotaActualDesglose.total <= 0;
+
+  // Categoría sugerida según Ventas + nueva cuota mensual personalizada (Col V + Col W)
   const escalaSugeridaVentas = ESCALA_MONOTRIBUTO.find((e) => ventasTotales <= e.tope);
   const categoriaProyectadaVentas = escalaSugeridaVentas ? escalaSugeridaVentas.cat : 'EXCLUSIÓN (Régimen General)';
-  const cuotaActual = parseMontoSeguro(cli?.Importe_Cuota, esVentaBienes ? escalaActualObj.cuotaBienes : escalaActualObj.cuotaServicios);
-  const cuotaProyectada = escalaSugeridaVentas
-    ? esVentaBienes
-      ? escalaSugeridaVentas.cuotaBienes
-      : escalaSugeridaVentas.cuotaServicios
+  const cuotaActual = esExentoCuota
+    ? 0
+    : parseMontoSeguro(cli?.Importe_Cuota, cuotaActualDesglose.total);
+  const perfilProyectado = escalaSugeridaVentas
+    ? calcularCuotaPersonalizada(escalaSugeridaVentas.cat, perfilOpts)
     : null;
-  const diferenciaCuota = cuotaProyectada !== null ? cuotaProyectada - cuotaActual : null;
+  const cuotaProyectada = perfilProyectado ? perfilProyectado.cuotaDesglose.total : null;
+  const cuotaProyectadaDesglose = perfilProyectado ? perfilProyectado.cuotaDesglose : null;
+  const diferenciaCuota = cuotaProyectada !== null ? Math.round((cuotaProyectada - cuotaActual) * 100) / 100 : null;
+
+  const proyeccionCategorias = ESCALA_MONOTRIBUTO.map((e) => {
+    const pCat = calcularCuotaPersonalizada(e.cat, perfilOpts);
+    return {
+      cat: e.cat,
+      tope: e.tope,
+      topeVigente: e.topeVigente,
+      cuotaPersonalizada: pCat.cuotaDesglose.total,
+      cuotaLlena: esVentaBienes ? e.cuotaBienes : e.cuotaServicios,
+      desglose: pCat.cuotaDesglose,
+      esActual: e.cat === catActualStr,
+      esProyectada: escalaSugeridaVentas?.cat === e.cat
+    };
+  });
 
   const estadoComprasArt20 = alertaExclusionGastos
     ? 'EXCLUSIÓN ART. 20 (Supera Cat. K)'
@@ -549,8 +850,16 @@ export function calcularEstadoMonotributo(cliente, montoSimuladoVentas = 0, mont
     categoriaProyectada,
     categoriaProyectadaVentas,
     cuotaActual,
+    cuotaActualDesglose,
     cuotaProyectada,
+    cuotaProyectadaDesglose,
     diferenciaCuota,
+    condicionPrevisionalFiscal,
+    aplicaIibbUnificado,
+    exencionesActivas,
+    esExentoCuota,
+    aplicaLimitePrecioUnitario,
+    proyeccionCategorias,
     estadoComprasArt20,
     estado,
     tituloEstado,

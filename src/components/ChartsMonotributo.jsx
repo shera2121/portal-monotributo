@@ -243,3 +243,117 @@ export function BarComparativaChart({ ventasTotales, comprasTotales, limiteCompr
     </div>
   );
 }
+
+/**
+ * Gráfico de barras de Proyección de Cuota Personalizada por Categoría (A..K)
+ * aplicando la Condición Previsional/Fiscal (Col V) y el IIBB Unificado (Col W).
+ */
+export function BarProyeccionCuotasChart({
+  proyeccionCategorias = [],
+  condicionPrevisionalFiscal = 'General',
+  aplicaIibbUnificado = 'SI'
+}) {
+  const canvasRef = useRef(null);
+  const chartRef = useRef(null);
+
+  useEffect(() => {
+    const ctx = canvasRef.current?.getContext('2d');
+    if (!ctx || !Array.isArray(proyeccionCategorias) || proyeccionCategorias.length === 0) return;
+
+    const labels = proyeccionCategorias.map((p) => `Cat. ${p.cat}`);
+    const dataValores = proyeccionCategorias.map((p) => Number(p.cuotaPersonalizada || 0));
+    const colores = proyeccionCategorias.map((p) =>
+      p.esProyectada ? '#E36414' : p.esActual ? '#0F4C5C' : 'rgba(15, 76, 92, 0.28)'
+    );
+
+    if (chartRef.current) {
+      chartRef.current.data.labels = labels;
+      chartRef.current.data.datasets[0].data = dataValores;
+      chartRef.current.data.datasets[0].backgroundColor = colores;
+      chartRef.current.options.plugins.tooltip.callbacks = {
+        label: (context) => {
+          const item = proyeccionCategorias[context.dataIndex];
+          if (!item) return ` ${formatARS(context.raw)}`;
+          const d = item.desglose || {};
+          return [
+            ` Total personalizado: ${formatARS(item.cuotaPersonalizada)}`,
+            ` Impuesto: ${formatARS(d.impuesto)} · SIPA: ${formatARS(d.sipa)}`,
+            ` Obra Social: ${formatARS(d.obraSocial)} · IIBB: ${formatARS(d.iibb)}`
+          ];
+        }
+      };
+      chartRef.current.update();
+      return;
+    }
+
+    chartRef.current = new Chart(ctx, {
+      type: 'bar',
+      data: {
+        labels,
+        datasets: [
+          {
+            label: `Cuota (${condicionPrevisionalFiscal} · IIBB ${aplicaIibbUnificado})`,
+            data: dataValores,
+            backgroundColor: colores,
+            borderRadius: 6,
+            maxBarThickness: 28
+          }
+        ]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        scales: {
+          y: {
+            beginAtZero: true,
+            ticks: {
+              font: { family: 'Inter', size: 10, weight: '600' },
+              color: '#64748b',
+              callback: (val) => {
+                const n = Number(val) || 0;
+                if (n >= 1000000) return `$${(n / 1000000).toFixed(1)}M`;
+                if (n >= 1000) return `$${Math.round(n / 1000)}k`;
+                return `$${n}`;
+              }
+            },
+            grid: { color: '#f1f5f9' }
+          },
+          x: {
+            ticks: { font: { family: 'Inter', size: 10, weight: '700' }, color: '#1e293b' },
+            grid: { display: false }
+          }
+        },
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            callbacks: {
+              label: (context) => {
+                const item = proyeccionCategorias[context.dataIndex];
+                if (!item) return ` ${formatARS(context.raw)}`;
+                const d = item.desglose || {};
+                return [
+                  ` Total personalizado: ${formatARS(item.cuotaPersonalizada)}`,
+                  ` Impuesto: ${formatARS(d.impuesto)} · SIPA: ${formatARS(d.sipa)}`,
+                  ` Obra Social: ${formatARS(d.obraSocial)} · IIBB: ${formatARS(d.iibb)}`
+                ];
+              }
+            }
+          }
+        }
+      }
+    });
+
+    return () => {
+      if (chartRef.current) {
+        chartRef.current.destroy();
+        chartRef.current = null;
+      }
+    };
+  }, [proyeccionCategorias, condicionPrevisionalFiscal, aplicaIibbUnificado]);
+
+  return (
+    <div className="h-52 w-full">
+      <canvas ref={canvasRef} />
+    </div>
+  );
+}
