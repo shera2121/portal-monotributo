@@ -523,6 +523,24 @@ export function normalizarRespuestaPortal(data, cuitBuscado = '', pinBuscado = '
         data.modoFacturacion,
       facturacionAutomatica:
         data.cliente.facturacionAutomatica ?? data.facturacionAutomatica,
+      Alias:
+        data.cliente.Alias ??
+        data.cliente.alias ??
+        data.Alias ??
+        data.alias,
+      CBU:
+        data.cliente.CBU ??
+        data.cliente.cbu ??
+        data.cliente.CVU ??
+        data.cliente.cvu ??
+        data.CBU ??
+        data.cbu,
+      Alias_CBU:
+        data.cliente.Alias_CBU ??
+        data.cliente.aliasCbu ??
+        data.cliente['Alias / CBU'] ??
+        data.Alias_CBU ??
+        data.aliasCbu,
       condicionPrevisionalFiscal:
         data.cliente.condicionPrevisionalFiscal ??
         data.condicionPrevisionalFiscal ??
@@ -806,11 +824,19 @@ export async function getPortalData({ cuit, pin, urlParams = null, urlManual = n
  * Body JSON: { action, cuit, pin, payload }
  * Se envía con text/plain;charset=utf-8 para evitar bloqueo CORS preflight de Google Apps Script.
  */
-async function postAppsScript(action, cuit, pin, payload) {
+async function postAppsScript(action, cuit, pin, payload, extraRoot = null) {
   const urlBase = obtenerAppsScriptUrl();
   if (!urlBase || !urlBase.startsWith('https://script.google.com/')) {
     throw new Error('Falta configurar la URL de Google Apps Script en src/config.js.');
   }
+
+  const bodyObj = {
+    action,
+    cuit: cleanCUIT(cuit),
+    pin: String(pin || '').trim(),
+    ...(extraRoot && typeof extraRoot === 'object' ? extraRoot : {}),
+    payload
+  };
 
   let res;
   try {
@@ -820,12 +846,7 @@ async function postAppsScript(action, cuit, pin, payload) {
       headers: {
         'Content-Type': 'text/plain;charset=utf-8'
       },
-      body: JSON.stringify({
-        action,
-        cuit: cleanCUIT(cuit),
-        pin: String(pin || '').trim(),
-        payload
-      })
+      body: JSON.stringify(bodyObj)
     });
   } catch (errNet) {
     throw new Error(
@@ -958,6 +979,11 @@ export async function uploadReceipt({ cuit, pin, payload }) {
       iva105: Number(payload.iva105) || 0,
       otrosTributos: Number(payload.otrosTributos) || 0,
       observacion: payload.observacion || '',
+      estadoPago: payload.estadoPago || 'Pagado',
+      montoCancelado:
+        payload.montoCancelado !== undefined
+          ? Number(payload.montoCancelado) || 0
+          : Number(payload.importe) || 0,
       estado: 'En revisión',
       motivoObservacion: '',
       archivoNombre: payload.archivoNombre || 'comprobante.jpg',
@@ -1002,7 +1028,26 @@ export async function uploadReceipt({ cuit, pin, payload }) {
     };
   }
 
-  return postAppsScript('uploadReceipt', cuit, pin, payload);
+  const estadoPagoNorm = String(payload?.estadoPago || '').trim();
+  const montoCanceladoNorm =
+    payload?.montoCancelado !== undefined && payload?.montoCancelado !== null
+      ? Number(payload.montoCancelado) || 0
+      : undefined;
+
+  return postAppsScript(
+    'uploadReceipt',
+    cuit,
+    pin,
+    {
+      ...payload,
+      ...(estadoPagoNorm ? { estadoPago: estadoPagoNorm } : {}),
+      ...(montoCanceladoNorm !== undefined ? { montoCancelado: montoCanceladoNorm } : {})
+    },
+    {
+      ...(estadoPagoNorm ? { estadoPago: estadoPagoNorm } : {}),
+      ...(montoCanceladoNorm !== undefined ? { montoCancelado: montoCanceladoNorm } : {})
+    }
+  );
 }
 
 /**
@@ -1161,6 +1206,11 @@ export async function requestInvoice({ cuit, pin, payload }) {
       condicionVenta: payload.condicionVenta,
       descripcion: payload.descripcion,
       importe: Number(payload.importe) || 0,
+      estadoPago: payload.estadoPago || 'Cobrada',
+      montoCancelado:
+        payload.montoCancelado !== undefined
+          ? Number(payload.montoCancelado) || 0
+          : Number(payload.importe) || 0,
       estado: 'Solicitada',
       motivoObservacion: '',
       archivoUrl: ''
@@ -1192,25 +1242,42 @@ export async function requestInvoice({ cuit, pin, payload }) {
     Number(payload.cbteTipo) ||
     (String(payload.tipoComprobante || '').toLowerCase().includes('crédito') ? 13 : 11);
 
-  return postAppsScript('requestInvoice', cuit, pin, {
-    ...payload,
-    cbteTipo: cbteTipoFinal,
-    cbte_tipo: cbteTipoFinal,
-    conceptoCodigo:
-      Number(payload.conceptoCodigo) || (payload.concepto === 'Productos' ? 1 : 2),
-    docTipo: docTipoFinal,
-    doc_tipo: docTipoFinal,
-    docNro: docNroFinal,
-    doc_nro: docNroFinal,
-    receptorDocumento: docNroFinal > 0 ? String(docNroFinal) : '',
-    receptorNombre: String(payload.receptorNombre || '').trim(),
-    condicionIvaReceptorId: condIvaIdFinal,
-    cond_iva_id: condIvaIdFinal,
-    condicionIvaTexto: condIvaTextoFinal,
-    condicionIva: condIvaTextoFinal,
-    condicionIvaDescripcion: condIvaTextoFinal,
-    estado: 'Solicitada'
-  });
+  const estadoPagoInv = String(payload.estadoPago || '').trim();
+  const montoCanceladoInv =
+    payload.montoCancelado !== undefined && payload.montoCancelado !== null
+      ? Number(payload.montoCancelado) || 0
+      : undefined;
+
+  return postAppsScript(
+    'requestInvoice',
+    cuit,
+    pin,
+    {
+      ...payload,
+      cbteTipo: cbteTipoFinal,
+      cbte_tipo: cbteTipoFinal,
+      conceptoCodigo:
+        Number(payload.conceptoCodigo) || (payload.concepto === 'Productos' ? 1 : 2),
+      docTipo: docTipoFinal,
+      doc_tipo: docTipoFinal,
+      docNro: docNroFinal,
+      doc_nro: docNroFinal,
+      receptorDocumento: docNroFinal > 0 ? String(docNroFinal) : '',
+      receptorNombre: String(payload.receptorNombre || '').trim(),
+      condicionIvaReceptorId: condIvaIdFinal,
+      cond_iva_id: condIvaIdFinal,
+      condicionIvaTexto: condIvaTextoFinal,
+      condicionIva: condIvaTextoFinal,
+      condicionIvaDescripcion: condIvaTextoFinal,
+      ...(estadoPagoInv ? { estadoPago: estadoPagoInv } : {}),
+      ...(montoCanceladoInv !== undefined ? { montoCancelado: montoCanceladoInv } : {}),
+      estado: 'Solicitada'
+    },
+    {
+      ...(estadoPagoInv ? { estadoPago: estadoPagoInv } : {}),
+      ...(montoCanceladoInv !== undefined ? { montoCancelado: montoCanceladoInv } : {})
+    }
+  );
 }
 
 /**
@@ -1462,6 +1529,402 @@ export async function revocarConsentimiento({
     ...res,
     consentimiento: normalizarConsentimientoBackend(res?.consentimiento || { estado: 'REVOCADO' })
   };
+}
+
+// ============================================================================
+// COBROS Y PAGOS PENDIENTES + AGENDA DE CLIENTES FRECUENTES (BACKEND @52)
+// ============================================================================
+const AGENDA_CACHE_PREFIX = 'gr_agenda_facturas_v1_';
+
+function normalizarItemPendiente(raw = {}, idx = 0) {
+  const tipoMovRaw = String(
+    raw.tipoMovimiento || raw.tipo_movimiento || raw.movimiento || raw.tipo || ''
+  )
+    .trim()
+    .toUpperCase();
+  const tipoMovimiento = tipoMovRaw === 'DEBE' || tipoMovRaw === 'EGRESO' || tipoMovRaw === 'COMPRA'
+    ? 'DEBE'
+    : 'HABER';
+
+  const importeTotal = parseMontoSeguro(
+    raw.importeTotal ?? raw.importe ?? raw.total ?? raw.montoTotal,
+    0
+  );
+  const importeCancelado = parseMontoSeguro(
+    raw.importeCancelado ?? raw.montoCancelado ?? raw.cancelado ?? raw.pagado,
+    0
+  );
+  const saldoRaw = raw.saldoPendiente ?? raw.saldo ?? raw.pendiente;
+  const saldoPendiente =
+    saldoRaw !== undefined && saldoRaw !== null && String(saldoRaw).trim() !== ''
+      ? parseMontoSeguro(saldoRaw, Math.max(0, importeTotal - importeCancelado))
+      : Math.max(0, Math.round((importeTotal - importeCancelado) * 100) / 100);
+
+  return {
+    id: String(raw.id || `PEND-${raw.fila || idx + 1}`),
+    fila: Number(raw.fila || raw.row || raw.numeroFila || 0),
+    tipoMovimiento,
+    razonSocial: String(
+      raw.razonSocial ||
+        raw.razon_social ||
+        raw.cliente ||
+        raw.proveedor ||
+        raw.contraparte ||
+        'Sin razón social'
+    ).trim(),
+    cuitContraparte: cleanCUIT(
+      raw.cuitContraparte || raw.cuitReceptor || raw.cuitEmisor || raw.documento || ''
+    ),
+    telefono: String(raw.telefono || raw.whatsapp || raw.celular || '').trim(),
+    tipoComp: String(raw.tipoComp || raw.tipoComprobante || raw.tipo_comp || 'Comprobante').trim(),
+    nroComp: String(raw.nroComp || raw.numeroComprobante || raw.nro_comp || '').trim(),
+    fechaComp: limpiarFechasLargasEnTexto(
+      String(raw.fechaComp || raw.fecha || raw.fechaEmision || '').trim()
+    ),
+    importeTotal,
+    importeCancelado,
+    saldoPendiente,
+    estadoPago: String(raw.estadoPago || raw.estado || '').trim(),
+    linkPdf: String(raw.linkPdf || raw.pdfUrl || raw.urlPdf || raw.archivoUrl || '').trim()
+  };
+}
+
+function normalizarRespuestaPendientes(data = {}) {
+  const listaBruta = Array.isArray(data?.pendientes)
+    ? data.pendientes
+    : Array.isArray(data?.items)
+      ? data.items
+      : [];
+  const pendientes = listaBruta
+    .filter((item) => item && typeof item === 'object')
+    .map((item, idx) => normalizarItemPendiente(item, idx))
+    .filter((item) => item.saldoPendiente > 0.009);
+
+  const sumaCobrar = Math.round(
+    pendientes
+      .filter((p) => p.tipoMovimiento === 'HABER')
+      .reduce((acc, p) => acc + p.saldoPendiente, 0) * 100
+  ) / 100;
+  const sumaPagar = Math.round(
+    pendientes
+      .filter((p) => p.tipoMovimiento === 'DEBE')
+      .reduce((acc, p) => acc + p.saldoPendiente, 0) * 100
+  ) / 100;
+
+  const totalACobrar =
+    data?.totalACobrar !== undefined && data?.totalACobrar !== null
+      ? parseMontoSeguro(data.totalACobrar, sumaCobrar)
+      : sumaCobrar;
+  const totalAPagar =
+    data?.totalAPagar !== undefined && data?.totalAPagar !== null
+      ? parseMontoSeguro(data.totalAPagar, sumaPagar)
+      : sumaPagar;
+  const saldoNetoPendiente =
+    data?.saldoNetoPendiente !== undefined && data?.saldoNetoPendiente !== null
+      ? parseMontoSeguro(data.saldoNetoPendiente, totalACobrar - totalAPagar)
+      : Math.round((totalACobrar - totalAPagar) * 100) / 100;
+
+  return {
+    ok: true,
+    totalACobrar,
+    totalAPagar,
+    saldoNetoPendiente,
+    pendientes
+  };
+}
+
+function asegurarPendientesDemo(db) {
+  if (!Array.isArray(db.pendientesDemo)) {
+    db.pendientesDemo = [
+      {
+        fila: 14,
+        tipoMovimiento: 'HABER',
+        razonSocial: 'Bodega Valle Calchaquí S.R.L.',
+        cuitContraparte: '30715482912',
+        tipoComp: 'Factura C',
+        nroComp: '0002-00000419',
+        fechaComp: '2026-11-22',
+        importeTotal: 950000,
+        importeCancelado: 350000,
+        saldoPendiente: 600000,
+        estadoPago: 'Pago Parcial',
+        linkPdf: ''
+      },
+      {
+        fila: 12,
+        tipoMovimiento: 'HABER',
+        razonSocial: 'Hotel Colonial Salta S.A.',
+        cuitContraparte: '30709845129',
+        tipoComp: 'Factura C',
+        nroComp: '0002-00000418',
+        fechaComp: '2026-11-14',
+        importeTotal: 1420000,
+        importeCancelado: 0,
+        saldoPendiente: 1420000,
+        estadoPago: 'Pendiente de Cobro',
+        linkPdf: ''
+      },
+      {
+        fila: 21,
+        tipoMovimiento: 'DEBE',
+        razonSocial: 'TELECOM ARGENTINA S.A.',
+        cuitContraparte: '30639453738',
+        tipoComp: 'Factura A',
+        nroComp: '0144-09124877',
+        fechaComp: '2026-11-18',
+        importeTotal: 78650,
+        importeCancelado: 0,
+        saldoPendiente: 78650,
+        estadoPago: 'Pendiente de Pago',
+        linkPdf: ''
+      }
+    ];
+    guardarDbDemo(db);
+  }
+  return db.pendientesDemo;
+}
+
+/**
+ * 7A. Obtener bandeja de Cobros y Pagos Pendientes del cliente
+ * POST/GET action: "obtenerPendientesCliente" con { cuit }
+ */
+export async function obtenerPendientesCliente({ cuit, pin = '' }) {
+  const cuitLimpio = cleanCUIT(cuit);
+  if (!/^\d{11}$/.test(cuitLimpio)) {
+    throw new Error('CUIT inválido para consultar pendientes.');
+  }
+
+  if (estaEnModoDemo()) {
+    await esperar(260);
+    const db = obtenerDbDemo();
+    const lista = asegurarPendientesDemo(db);
+    return normalizarRespuestaPendientes({ pendientes: lista });
+  }
+
+  const res = await postAppsScript(
+    'obtenerPendientesCliente',
+    cuitLimpio,
+    pin,
+    { cuit: cuitLimpio },
+    { cuit: cuitLimpio }
+  );
+  return normalizarRespuestaPendientes(res);
+}
+
+/**
+ * 7B. Registrar cobro o pago total/parcial de un comprobante pendiente
+ * POST action: "registrarCancelacionComprobante"
+ * { cuit, fila, nuevoImporteCancelado, fechaCancelacion, sumar: true }
+ */
+export async function registrarCancelacionComprobante({
+  cuit,
+  pin = '',
+  fila,
+  nuevoImporteCancelado,
+  fechaCancelacion = getHoyISO(),
+  sumar = true
+}) {
+  const cuitLimpio = cleanCUIT(cuit);
+  const filaNum = Number(fila);
+  const montoNum = Math.round(parseMontoSeguro(nuevoImporteCancelado, 0) * 100) / 100;
+
+  if (!/^\d{11}$/.test(cuitLimpio)) {
+    throw new Error('CUIT inválido.');
+  }
+  if (!filaNum || filaNum < 1) {
+    throw new Error('Falta el número de fila del comprobante a cancelar.');
+  }
+  if (!(montoNum > 0)) {
+    throw new Error('Ingresá un importe mayor a $ 0.');
+  }
+
+  const fechaFinal = String(fechaCancelacion || getHoyISO()).trim();
+
+  if (estaEnModoDemo()) {
+    await esperar(260);
+    const db = obtenerDbDemo();
+    const lista = asegurarPendientesDemo(db);
+    db.pendientesDemo = lista
+      .map((item) => {
+        if (Number(item.fila) !== filaNum) return item;
+        const nuevoCancelado = sumar
+          ? Math.round((Number(item.importeCancelado || 0) + montoNum) * 100) / 100
+          : montoNum;
+        const saldo = Math.max(
+          0,
+          Math.round((Number(item.importeTotal || 0) - nuevoCancelado) * 100) / 100
+        );
+        return {
+          ...item,
+          importeCancelado: Math.min(Number(item.importeTotal || 0), nuevoCancelado),
+          saldoPendiente: saldo,
+          estadoPago: saldo <= 0.009 ? (item.tipoMovimiento === 'HABER' ? 'Cobrada' : 'Pagado') : 'Pago Parcial'
+        };
+      })
+      .filter((item) => Number(item.saldoPendiente || 0) > 0.009);
+    guardarDbDemo(db);
+    return { ok: true, fila: filaNum, nuevoImporteCancelado: montoNum, fechaCancelacion: fechaFinal };
+  }
+
+  const params = {
+    cuit: cuitLimpio,
+    fila: filaNum,
+    nuevoImporteCancelado: montoNum,
+    fechaCancelacion: fechaFinal,
+    sumar: Boolean(sumar)
+  };
+
+  return postAppsScript('registrarCancelacionComprobante', cuitLimpio, pin, params, params);
+}
+
+function normalizarRespuestaAgenda(data = {}) {
+  const clientesBrutos = Array.isArray(data?.clientesFrecuentes) ? data.clientesFrecuentes : [];
+  const facturasBrutas = Array.isArray(data?.ultimasFacturas) ? data.ultimasFacturas : [];
+
+  const clientesFrecuentes = clientesBrutos
+    .filter((c) => c && typeof c === 'object')
+    .map((c, idx) => {
+      const docRaw = String(c.cuit || c.dni || c.documento || c.docNro || '').replace(/\D/g, '');
+      const razonSocial = String(
+        c.razonSocial || c.razon_social || c.nombre || c.receptorNombre || ''
+      ).trim();
+      return {
+        id: String(c.id || docRaw || `${razonSocial}-${idx}`),
+        razonSocial: razonSocial || (docRaw ? `Doc. ${docRaw}` : 'Consumidor Final'),
+        cuit: docRaw.length === 11 ? docRaw : '',
+        dni: docRaw.length >= 7 && docRaw.length <= 8 ? docRaw : '',
+        documento: docRaw,
+        docTipo: Number(c.docTipo) || (docRaw.length === 11 ? 80 : docRaw.length >= 7 ? 96 : 99),
+        condicionIva: String(c.condicionIva || c.condicionIvaDescripcion || '').trim(),
+        condicionIvaReceptorId: Number(c.condicionIvaReceptorId || c.cond_iva_id || 0) || null,
+        domicilio: String(c.domicilio || c.receptorDomicilio || '').trim(),
+        cantidadFacturas: Number(c.cantidadFacturas || c.cantidad || c.veces || 1)
+      };
+    });
+
+  const ultimasFacturas = facturasBrutas
+    .filter((f) => f && typeof f === 'object')
+    .map((f, idx) => {
+      const docRaw = String(
+        f.cuit || f.dni || f.documento || f.receptorDocumento || f.docNro || ''
+      ).replace(/\D/g, '');
+      return {
+        id: String(f.id || `UF-${idx + 1}`),
+        fecha: limpiarFechasLargasEnTexto(String(f.fecha || f.fechaComp || '').trim()),
+        tipoComp: String(f.tipoComp || f.tipoComprobante || 'Factura C').trim(),
+        nroComp: String(f.nroComp || f.numeroComprobante || '').trim(),
+        razonSocial: String(
+          f.razonSocial || f.razon_social || f.receptorNombre || 'Consumidor Final'
+        ).trim(),
+        cuit: docRaw.length === 11 ? docRaw : '',
+        documento: docRaw,
+        docTipo: Number(f.docTipo) || (docRaw.length === 11 ? 80 : docRaw.length >= 7 ? 96 : 99),
+        condicionIva: String(f.condicionIva || f.condicionIvaDescripcion || '').trim(),
+        condicionIvaReceptorId: Number(f.condicionIvaReceptorId || f.cond_iva_id || 0) || null,
+        domicilio: String(f.domicilio || f.receptorDomicilio || '').trim(),
+        concepto: String(f.concepto || 'Servicios').trim(),
+        condicionPago: String(f.condicionPago || f.condicionVenta || 'Transferencia / Mercado Pago').trim(),
+        descripcion: String(f.descripcion || f.detalle || '').trim(),
+        importeTotal: parseMontoSeguro(f.importeTotal ?? f.importe ?? f.total, 0)
+      };
+    });
+
+  return {
+    clientesFrecuentes,
+    ultimasFacturas,
+    actualizadoEn: Date.now()
+  };
+}
+
+export function leerAgendaCacheLocal(cuit) {
+  const cuitLimpio = cleanCUIT(cuit);
+  if (!cuitLimpio) return { clientesFrecuentes: [], ultimasFacturas: [], actualizadoEn: 0 };
+  const cached = leerJsonSeguro(`${AGENDA_CACHE_PREFIX}${cuitLimpio}`, null);
+  if (!cached || typeof cached !== 'object') {
+    return { clientesFrecuentes: [], ultimasFacturas: [], actualizadoEn: 0 };
+  }
+  return {
+    clientesFrecuentes: Array.isArray(cached.clientesFrecuentes) ? cached.clientesFrecuentes : [],
+    ultimasFacturas: Array.isArray(cached.ultimasFacturas) ? cached.ultimasFacturas : [],
+    actualizadoEn: Number(cached.actualizadoEn || 0)
+  };
+}
+
+export function guardarAgendaCacheLocal(cuit, data) {
+  const cuitLimpio = cleanCUIT(cuit);
+  if (!cuitLimpio || !data) return;
+  guardarJsonSeguro(`${AGENDA_CACHE_PREFIX}${cuitLimpio}`, data);
+}
+
+/**
+ * 7C. Obtener Agenda de Clientes Frecuentes y Últimas Facturas
+ * action: "obtenerAgendaYUltimasFacturas" + persistencia en localStorage
+ */
+export async function obtenerAgendaYUltimasFacturas({ cuit, pin = '' }) {
+  const cuitLimpio = cleanCUIT(cuit);
+  if (!/^\d{11}$/.test(cuitLimpio)) {
+    return { clientesFrecuentes: [], ultimasFacturas: [], actualizadoEn: Date.now() };
+  }
+
+  if (estaEnModoDemo()) {
+    await esperar(220);
+    const db = obtenerDbDemo();
+    const ventasDemo = Array.isArray(db.ventas) ? db.ventas : [];
+    const facturas = ventasDemo.filter(
+      (v) => !String(v.tipoComprobante || '').toLowerCase().includes('crédito')
+    );
+
+    const mapaClientes = new Map();
+    for (const v of facturas) {
+      const doc = String(v.receptorDocumento || '').replace(/\D/g, '');
+      const nombre = String(v.receptorNombre || 'Consumidor Final').trim();
+      const key = doc || nombre.toLowerCase();
+      if (!mapaClientes.has(key)) {
+        mapaClientes.set(key, {
+          razonSocial: nombre,
+          cuit: doc.length === 11 ? doc : '',
+          documento: doc,
+          condicionIva: v.condicionIva || '',
+          condicionIvaReceptorId: v.condicionIvaReceptorId || null,
+          domicilio: v.receptorDomicilio || '',
+          cantidadFacturas: 1
+        });
+      } else {
+        mapaClientes.get(key).cantidadFacturas += 1;
+      }
+    }
+
+    const normalizadoDemo = normalizarRespuestaAgenda({
+      clientesFrecuentes: Array.from(mapaClientes.values()),
+      ultimasFacturas: facturas.slice(0, 8).map((v) => ({
+        fecha: v.fecha,
+        tipoComp: v.tipoComprobante,
+        nroComp: v.numeroComprobante,
+        razonSocial: v.receptorNombre,
+        documento: v.receptorDocumento,
+        condicionIva: v.condicionIva,
+        condicionIvaReceptorId: v.condicionIvaReceptorId,
+        domicilio: v.receptorDomicilio,
+        concepto: v.concepto,
+        condicionPago: v.condicionVenta,
+        descripcion: v.descripcion,
+        importeTotal: v.importe
+      }))
+    });
+    guardarAgendaCacheLocal(cuitLimpio, normalizadoDemo);
+    return normalizadoDemo;
+  }
+
+  const res = await postAppsScript(
+    'obtenerAgendaYUltimasFacturas',
+    cuitLimpio,
+    pin,
+    { cuit: cuitLimpio },
+    { cuit: cuitLimpio }
+  );
+  const normalizado = normalizarRespuestaAgenda(res);
+  guardarAgendaCacheLocal(cuitLimpio, normalizado);
+  return normalizado;
 }
 
 // ============================================================================

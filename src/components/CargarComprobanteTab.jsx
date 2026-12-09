@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertOctagon,
   AlertTriangle,
@@ -13,10 +13,12 @@ import {
   Landmark,
   Loader2,
   RefreshCw,
+  Share2,
   ShieldAlert,
   Sparkles,
   Trash2,
-  UploadCloud
+  UploadCloud,
+  Wallet
 } from 'lucide-react';
 import { CASO_PRUEBA_DUPLICADO } from '../data/mockData.js';
 import { detectarComprobanteDuplicado } from '../utils/antiDuplicate.js';
@@ -27,6 +29,7 @@ import {
   parseMontoSeguro
 } from '../utils/fiscalCalculations.js';
 import { formatBytes, prepararArchivoComprobante } from '../utils/imageCompressor.js';
+import { consumirArchivoCompartido } from '../utils/shareTargetStore.js';
 import { parsearDictadoComprobante } from '../utils/voiceParser.js';
 import LoadingOverlay from './LoadingOverlay.jsx';
 import VoiceInputButton from './VoiceInputButton.jsx';
@@ -61,6 +64,7 @@ function normalizarClasificacionIA(valor) {
 export default function CargarComprobanteTab({
   comprasGastos = [],
   modoDemo = false,
+  sharedFileNonce = 0,
   onAnalizarComprobante,
   onSubirComprobante,
   onIrAHistorial,
@@ -71,11 +75,14 @@ export default function CargarComprobanteTab({
 
   const [archivo, setArchivo] = useState(null);
   const [procesandoArchivo, setProcesandoArchivo] = useState(false);
+  const [recibidoPorShareTarget, setRecibidoPorShareTarget] = useState(false);
 
   // Campos principales del comprobante
   const [clasificacion, setClasificacion] = useState('');
   const [fecha, setFecha] = useState(getHoyISO());
   const [importeStr, setImporteStr] = useState('');
+  const [estadoPago, setEstadoPago] = useState('Pagado'); // 'Pagado' | 'Pendiente de Pago' | 'Pago Parcial'
+  const [montoParcialStr, setMontoParcialStr] = useState('');
   const [proveedor, setProveedor] = useState('');
   const [cuitEmisor, setCuitEmisor] = useState('');
   const [numeroComprobante, setNumeroComprobante] = useState('');
@@ -105,6 +112,13 @@ export default function CargarComprobanteTab({
   const [confirmadoDistinto, setConfirmadoDistinto] = useState(false);
 
   const importeNum = parseMontoSeguro(importeStr, 0);
+  const montoParcialNum = parseMontoSeguro(montoParcialStr, 0);
+  const montoCanceladoFinal =
+    estadoPago === 'Pagado'
+      ? importeNum
+      : estadoPago === 'Pendiente de Pago'
+        ? 0
+        : Math.round(montoParcialNum * 100) / 100;
   const esModoConciliacion =
     clasificacion === 'Resumen Bancario / Mercado Pago' ||
     String(tipoOperacion || '').toUpperCase() === 'CONCILIACION';
@@ -145,6 +159,9 @@ export default function CargarComprobanteTab({
     setIva105Str('');
     setOtrosTributosStr('');
     setMostrarDetallesIA(false);
+    setEstadoPago('Pagado');
+    setMontoParcialStr('');
+    setRecibidoPorShareTarget(false);
     setAnalizandoIA(false);
     setAvisoIA('');
     setErrorIA('');
@@ -280,6 +297,28 @@ export default function CargarComprobanteTab({
     }
   };
 
+  // Consumir archivo compartido desde WhatsApp / Android (Web Share Target API)
+  const procesarArchivoRef = useRef(null);
+  procesarArchivoRef.current = procesarArchivoSeleccionado;
+
+  useEffect(() => {
+    let cancelado = false;
+    consumirArchivoCompartido()
+      .then((res) => {
+        if (cancelado || !res?.file) return;
+        setRecibidoPorShareTarget(true);
+        if (res.textoCompartido) {
+          setObservacion((prev) => prev || res.textoCompartido.slice(0, 240));
+        }
+        onToast?.('Comprobante recibido desde WhatsApp. Elegí Pagado o Pendiente de Pago y envialo.');
+        procesarArchivoRef.current?.(res.file);
+      })
+      .catch(() => {});
+    return () => {
+      cancelado = true;
+    };
+  }, [sharedFileNonce]);
+
   const handleDictadoComprobante = (transcript) => {
     const parsed = parsearDictadoComprobante(transcript);
     setErrorForm('');
@@ -340,6 +379,8 @@ export default function CargarComprobanteTab({
         iva105: iva105Str ? parseMontoSeguro(iva105Str, 0) : 0,
         otrosTributos: otrosTributosStr ? parseMontoSeguro(otrosTributosStr, 0) : 0,
         observacion: observacion.trim(),
+        estadoPago: esModoConciliacion ? 'Pagado' : estadoPago,
+        montoCancelado: esModoConciliacion ? 0 : montoCanceladoFinal,
         archivoNombre: archivo?.nombre || 'sin-adjunto.jpg',
         archivoTipo: archivo?.tipo || 'image/jpeg',
         archivoTamano: archivo?.tamanoOriginal || 0,
@@ -370,6 +411,19 @@ export default function CargarComprobanteTab({
     if (!archivo) {
       setErrorForm('Sacá una foto o subí el PDF, CSV o imagen del comprobante antes de enviar.');
       return;
+    }
+
+    if (!esModoConciliacion && estadoPago === 'Pago Parcial') {
+      if (!(montoParcialNum > 0)) {
+        setErrorForm('Ingresá el monto pagado parcial mayor a $ 0.');
+        return;
+      }
+      if (importeNum > 0 && montoParcialNum > importeNum) {
+        setErrorForm(
+          `El monto pagado parcial no puede superar el importe del comprobante (${formatARS(importeNum)}).`
+        );
+        return;
+      }
     }
 
     // FRENO CRÍTICO ANTI-DUPLICADOS ANTES DE SUBIR (solo para tickets/facturas, no extractos)
@@ -526,6 +580,15 @@ export default function CargarComprobanteTab({
             </button>
           )}
         </div>
+
+        {recibidoPorShareTarget && (
+          <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-300 text-xs font-bold text-emerald-900 flex items-start gap-2">
+            <Share2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+            <span>
+              Comprobante recibido directo desde <strong>WhatsApp / Compartir</strong>. Elegí abajo si está <strong>Pagado</strong> o <strong>Pendiente de Pago</strong> y tocá enviar.
+            </span>
+          </div>
+        )}
 
         {/* ALERTA EN TIEMPO REAL SI COINCIDE CON UN COMPROBANTE PREVIO (DESACTIVADA EN MODO CONCILIACIÓN) */}
         {!esModoConciliacion && chequeoTiempoReal.isDuplicate && !confirmadoDistinto && (
@@ -949,6 +1012,66 @@ export default function CargarComprobanteTab({
                     placeholder="Ej: Servicio eléctrico estudio, compra de insumos..."
                     className="w-full px-3.5 py-2.5 rounded-xl border-2 border-slate-200 bg-slate-50 text-sm focus:outline-none focus:border-petroleo"
                   />
+                </div>
+
+                {/* Selector de estado financiero del gasto (Pagado / Pendiente de Pago / Pago Parcial) */}
+                <div className="rounded-2xl bg-[#F8FAFC] border border-slate-200 p-3.5 space-y-2.5">
+                  <label className="text-xs font-extrabold text-slate-700 flex items-center gap-1.5">
+                    <Wallet className="w-3.5 h-3.5 text-petroleo" />
+                    Estado financiero del gasto
+                  </label>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {['Pagado', 'Pendiente de Pago', 'Pago Parcial'].map((opt) => (
+                      <button
+                        key={opt}
+                        type="button"
+                        onClick={() => {
+                          setEstadoPago(opt);
+                          if (opt !== 'Pago Parcial') setMontoParcialStr('');
+                          if (errorForm) setErrorForm('');
+                        }}
+                        className={`py-2 px-1.5 rounded-xl text-[11px] font-extrabold border-2 transition leading-tight ${
+                          estadoPago === opt
+                            ? opt === 'Pagado'
+                              ? 'bg-emerald-50 border-emerald-600 text-emerald-800'
+                              : opt === 'Pendiente de Pago'
+                                ? 'bg-amber-50 border-amber-500 text-amber-900'
+                                : 'bg-petroleo-50 border-petroleo text-petroleo'
+                            : 'bg-white border-slate-200 text-slate-600'
+                        }`}
+                      >
+                        {opt}
+                      </button>
+                    ))}
+                  </div>
+
+                  {estadoPago === 'Pago Parcial' && (
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-extrabold text-slate-600">
+                        Monto ya pagado ($) *
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        required
+                        value={montoParcialStr}
+                        onChange={(e) => {
+                          setMontoParcialStr(e.target.value);
+                          if (errorForm) setErrorForm('');
+                        }}
+                        placeholder={importeNum > 0 ? `Menor a ${importeNum}` : 'Ej: 25000'}
+                        className="w-full px-3 py-2.5 rounded-xl border-2 border-petroleo/30 bg-white text-sm font-black text-petroleo focus:outline-none focus:border-petroleo"
+                      />
+                      {importeNum > 0 && montoParcialNum > 0 && montoParcialNum <= importeNum && (
+                        <p className="text-[11px] font-bold text-slate-600">
+                          Quedará en Pendientes A Pagar por:{' '}
+                          <strong className="text-ladrillo">
+                            {formatARS(Math.max(0, importeNum - montoParcialNum))}
+                          </strong>
+                        </p>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 {/* BLOQUE DESPLEGABLE DE DETALLES FISCALES DETECTADOS POR IA */}

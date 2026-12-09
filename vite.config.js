@@ -11,6 +11,7 @@ export default defineConfig({
         'logo-gr.png',
         'favicon.svg',
         'apple-touch-icon.png',
+        'manifest.json',
         'push-sw.js',
         'icons/icon-192.png',
         'icons/icon-512.png',
@@ -46,10 +47,27 @@ export default defineConfig({
             type: 'image/png',
             purpose: 'maskable'
           }
-        ]
+        ],
+        share_target: {
+          action: '/share-target',
+          method: 'POST',
+          enctype: 'multipart/form-data',
+          params: {
+            title: 'title',
+            text: 'text',
+            url: 'url',
+            files: [
+              {
+                name: 'file',
+                accept: ['application/pdf', 'image/*']
+              }
+            ]
+          }
+        }
       },
       workbox: {
         importScripts: ['/push-sw.js'],
+        navigateFallbackDenylist: [/^\/api\//, /^\/share-target/],
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
         runtimeCaching: [
           {

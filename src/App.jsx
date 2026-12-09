@@ -21,6 +21,7 @@ import {
   guardarPdfFacturaEstilizada,
   limpiarCacheDemoResidual,
   obtenerAppsScriptUrl,
+  obtenerPendientesCliente,
   registrarConsentimiento,
   requestConstancia,
   requestInvoice,
@@ -47,7 +48,9 @@ import InicioTab from './components/InicioTab.jsx';
 import LegalPrivacidadCard from './components/LegalPrivacidadCard.jsx';
 import LoadingOverlay from './components/LoadingOverlay.jsx';
 import LoginScreen from './components/LoginScreen.jsx';
+import PendientesTab from './components/PendientesTab.jsx';
 import SimuladorTab from './components/SimuladorTab.jsx';
+import { hayArchivoCompartidoPendiente } from './utils/shareTargetStore.js';
 import PrivacyPolicyModal, {
   PRIVACY_CONSENT_STORAGE_KEY,
   PRIVACY_POLICY_VERSION
@@ -102,6 +105,7 @@ function ClientPortalApp() {
       const expParam = (params.get('exp') || '').trim();
       const sigParam = (params.get('sig') || '').trim();
       const seccionParam = (params.get('seccion') || '').trim().toLowerCase();
+      const sharedParam = (params.get('shared') || '').trim().toLowerCase();
       const kParam = params.get('k') || '';
       let scriptDecodificado = '';
       if (kParam) {
@@ -114,9 +118,25 @@ function ClientPortalApp() {
           // Ignorar parámetro malformado
         }
       }
-      return { cuitParam, chatIdParam, expParam, sigParam, seccionParam, scriptDecodificado };
+      return {
+        cuitParam,
+        chatIdParam,
+        expParam,
+        sigParam,
+        seccionParam,
+        sharedParam,
+        scriptDecodificado
+      };
     } catch {
-      return { cuitParam: '', chatIdParam: '', expParam: '', sigParam: '', seccionParam: '', scriptDecodificado: '' };
+      return {
+        cuitParam: '',
+        chatIdParam: '',
+        expParam: '',
+        sigParam: '',
+        seccionParam: '',
+        sharedParam: '',
+        scriptDecodificado: ''
+      };
     }
   }, []);
 
@@ -142,8 +162,17 @@ function ClientPortalApp() {
     const guardada = leerJsonSeguro(SESSION_KEY, null);
     return !tieneBiometriaActiva && tieneCredencialesValidas(guardada);
   });
-  const [tabActiva, setTabActiva] = useState(() =>
-    parametrosUrl.seccionParam === 'documentos' ? 'historial' : 'inicio'
+  const [tabActiva, setTabActiva] = useState(() => {
+    if (parametrosUrl.sharedParam === '1' || parametrosUrl.seccionParam === 'cargar') {
+      return 'cargar';
+    }
+    if (parametrosUrl.seccionParam === 'pendientes') return 'pendientes';
+    if (parametrosUrl.seccionParam === 'documentos') return 'historial';
+    return 'inicio';
+  });
+  const [cantidadPendientes, setCantidadPendientes] = useState(0);
+  const [sharedFileNonce, setSharedFileNonce] = useState(() =>
+    parametrosUrl.sharedParam === '1' ? 1 : 0
   );
   const [solapaHistorial, setSolapaHistorial] = useState(() =>
     parametrosUrl.seccionParam === 'documentos' ? 'documentos' : 'compras'
@@ -470,6 +499,58 @@ function ClientPortalApp() {
     [portalData]
   );
 
+  // Actualizar badge de Pendientes en segundo plano cuando ingresa el cliente
+  useEffect(() => {
+    const cuitCli = cleanCUIT(clienteActual?.CUIT || '');
+    if (!cuitCli || consentimientoActual.requerido) {
+      setCantidadPendientes(0);
+      return undefined;
+    }
+    let cancelado = false;
+    obtenerPendientesCliente({ cuit: cuitCli, pin: sesion?.pin || '' })
+      .then((res) => {
+        if (!cancelado && Array.isArray(res?.pendientes)) {
+          setCantidadPendientes(res.pendientes.length);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelado = true;
+    };
+  }, [clienteActual?.CUIT, sesion?.pin, consentimientoActual.requerido]);
+
+  // Detectar archivo compartido por WhatsApp / Android (Web Share Target API)
+  useEffect(() => {
+    if (!clienteActual || consentimientoActual.requerido) return undefined;
+
+    const verificarArchivoCompartido = async () => {
+      const pendiente = await hayArchivoCompartidoPendiente();
+      if (pendiente) {
+        setTabActiva('cargar');
+        setSharedFileNonce((n) => n + 1);
+      }
+      try {
+        const url = new URL(window.location.href);
+        if (url.searchParams.has('shared') || url.pathname === '/share-target') {
+          url.searchParams.delete('shared');
+          if (url.pathname === '/share-target') url.pathname = '/';
+          window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+        }
+      } catch {
+        // Ignorar si history.replaceState no está disponible
+      }
+    };
+
+    verificarArchivoCompartido();
+    const onVisChange = () => {
+      if (document.visibilityState === 'visible') {
+        verificarArchivoCompartido();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisChange);
+    return () => document.removeEventListener('visibilitychange', onVisChange);
+  }, [clienteActual?.CUIT, consentimientoActual.requerido]);
+
   const handleRegistrarConsentimiento = async (datosAceptacion) => {
     if (!sesion || !clienteActual) return;
     const res = await registrarConsentimiento({
@@ -699,6 +780,11 @@ function ClientPortalApp() {
       } else {
         mostrarToast(`${payload.tipoComprobante} enviada con estado “Solicitada”.`);
       }
+      if (payload?.estadoPago && payload.estadoPago !== 'Cobrada') {
+        obtenerPendientesCliente({ cuit: sesion.cuit, pin: sesion.pin })
+          .then((p) => Array.isArray(p?.pendientes) && setCantidadPendientes(p.pendientes.length))
+          .catch(() => {});
+      }
       return res;
     } catch (err) {
       if (err?.suspension?.suspendido === true) {
@@ -723,6 +809,11 @@ function ClientPortalApp() {
       } else {
         mostrarToast(res?.mensaje || 'Comprobante enviado al estudio. Quedó “En revisión”.');
         setTabActiva('historial');
+      }
+      if (payload?.estadoPago && payload.estadoPago !== 'Pagado') {
+        obtenerPendientesCliente({ cuit: sesion.cuit, pin: sesion.pin })
+          .then((p) => Array.isArray(p?.pendientes) && setCantidadPendientes(p.pendientes.length))
+          .catch(() => {});
       }
       return res;
     } catch (err) {
@@ -1024,6 +1115,7 @@ function ClientPortalApp() {
                 key={clienteActual.CUIT}
                 comprasGastos={portalData?.comprasGastos || []}
                 modoDemo={modoDemo}
+                sharedFileNonce={sharedFileNonce}
                 onAnalizarComprobante={(payload) =>
                   analyzeReceipt({ cuit: sesion.cuit, pin: sesion.pin, payload })
                 }
@@ -1032,6 +1124,20 @@ function ClientPortalApp() {
                   setSolapaHistorial('compras');
                   setSolapaHistorialNonce((n) => n + 1);
                   setTabActiva('historial');
+                }}
+                onToast={mostrarToast}
+              />
+            )}
+
+            {tabActiva === 'pendientes' && (
+              <PendientesTab
+                key={clienteActual.CUIT}
+                cliente={clienteActual}
+                sesionPin={sesion?.pin || ''}
+                onPendientesActualizados={(res) => {
+                  if (Array.isArray(res?.pendientes)) {
+                    setCantidadPendientes(res.pendientes.length);
+                  }
                 }}
                 onToast={mostrarToast}
               />
@@ -1091,7 +1197,7 @@ function ClientPortalApp() {
             </footer>
           </main>
 
-          {/* BARRA INFERIOR FIJA DE 5 POSICIONES */}
+          {/* BARRA INFERIOR FIJA */}
           <BottomNav
             tabActiva={tabActiva}
             onChangeTab={(nueva) => {
@@ -1099,6 +1205,7 @@ function ClientPortalApp() {
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
             badgeAlertas={alertasNoLeidas}
+            badgePendientes={cantidadPendientes}
           />
         </div>
       )}

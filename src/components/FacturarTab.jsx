@@ -10,19 +10,27 @@ import {
   FilePlus2,
   FileSpreadsheet,
   Fingerprint,
+  History,
   Loader2,
   Lock,
   MapPin,
   Palette,
   Receipt,
   RefreshCw,
+  Repeat,
   Share2,
   ShieldCheck,
+  Users,
+  Wallet,
   X,
   Zap
 } from 'lucide-react';
 import { ARCA_DIRECT_MODE, TOPE_CONSUMIDOR_FINAL } from '../config.js';
-import { consultarReceptorArca } from '../services/api.js';
+import {
+  consultarReceptorArca,
+  leerAgendaCacheLocal,
+  obtenerAgendaYUltimasFacturas
+} from '../services/api.js';
 import { verificarBiometriaParaEmision } from '../utils/biometricAuth.js';
 import { compartirDocumento, descargarBlob } from '../utils/documentHelpers.js';
 import {
@@ -126,6 +134,33 @@ export default function FacturarTab({
       setFechaHasta((prev) => prev || rangoMes.fin);
     }
   }, [forzarServiciosArca, rangoMes.inicio, rangoMes.fin]);
+
+  // Agenda de clientes frecuentes y últimas facturas: lectura inmediata desde cache localStorage + refresh en segundo plano
+  useEffect(() => {
+    const cuitCli = cleanCUIT(cliente?.CUIT || '');
+    if (!cuitCli) {
+      setAgendaData({ clientesFrecuentes: [], ultimasFacturas: [], actualizadoEn: 0 });
+      return undefined;
+    }
+    setAgendaData(leerAgendaCacheLocal(cuitCli));
+    let cancelado = false;
+    setActualizandoAgenda(true);
+    obtenerAgendaYUltimasFacturas({ cuit: cuitCli, pin: sesionPin })
+      .then((res) => {
+        if (!cancelado && res) {
+          setAgendaData(res);
+        }
+      })
+      .catch(() => {
+        // Conservar silenciosamente el cache local si falla la red
+      })
+      .finally(() => {
+        if (!cancelado) setActualizandoAgenda(false);
+      });
+    return () => {
+      cancelado = true;
+    };
+  }, [cliente?.CUIT, sesionPin]);
   const [receptorTipo, setReceptorTipo] = useState('Consumidor Final');
   const [receptorDocumento, setReceptorDocumento] = useState('');
   const [receptorNombre, setReceptorNombre] = useState('');
@@ -143,6 +178,12 @@ export default function FacturarTab({
   const ultimoCuitConsultadoRef = useRef('');
 
   const [condicionVenta, setCondicionVenta] = useState('Transferencia / Mercado Pago');
+  const [estadoPago, setEstadoPago] = useState('Cobrada'); // 'Cobrada' | 'Pendiente de Cobro' | 'Pago Parcial'
+  const [montoParcialStr, setMontoParcialStr] = useState('');
+  const [agendaData, setAgendaData] = useState(() => leerAgendaCacheLocal(cliente?.CUIT));
+  const [actualizandoAgenda, setActualizandoAgenda] = useState(false);
+  const [clienteFrecuenteSel, setClienteFrecuenteSel] = useState('');
+  const [facturaRecienteSel, setFacturaRecienteSel] = useState('');
   const [descripcion, setDescripcion] = useState('');
   const [importeStr, setImporteStr] = useState('');
   const [itemsFactura, setItemsFactura] = useState([]); // Ítems detallados heredados desde Presupuesto
@@ -268,6 +309,110 @@ export default function FacturarTab({
     }
   };
 
+  const mapearCondicionVentaDesdeAgenda = (condRaw = '') => {
+    const txt = String(condRaw || '').toLowerCase();
+    if (!txt) return 'Transferencia / Mercado Pago';
+    if (txt.includes('cuenta corriente') || txt.includes('cta')) return 'Cuenta Corriente';
+    if (txt.includes('contado') || txt.includes('efectivo')) return 'Contado';
+    if (txt.includes('débito') || txt.includes('debito')) return 'Tarjeta de Débito';
+    if (txt.includes('crédito') || txt.includes('credito')) return 'Tarjeta de Crédito';
+    if (txt.includes('transfer') || txt.includes('mercado') || txt.includes('mp')) {
+      return 'Transferencia / Mercado Pago';
+    }
+    return CONDICIONES_VENTA.find((c) => c.toLowerCase() === txt) || 'Transferencia / Mercado Pago';
+  };
+
+  const aplicarReceptorDesdeAgenda = (item) => {
+    if (!item) return;
+    setErrorForm('');
+    const docLimpio = String(item.documento || item.cuit || item.dni || '').replace(/\D/g, '');
+    const nombreLimpio = String(item.razonSocial || '').trim();
+    const domLimpio = String(item.domicilio || '').trim();
+    setReceptorDomicilio(domLimpio);
+
+    if (docLimpio.length === 11 || (docLimpio.length >= 7 && docLimpio.length <= 8)) {
+      setReceptorTipo('CUIT / DNI específico');
+      setReceptorDocumento(docLimpio);
+      setReceptorNombre(nombreLimpio);
+
+      const condRes = resolverCondicionIvaRG5616(
+        item.condicionIvaReceptorId || null,
+        item.condicionIva || ''
+      );
+      if (condRes) {
+        setCondicionIvaReceptorId(condRes.id);
+        setCondicionIvaDescripcion(condRes.descripcion);
+        setMostrarFallbackCondicion(false);
+        ultimoCuitConsultadoRef.current = `${docLimpio}-${padronRetryNonce}`;
+        setEstadoPadron({
+          origen: 'padron',
+          cuit: docLimpio,
+          mensaje: `Cliente frecuente seleccionado: ${nombreLimpio} — ${condRes.descripcion}.`
+        });
+      } else {
+        ultimoCuitConsultadoRef.current = '';
+        if (docLimpio.length >= 7 && docLimpio.length <= 8) {
+          setCondicionIvaReceptorId(CONDICION_CONSUMIDOR_FINAL.id);
+          setCondicionIvaDescripcion(CONDICION_CONSUMIDOR_FINAL.descripcion);
+          setMostrarFallbackCondicion(true);
+        }
+      }
+    } else {
+      setReceptorTipo('Consumidor Final');
+      setReceptorDocumento('');
+      setReceptorNombre(
+        nombreLimpio && !/^consumidor final$/i.test(nombreLimpio) ? nombreLimpio : ''
+      );
+      setCondicionIvaReceptorId(CONDICION_CONSUMIDOR_FINAL.id);
+      setCondicionIvaDescripcion(CONDICION_CONSUMIDOR_FINAL.descripcion);
+      setEstadoPadron(null);
+      setMostrarFallbackCondicion(false);
+      ultimoCuitConsultadoRef.current = '';
+    }
+  };
+
+  const handleSeleccionarClienteFrecuente = (idxStr) => {
+    setClienteFrecuenteSel(idxStr);
+    if (idxStr === '') return;
+    const item = agendaData.clientesFrecuentes[Number(idxStr)];
+    if (!item) return;
+    aplicarReceptorDesdeAgenda(item);
+    onToast?.(`Receptor completado: ${item.razonSocial}`);
+  };
+
+  const handleRepetirFactura = (fac) => {
+    if (!fac) return;
+    setTipoComprobante('Factura C');
+    setFacturaAsociada('');
+    setFecha(getHoyISO());
+    aplicarReceptorDesdeAgenda(fac);
+
+    const conceptoNuevo = forzarServiciosArca
+      ? 'Servicios'
+      : /prod/i.test(String(fac.concepto || ''))
+        ? 'Productos'
+        : 'Servicios';
+    setConcepto(conceptoNuevo);
+
+    const condVentaMapeada = mapearCondicionVentaDesdeAgenda(fac.condicionPago);
+    setCondicionVenta(condVentaMapeada);
+    if (condVentaMapeada === 'Cuenta Corriente') {
+      setEstadoPago('Pendiente de Cobro');
+      setMontoParcialStr('');
+    }
+
+    if (fac.importeTotal > 0) {
+      setImporteStr(String(fac.importeTotal));
+    }
+    if (fac.descripcion) {
+      setDescripcion(fac.descripcion);
+    }
+    setErrorForm('');
+    onToast?.(
+      `Factura precargada: ${fac.razonSocial}${fac.importeTotal > 0 ? ` (${formatARS(fac.importeTotal)})` : ''}. Revisá y confirmá.`
+    );
+  };
+
   const handleGuardarDiseno = (nuevoDiseno) => {
     const guardado = guardarDisenoCliente(cliente?.CUIT, nuevoDiseno);
     setDisenoMarca(guardado);
@@ -349,6 +494,13 @@ export default function FacturarTab({
   };
 
   const importeNum = parseMontoSeguro(importeStr, 0);
+  const montoParcialNum = parseMontoSeguro(montoParcialStr, 0);
+  const montoCanceladoFinal =
+    estadoPago === 'Cobrada'
+      ? importeNum
+      : estadoPago === 'Pendiente de Cobro'
+        ? 0
+        : Math.round(montoParcialNum * 100) / 100;
   const cbteInfo = useMemo(
     () => resolverCbteTipoMonotributo(tipoComprobante),
     [tipoComprobante]
@@ -404,6 +556,19 @@ export default function FacturarTab({
     if (!preValidacion.ok) {
       setErrorForm(preValidacion.error);
       return;
+    }
+
+    if (tipoComprobante === 'Factura C' && estadoPago === 'Pago Parcial') {
+      if (!(montoParcialNum > 0)) {
+        setErrorForm('Ingresá el monto cobrado parcial mayor a $ 0.');
+        return;
+      }
+      if (montoParcialNum > importeNum) {
+        setErrorForm(
+          `El monto cobrado parcial no puede superar el importe total (${formatARS(importeNum)}).`
+        );
+        return;
+      }
     }
 
     setErrorModal('');
@@ -686,6 +851,8 @@ export default function FacturarTab({
         descripcion: descripcion.trim(),
         items: itemsParaEmitir,
         importe: importeNum,
+        estadoPago: preVal.cbteTipo === 13 ? 'Cobrada' : estadoPago,
+        montoCancelado: preVal.cbteTipo === 13 ? importeNum : montoCanceladoFinal,
         estado: 'Solicitada',
         arcaDirectMode: esModoAutomatico,
         modalidadArca: cliente?.Modalidad_ARCA || (esModoAutomatico ? 'AUTOMATICO_WS' : 'MANUAL_WEB'),
@@ -794,10 +961,20 @@ export default function FacturarTab({
 
       setDescripcion('');
       setImporteStr('');
+      setEstadoPago('Cobrada');
+      setMontoParcialStr('');
+      setClienteFrecuenteSel('');
+      setFacturaRecienteSel('');
       setItemsFactura([]);
       setAvisoPresupuestoConvertido('');
       setFacturaAsociada('');
       setReceptorDocumento('');
+      // Actualizar cache de agenda y últimas facturas en segundo plano
+      if (cliente?.CUIT) {
+        obtenerAgendaYUltimasFacturas({ cuit: cliente.CUIT, pin: sesionPin })
+          .then((resAg) => resAg && setAgendaData(resAg))
+          .catch(() => {});
+      }
       setReceptorNombre('');
       setReceptorDomicilio('');
       setEstadoPadron(null);
@@ -1107,6 +1284,63 @@ export default function FacturarTab({
 
         {/* 2. Formulario guiado */}
         <form onSubmit={validarYConfirmar} className="space-y-4">
+          {/* Atajo "Repetir última factura" (desde obtenerAgendaYUltimasFacturas) */}
+          {tipoComprobante === 'Factura C' && agendaData.ultimasFacturas.length > 0 && (
+            <div className="p-3.5 rounded-2xl bg-petroleo-50/80 border border-petroleo/20 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-black text-petroleo inline-flex items-center gap-1.5">
+                  <History className="w-3.5 h-3.5 text-ladrillo" />
+                  Atajo rápido de facturación
+                </span>
+                {actualizandoAgenda && (
+                  <span className="text-[10px] font-bold text-slate-500 inline-flex items-center gap-1">
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                    Actualizando
+                  </span>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => handleRepetirFactura(agendaData.ultimasFacturas[0])}
+                className="w-full py-2.5 px-3 rounded-xl bg-petroleo hover:bg-petroleo-dark text-white font-extrabold text-xs shadow-sm flex items-center justify-between gap-2 transition active:scale-[0.99]"
+              >
+                <span className="inline-flex items-center gap-1.5 min-w-0">
+                  <Repeat className="w-4 h-4 shrink-0 text-hueso" />
+                  <span className="truncate">
+                    Repetir última factura ({agendaData.ultimasFacturas[0].razonSocial})
+                  </span>
+                </span>
+                <span className="text-[11px] font-black text-hueso shrink-0">
+                  {formatARS(agendaData.ultimasFacturas[0].importeTotal)}
+                </span>
+              </button>
+
+              {agendaData.ultimasFacturas.length > 1 && (
+                <select
+                  value={facturaRecienteSel}
+                  onChange={(e) => {
+                    const idx = e.target.value;
+                    setFacturaRecienteSel(idx);
+                    if (idx !== '') {
+                      handleRepetirFactura(agendaData.ultimasFacturas[Number(idx)]);
+                    }
+                  }}
+                  aria-label="Elegir otra factura reciente para repetir"
+                  className="w-full px-3 py-2 rounded-xl border border-petroleo/25 bg-white text-xs font-bold text-slate-700 focus:outline-none focus:border-petroleo"
+                >
+                  <option value="">O elegir otra de tus últimas facturas...</option>
+                  {agendaData.ultimasFacturas.map((fac, idx) => (
+                    <option key={fac.id || idx} value={String(idx)}>
+                      {fac.razonSocial} · {formatARS(fac.importeTotal)}
+                      {fac.fecha ? ` (${formatFechaAR(fac.fecha)})` : ''}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+          )}
+
           {tipoComprobante === 'Nota de Crédito C' && (
             <div className="p-3.5 rounded-2xl bg-ladrillo-50 border border-ladrillo/30 space-y-1.5">
               <label className="block text-xs font-extrabold text-ladrillo-dark">
@@ -1209,8 +1443,37 @@ export default function FacturarTab({
             </div>
           )}
 
-          {/* Receptor (Autocompletado Padrón ARCA + RG 5616) */}
+          {/* Receptor (Autocompletado Padrón ARCA + RG 5616 + Agenda de Clientes Frecuentes) */}
           <div className="space-y-2.5">
+            {agendaData.clientesFrecuentes.length > 0 && (
+              <div className="rounded-2xl bg-[#F8FAFC] border border-slate-200 p-3 space-y-1.5">
+                <label className="text-[11px] font-extrabold text-petroleo flex items-center gap-1.5">
+                  <Users className="w-3.5 h-3.5 text-ladrillo" />
+                  Cliente frecuente ({agendaData.clientesFrecuentes.length})
+                </label>
+                <select
+                  value={clienteFrecuenteSel}
+                  onChange={(e) => handleSeleccionarClienteFrecuente(e.target.value)}
+                  className="w-full px-3 py-2.5 rounded-xl border-2 border-slate-200 bg-white text-xs font-bold text-slate-800 focus:outline-none focus:border-petroleo"
+                >
+                  <option value="">Elegir cliente frecuente para autocompletar...</option>
+                  {agendaData.clientesFrecuentes.map((cf, idx) => {
+                    const docTxt = cf.cuit
+                      ? formatCUIT(cf.cuit)
+                      : cf.dni
+                        ? `DNI ${cf.dni}`
+                        : 'Consumidor Final';
+                    return (
+                      <option key={cf.id || idx} value={String(idx)}>
+                        {cf.razonSocial} · {docTxt} ({cf.cantidadFacturas}{' '}
+                        {cf.cantidadFacturas === 1 ? 'factura' : 'facturas'})
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+            )}
+
             <div className="flex items-center justify-between">
               <label className="text-xs font-extrabold text-slate-700">Receptor</label>
               <span className="text-[10px] font-semibold text-slate-500">
@@ -1473,6 +1736,68 @@ export default function FacturarTab({
             )}
           </div>
 
+          {/* Estado financiero de la venta (Cobrada / Pendiente de Cobro / Pago Parcial) */}
+          {tipoComprobante === 'Factura C' && (
+            <div className="rounded-2xl bg-[#F8FAFC] border border-slate-200 p-3.5 space-y-2.5">
+              <label className="text-xs font-extrabold text-slate-700 flex items-center gap-1.5">
+                <Wallet className="w-3.5 h-3.5 text-petroleo" />
+                Estado de cobro
+              </label>
+              <div className="grid grid-cols-3 gap-1.5">
+                {['Cobrada', 'Pendiente de Cobro', 'Pago Parcial'].map((opt) => (
+                  <button
+                    key={opt}
+                    type="button"
+                    onClick={() => {
+                      setEstadoPago(opt);
+                      if (opt !== 'Pago Parcial') setMontoParcialStr('');
+                      if (errorForm) setErrorForm('');
+                    }}
+                    className={`py-2 px-1.5 rounded-xl text-[11px] font-extrabold border-2 transition leading-tight ${
+                      estadoPago === opt
+                        ? opt === 'Cobrada'
+                          ? 'bg-emerald-50 border-emerald-600 text-emerald-800'
+                          : opt === 'Pendiente de Cobro'
+                            ? 'bg-amber-50 border-amber-500 text-amber-900'
+                            : 'bg-petroleo-50 border-petroleo text-petroleo'
+                        : 'bg-white border-slate-200 text-slate-600'
+                    }`}
+                  >
+                    {opt}
+                  </button>
+                ))}
+              </div>
+
+              {estadoPago === 'Pago Parcial' && (
+                <div className="space-y-1">
+                  <label className="block text-[11px] font-extrabold text-slate-600">
+                    Monto ya cobrado ($) *
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    required
+                    value={montoParcialStr}
+                    onChange={(e) => {
+                      setMontoParcialStr(e.target.value);
+                      if (errorForm) setErrorForm('');
+                    }}
+                    placeholder={importeNum > 0 ? `Menor a ${importeNum}` : 'Ej: 150000'}
+                    className="w-full px-3 py-2.5 rounded-xl border-2 border-petroleo/30 bg-white text-sm font-black text-petroleo focus:outline-none focus:border-petroleo"
+                  />
+                  {importeNum > 0 && montoParcialNum > 0 && montoParcialNum <= importeNum && (
+                    <p className="text-[11px] font-bold text-slate-600">
+                      Quedará en Pendientes por:{' '}
+                      <strong className="text-ladrillo">
+                        {formatARS(Math.max(0, importeNum - montoParcialNum))}
+                      </strong>
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Etiqueta clara previa a emitir (RG 5616 + Letra C fija) */}
           <div className="p-3 rounded-2xl bg-petroleo-50 border border-petroleo/25 text-xs font-extrabold text-petroleo flex items-center gap-2">
             <ShieldCheck className="w-4 h-4 text-ladrillo shrink-0" />
@@ -1663,6 +1988,16 @@ export default function FacturarTab({
                   <FilaResumen label="Domicilio" valor={receptorDomicilio.trim()} />
                 )}
                 <FilaResumen label="Condición venta" valor={condicionVenta} />
+                {cbteInfo.cbteTipo !== 13 && (
+                  <FilaResumen
+                    label="Estado de cobro"
+                    valor={
+                      estadoPago === 'Pago Parcial'
+                        ? `Pago Parcial (${formatARS(montoCanceladoFinal)} cobrados)`
+                        : estadoPago
+                    }
+                  />
+                )}
                 <FilaResumen label="Descripción" valor={descripcion} />
                 <div className="pt-2 border-t border-slate-200 flex items-center justify-between">
                   <span className="font-extrabold text-slate-700">Importe Total</span>

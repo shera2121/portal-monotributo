@@ -612,6 +612,24 @@ export const normalizarCliente = (raw = {}, index = 0) => {
     Modalidad_ARCA: modalidadArcaRaw,
     Modo_Facturacion: modalidadArcaRaw,
     facturacionAutomatica: esAutomaticoWs,
+    Alias: String(
+      raw.Alias || raw.alias || raw.Alias_CBU || raw.aliasCbu || raw.Alias_Bancario || raw['Alias / CBU'] || ''
+    ).trim(),
+    CBU: String(
+      raw.CBU || raw.cbu || raw.CVU || raw.cvu || raw.CBU_CVU || raw.cbuCvu || ''
+    ).trim(),
+    Alias_CBU: String(
+      raw.Alias_CBU ||
+        raw.aliasCbu ||
+        raw['Alias / CBU'] ||
+        raw.Alias ||
+        raw.alias ||
+        raw.CBU ||
+        raw.cbu ||
+        raw.CVU ||
+        raw.cvu ||
+        ''
+    ).trim(),
     Ultimo_Comprobante_Bot: String(raw.Ultimo_Comprobante_Bot || raw['Diagnóstico Monotributo'] || '🟢 DENTRO DEL LÍMITE').trim(),
     Link_Privado: String(raw.Link_Privado || '').trim(),
     vepDisponible: raw.vepDisponible || null,
