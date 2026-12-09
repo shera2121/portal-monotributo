@@ -1,7 +1,11 @@
 /**
- * Procesa y comprime fotos pesadas tomadas desde celular (Canvas JPEG)
- * manteniendo PDFs sin modificar.
+ * Procesa y comprime automáticamente imágenes de comprobantes/facturas en el cliente
+ * usando HTML5 Canvas (ancho máximo 1280px manteniendo proporción, JPEG calidad 0.75),
+ * manteniendo PDFs y extractos CSV sin modificar.
  */
+
+export const DEFAULT_MAX_WIDTH_PX = 1280;
+export const DEFAULT_JPEG_QUALITY = 0.75;
 
 export function formatBytes(bytes = 0) {
   const b = Number(bytes) || 0;
@@ -10,28 +14,106 @@ export function formatBytes(bytes = 0) {
   return `${(b / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-export async function prepararArchivoComprobante(file, { maxDimension = 1600, quality = 0.78 } = {}) {
+/**
+ * Redimensiona una imagen (image/*) manteniendo su proporción a un ancho máximo
+ * (por defecto 1280px) y la exporta en image/jpeg con calidad 0.75 usando HTML5 Canvas.
+ */
+export async function comprimirImagenCanvas(
+  file,
+  { maxWidth = DEFAULT_MAX_WIDTH_PX, quality = DEFAULT_JPEG_QUALITY } = {}
+) {
+  const originalSize = Number(file?.size) || 0;
+  const dataUrlOriginal = await leerComoDataUrl(file);
+  const img = await cargarImagen(dataUrlOriginal);
+
+  const origWidth = img.naturalWidth || img.width || 0;
+  const origHeight = img.naturalHeight || img.height || 0;
+  if (!origWidth || !origHeight) {
+    throw new Error('No se pudieron leer las dimensiones de la imagen.');
+  }
+
+  let width = origWidth;
+  let height = origHeight;
+  if (width > maxWidth) {
+    height = Math.max(1, Math.round((height * maxWidth) / width));
+    width = maxWidth;
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, width, height);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(img, 0, 0, width, height);
+
+  const compressedDataUrl = canvas.toDataURL('image/jpeg', quality);
+  const compressedBase64 = compressedDataUrl.split(',')[1] || '';
+  const compressedSize = Math.round((compressedBase64.length * 3) / 4);
+
+  // Si ya era un JPEG chico que no superaba el ancho máximo y al recomprimir pesó más, conservar el original
+  const mantenerOriginal =
+    file.type === 'image/jpeg' &&
+    origWidth <= maxWidth &&
+    originalSize > 0 &&
+    compressedSize >= originalSize;
+
+  if (mantenerOriginal) {
+    return {
+      tipo: 'image/jpeg',
+      width: origWidth,
+      height: origHeight,
+      tamanoFinal: originalSize,
+      comprimido: false,
+      dataUrl: dataUrlOriginal,
+      base64: dataUrlOriginal.split(',')[1] || ''
+    };
+  }
+
+  return {
+    tipo: 'image/jpeg',
+    width,
+    height,
+    tamanoFinal: compressedSize,
+    comprimido: originalSize > 0 ? compressedSize < originalSize : true,
+    dataUrl: compressedDataUrl,
+    base64: compressedBase64
+  };
+}
+
+export async function prepararArchivoComprobante(
+  file,
+  {
+    maxWidth = DEFAULT_MAX_WIDTH_PX,
+    maxDimension = DEFAULT_MAX_WIDTH_PX,
+    quality = DEFAULT_JPEG_QUALITY
+  } = {}
+) {
   if (!file) throw new Error('No se seleccionó ningún archivo.');
 
-  const originalSize = file.size;
+  const originalSize = Number(file.size) || 0;
   const nombreLower = String(file.name || '').toLowerCase();
-  const esImagen = file.type.startsWith('image/');
   const esPdf = file.type === 'application/pdf' || nombreLower.endsWith('.pdf');
   const esCsv =
     file.type === 'text/csv' ||
     file.type === 'application/csv' ||
     nombreLower.endsWith('.csv');
+  const esImagen =
+    String(file.type || '').startsWith('image/') ||
+    /\.(jpe?g|png|webp|bmp|gif)$/i.test(nombreLower);
 
   if (!esImagen && !esPdf && !esCsv) {
     throw new Error('Formato no soportado. Subí una foto (JPG, PNG, WEBP), un PDF o un extracto CSV.');
   }
 
-  // Si es CSV, PDF o imagen liviana (< 350 KB), leer directo como DataURL sin pasar por Canvas
-  if (esCsv || esPdf || originalSize <= 350 * 1024) {
+  // Los PDF y CSV se envían sin modificar
+  if (esPdf || esCsv) {
     const dataUrl = await leerComoDataUrl(file);
     return {
       nombre: file.name,
-      tipo: esCsv ? 'text/csv' : esPdf ? 'application/pdf' : file.type,
+      tipo: esCsv ? 'text/csv' : 'application/pdf',
       tamanoOriginal: originalSize,
       tamanoFinal: originalSize,
       comprimido: false,
@@ -42,44 +124,25 @@ export async function prepararArchivoComprobante(file, { maxDimension = 1600, qu
     };
   }
 
-  // Comprimir foto pesada en Canvas
-  const dataUrlOriginal = await leerComoDataUrl(file);
-  const img = await cargarImagen(dataUrlOriginal);
-
-  let width = img.width;
-  let height = img.height;
-  if (width > maxDimension || height > maxDimension) {
-    if (width >= height) {
-      height = Math.round((height * maxDimension) / width);
-      width = maxDimension;
-    } else {
-      width = Math.round((width * maxDimension) / height);
-      height = maxDimension;
-    }
-  }
-
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext('2d');
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, width, height);
-  ctx.drawImage(img, 0, 0, width, height);
-
-  const compressedDataUrl = canvas.toDataURL('image/jpeg', quality);
-  const base64 = compressedDataUrl.split(',')[1] || '';
-  const estimatedSize = Math.round((base64.length * 3) / 4);
+  // Toda imagen (image/*) pasa por compresión HTML5 Canvas (máx. 1280px de ancho, JPEG 0.75)
+  const anchoObjetivo = Math.min(Number(maxWidth) || DEFAULT_MAX_WIDTH_PX, Number(maxDimension) || DEFAULT_MAX_WIDTH_PX);
+  const resultado = await comprimirImagenCanvas(file, {
+    maxWidth: anchoObjetivo,
+    quality
+  });
 
   return {
     nombre: file.name,
-    tipo: 'image/jpeg',
+    tipo: resultado.tipo,
     tamanoOriginal: originalSize,
-    tamanoFinal: Math.min(originalSize, estimatedSize),
-    comprimido: estimatedSize < originalSize,
+    tamanoFinal: resultado.tamanoFinal,
+    comprimido: resultado.comprimido,
     esPdf: false,
     esCsv: false,
-    previewUrl: compressedDataUrl,
-    base64
+    width: resultado.width,
+    height: resultado.height,
+    previewUrl: resultado.dataUrl,
+    base64: resultado.base64
   };
 }
 
