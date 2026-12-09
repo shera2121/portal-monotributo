@@ -20,8 +20,71 @@ export const OPCIONES_IVA_AGENDA = [
   { id: 4, label: 'Exento', descripcion: 'IVA Sujeto Exento' }
 ];
 
+/**
+ * Normaliza un número telefónico al formato WhatsApp Argentina para usar directo en https://wa.me/
+ * - Limpia espacios, guiones, paréntesis y símbolo +
+ * - Quita prefijos 00 o 0 inicial local
+ * - Convierte números locales de 10 dígitos (ej. 3875123456 o 1151234567) anteponiendo 549
+ * - Convierte 54 + 10 dígitos (sin el 9 móvil) en 549 + 10 dígitos
+ * - Limpia el "15" móvil local si vino cargado (ej. 387155123456 -> 5493875123456)
+ */
+export function normalizarTelefonoWhatsAppAR(tel = '') {
+  let digits = String(tel || '').replace(/\D/g, '');
+  if (!digits) return '';
+
+  // Prefijo internacional 0054...
+  if (digits.startsWith('0054')) {
+    digits = digits.slice(2);
+  }
+  // 540... (error común al pegar 54 + 0 + característica)
+  if (digits.startsWith('540') && digits.length >= 13) {
+    digits = `54${digits.slice(3)}`;
+  }
+  // 0 inicial en número local argentino (ej. 03875123456 -> 3875123456)
+  if (digits.startsWith('0') && (digits.length === 11 || digits.length === 13)) {
+    digits = digits.slice(1);
+  }
+
+  // Formato con "15" móvil sin código país (12 dígitos: cód. área + 15 + abonado)
+  if (digits.length === 12 && !digits.startsWith('54')) {
+    if (digits.startsWith('1115')) {
+      digits = `11${digits.slice(4)}`;
+    } else if (digits.slice(3, 5) === '15') {
+      digits = `${digits.slice(0, 3)}${digits.slice(5)}`;
+    } else if (digits.slice(4, 6) === '15') {
+      digits = `${digits.slice(0, 4)}${digits.slice(6)}`;
+    }
+  }
+
+  // Formato 54 + cód. área + 15 + abonado (14 dígitos)
+  if (digits.length === 14 && digits.startsWith('54') && !digits.startsWith('549')) {
+    const sin54 = digits.slice(2);
+    if (sin54.startsWith('1115')) {
+      return `54911${sin54.slice(4)}`;
+    }
+    if (sin54.slice(3, 5) === '15') {
+      return `549${sin54.slice(0, 3)}${sin54.slice(5)}`;
+    }
+    if (sin54.slice(4, 6) === '15') {
+      return `549${sin54.slice(0, 4)}${sin54.slice(6)}`;
+    }
+  }
+
+  // Número local argentino de 10 dígitos -> anteponer 549
+  if (digits.length === 10) {
+    return `549${digits}`;
+  }
+
+  // 54 + 10 dígitos sin el 9 móvil -> 549 + 10 dígitos
+  if (digits.length === 12 && digits.startsWith('54') && !digits.startsWith('549')) {
+    return `549${digits.slice(2)}`;
+  }
+
+  return digits;
+}
+
 export function limpiarTelefonoWhatsApp(tel = '') {
-  return String(tel || '').replace(/\D/g, '');
+  return normalizarTelefonoWhatsAppAR(tel);
 }
 
 export function formatearCondicionIvaAgenda(condId, condTexto = '') {

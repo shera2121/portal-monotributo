@@ -5,6 +5,7 @@ import {
   Database,
   Fingerprint,
   LogOut,
+  MessageCircle,
   RefreshCw,
   RotateCcw,
   Share2,
@@ -51,6 +52,7 @@ import LoadingOverlay from './components/LoadingOverlay.jsx';
 import LoginScreen from './components/LoginScreen.jsx';
 import PendientesTab from './components/PendientesTab.jsx';
 import SimuladorTab from './components/SimuladorTab.jsx';
+import { normalizarTelefonoWhatsAppAR } from './utils/agendaClientes.js';
 import { hayArchivoCompartidoPendiente } from './utils/shareTargetStore.js';
 import PrivacyPolicyModal, {
   PRIVACY_CONSENT_STORAGE_KEY,
@@ -494,6 +496,21 @@ function ClientPortalApp() {
   }, [sesion, Boolean(portalData), modoDemo]);
 
   const clienteActual = portalData?.cliente || null;
+  const urlConsultarEstudio = useMemo(() => {
+    if (!clienteActual) return '';
+    const telEstudio = normalizarTelefonoWhatsAppAR(
+      clienteActual?.whatsappEstudio ||
+        clienteActual?.telefonoEstudio ||
+        ESTUDIO_INFO.whatsappContacto ||
+        ''
+    );
+    const texto = encodeURIComponent(
+      `Hola ${ESTUDIO_INFO.nombreCompleto}, soy ${clienteActual.Cliente} (CUIT ${formatCUIT(clienteActual.CUIT)}). Quería hacer una consulta sobre mi Monotributo.`
+    );
+    return telEstudio
+      ? `https://wa.me/${telEstudio}?text=${texto}`
+      : `https://wa.me/?text=${texto}`;
+  }, [clienteActual]);
   const consentimientoActual = useMemo(
     () =>
       normalizarConsentimientoBackend(
@@ -994,6 +1011,18 @@ function ClientPortalApp() {
                   </button>
                 )}
 
+                <a
+                  href={urlConsultarEstudio}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title="Consultar al Estudio por WhatsApp"
+                  className="inline-flex items-center gap-1.5 text-xs font-extrabold bg-emerald-500/20 hover:bg-emerald-500/35 text-hueso px-2.5 py-2 rounded-xl border border-emerald-300/35 transition"
+                >
+                  <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+                  <span className="hidden sm:inline">Consultar al Estudio</span>
+                  <span className="sm:hidden">Estudio</span>
+                </a>
+
                 <button
                   type="button"
                   onClick={handleRefrescar}
@@ -1007,10 +1036,11 @@ function ClientPortalApp() {
                 <button
                   type="button"
                   onClick={handleCerrarSesion}
-                  className="inline-flex items-center gap-1.5 text-xs font-extrabold bg-white/15 hover:bg-white/25 text-white px-3 py-2 rounded-xl border border-white/20 transition"
+                  title="Cerrar sesión"
+                  className="inline-flex items-center gap-1.5 text-xs font-extrabold bg-white/15 hover:bg-white/25 text-white px-2.5 sm:px-3 py-2 rounded-xl border border-white/20 transition"
                 >
                   <LogOut className="w-3.5 h-3.5" />
-                  <span>Cerrar sesión</span>
+                  <span className="hidden sm:inline">Cerrar sesión</span>
                 </button>
               </div>
             </div>
@@ -1193,16 +1223,28 @@ function ClientPortalApp() {
               <SimuladorTab key={clienteActual.CUIT} cliente={clienteActual} />
             )}
 
-            {/* PIE LEGAL Y ACCESO BIOMÉTRICO EN APP LOGUEADA */}
+            {/* PIE LEGAL, CONSULTA AL ESTUDIO Y ACCESO BIOMÉTRICO EN APP LOGUEADA */}
             <footer className="mt-6 pt-4 border-t border-slate-200/80 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
-              <button
-                type="button"
-                onClick={() => setModalLegalPerfil(true)}
-                className="inline-flex items-center gap-1.5 font-bold text-petroleo hover:text-ladrillo hover:underline transition"
-              >
-                <Shield className="w-3.5 h-3.5" />
-                <span>Legal y Privacidad (v2.1)</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => setModalLegalPerfil(true)}
+                  className="inline-flex items-center gap-1.5 font-bold text-petroleo hover:text-ladrillo hover:underline transition"
+                >
+                  <Shield className="w-3.5 h-3.5" />
+                  <span>Legal y Privacidad (v2.1)</span>
+                </button>
+
+                <a
+                  href={urlConsultarEstudio}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 font-bold text-emerald-700 hover:text-emerald-900 hover:underline transition"
+                >
+                  <MessageCircle className="w-3.5 h-3.5" />
+                  <span>Consultar al Estudio</span>
+                </a>
+              </div>
 
               {biometriaDisponible &&
                 (perfilBiometrico?.cuit === clienteActual.CUIT ? (

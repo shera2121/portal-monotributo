@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Contact,
   FilePlus2,
   Loader2,
   Mail,
@@ -24,6 +25,7 @@ import {
   eliminarContactoManual,
   leerContactosManuales,
   limpiarTelefonoWhatsApp,
+  normalizarTelefonoWhatsAppAR,
   upsertContactoManual
 } from '../utils/agendaClientes.js';
 import {
@@ -65,8 +67,20 @@ export default function ClientesTab({
   const [modalAbierto, setModalAbierto] = useState(false);
   const [editandoExistente, setEditandoExistente] = useState(false);
   const [esSoloManual, setEsSoloManual] = useState(false);
+  const [focoAgregarWhatsapp, setFocoAgregarWhatsapp] = useState(false);
+  const [importandoContacto, setImportandoContacto] = useState(false);
   const [form, setForm] = useState(FORM_INICIAL);
   const [errorForm, setErrorForm] = useState('');
+
+  // Detección nativa de Contact Picker API (Android Chrome / PWA)
+  const soportaContactPicker = useMemo(
+    () =>
+      typeof navigator !== 'undefined' &&
+      typeof window !== 'undefined' &&
+      'contacts' in navigator &&
+      'ContactsManager' in window,
+    []
+  );
 
   const refrescarAgenda = async ({ silencioso = false } = {}) => {
     if (!cuitContribuyente) return;
@@ -114,11 +128,12 @@ export default function ClientesTab({
     setForm(FORM_INICIAL);
     setEditandoExistente(false);
     setEsSoloManual(true);
+    setFocoAgregarWhatsapp(false);
     setErrorForm('');
     setModalAbierto(true);
   };
 
-  const abrirEditarContacto = (c) => {
+  const abrirEditarContacto = (c, { desdeWhatsapp = false } = {}) => {
     setForm({
       id: c.id || '',
       claveOrigen: c.claveOrigen || '',
@@ -132,8 +147,63 @@ export default function ClientesTab({
     });
     setEditandoExistente(true);
     setEsSoloManual(c.origen === 'manual');
+    setFocoAgregarWhatsapp(Boolean(desdeWhatsapp));
     setErrorForm('');
     setModalAbierto(true);
+  };
+
+  const handleImportarDesdeContactos = async () => {
+    if (!soportaContactPicker || !navigator.contacts?.select) return;
+    setErrorForm('');
+    setImportandoContacto(true);
+    try {
+      const seleccionados = await navigator.contacts.select(['name', 'tel', 'email'], {
+        multiple: false
+      });
+      if (!Array.isArray(seleccionados) || seleccionados.length === 0) {
+        return;
+      }
+      const elegido = seleccionados[0] || {};
+      const nombreSel = Array.isArray(elegido.name)
+        ? String(elegido.name.find((v) => String(v || '').trim()) || '').trim()
+        : '';
+      const telRaw = Array.isArray(elegido.tel)
+        ? String(elegido.tel.find((v) => String(v || '').trim()) || '').trim()
+        : '';
+      const emailSel = Array.isArray(elegido.email)
+        ? String(elegido.email.find((v) => String(v || '').trim()) || '').trim()
+        : '';
+
+      const telNormalizado = normalizarTelefonoWhatsAppAR(telRaw);
+
+      setForm((prev) => ({
+        ...prev,
+        razonSocial:
+          !editandoExistente || !prev.razonSocial.trim()
+            ? nombreSel || prev.razonSocial
+            : prev.razonSocial,
+        whatsapp: telNormalizado || prev.whatsapp,
+        email: emailSel || prev.email
+      }));
+
+      const partes = [];
+      if (!editandoExistente && nombreSel) partes.push(nombreSel);
+      if (telNormalizado) partes.push(`WhatsApp ${telNormalizado}`);
+      if (emailSel) partes.push(emailSel);
+      onToast?.(
+        partes.length > 0
+          ? `Contacto importado (${partes.join(' · ')}). Revisá y guardá.`
+          : 'El contacto seleccionado no tenía nombre, teléfono ni email cargados.'
+      );
+    } catch (err) {
+      if (err?.name !== 'AbortError') {
+        setErrorForm(
+          'No se pudo leer el contacto del celular. Podés completar los datos manualmente.'
+        );
+      }
+    } finally {
+      setImportandoContacto(false);
+    }
   };
 
   const handleGuardarContacto = (e) => {
@@ -160,6 +230,7 @@ export default function ClientesTab({
       ...form,
       razonSocial: nombreLimpio,
       documento: docLimpio,
+      whatsapp: normalizarTelefonoWhatsAppAR(form.whatsapp) || String(form.whatsapp || '').trim(),
       condicionIvaReceptorId: optIva.id,
       condicionIva: optIva.descripcion
     });
@@ -375,7 +446,7 @@ export default function ClientesTab({
                   ) : (
                     <button
                       type="button"
-                      onClick={() => abrirEditarContacto(c)}
+                      onClick={() => abrirEditarContacto(c, { desdeWhatsapp: true })}
                       className="py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 font-extrabold text-xs flex items-center justify-center gap-1.5 transition"
                     >
                       <MessageCircle className="w-4 h-4 shrink-0" />
@@ -403,7 +474,11 @@ export default function ClientesTab({
               <div className="flex items-center gap-2">
                 <UserPlus className="w-5 h-5 text-hueso" />
                 <h4 className="font-extrabold text-base">
-                  {editandoExistente ? 'Editar cliente' : 'Nuevo cliente'}
+                  {focoAgregarWhatsapp
+                    ? 'Agregar WhatsApp al cliente'
+                    : editandoExistente
+                      ? 'Editar cliente'
+                      : 'Nuevo cliente'}
                 </h4>
               </div>
               <button
@@ -416,6 +491,27 @@ export default function ClientesTab({
             </div>
 
             <form onSubmit={handleGuardarContacto} className="p-5 space-y-3.5">
+              {/* Botón Contact Picker API (visible únicamente en navegadores compatibles, ej. Android Chrome) */}
+              {soportaContactPicker && (
+                <button
+                  type="button"
+                  disabled={importandoContacto}
+                  onClick={handleImportarDesdeContactos}
+                  className="w-full py-3 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-extrabold text-xs sm:text-sm shadow-sm flex items-center justify-center gap-2 transition active:scale-[0.99]"
+                >
+                  {importandoContacto ? (
+                    <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                  ) : (
+                    <Contact className="w-4 h-4 shrink-0" />
+                  )}
+                  <span>
+                    {importandoContacto
+                      ? 'Abriendo agenda del celular...'
+                      : 'Importar desde Contactos'}
+                  </span>
+                </button>
+              )}
+
               <div>
                 <label className="block text-xs font-extrabold text-slate-700 mb-1">
                   Nombre / Razón Social *
