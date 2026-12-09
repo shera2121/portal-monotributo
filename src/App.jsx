@@ -41,6 +41,7 @@ import {
 import BottomNav from './components/BottomNav.jsx';
 import AdminPanel from './components/AdminPanel.jsx';
 import CargarComprobanteTab from './components/CargarComprobanteTab.jsx';
+import ClientesTab from './components/ClientesTab.jsx';
 import ConsentimientoGate from './components/ConsentimientoGate.jsx';
 import FacturarTab from './components/FacturarTab.jsx';
 import HistorialTab from './components/HistorialTab.jsx';
@@ -167,10 +168,12 @@ function ClientPortalApp() {
       return 'cargar';
     }
     if (parametrosUrl.seccionParam === 'pendientes') return 'pendientes';
+    if (parametrosUrl.seccionParam === 'clientes') return 'clientes';
     if (parametrosUrl.seccionParam === 'documentos') return 'historial';
     return 'inicio';
   });
   const [cantidadPendientes, setCantidadPendientes] = useState(0);
+  const [clienteParaFacturar, setClienteParaFacturar] = useState(null);
   const [sharedFileNonce, setSharedFileNonce] = useState(() =>
     parametrosUrl.sharedParam === '1' ? 1 : 0
   );
@@ -1084,6 +1087,12 @@ function ClientPortalApp() {
                   setTabActiva('historial');
                   window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
+                onIrAHistorial={() => {
+                  setSolapaHistorial('ventas');
+                  setSolapaHistorialNonce((n) => n + 1);
+                  setTabActiva('historial');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
                 onIrASimulador={() => {
                   setTabActiva('simulador');
                   window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1098,6 +1107,14 @@ function ClientPortalApp() {
                 cliente={clienteActual}
                 ventas={portalData?.ventas || []}
                 sesionPin={sesion?.pin || ''}
+                clientePreseleccionado={clienteParaFacturar}
+                onLimpiarClientePreseleccionado={() => setClienteParaFacturar(null)}
+                onIrAHistorial={() => {
+                  setSolapaHistorial('ventas');
+                  setSolapaHistorialNonce((n) => n + 1);
+                  setTabActiva('historial');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
                 onSolicitarFactura={handleSolicitarFactura}
                 onGuardarPdfEstilizado={(pdfPayload) =>
                   guardarPdfFacturaEstilizada({
@@ -1138,6 +1155,20 @@ function ClientPortalApp() {
                   if (Array.isArray(res?.pendientes)) {
                     setCantidadPendientes(res.pendientes.length);
                   }
+                }}
+                onToast={mostrarToast}
+              />
+            )}
+
+            {tabActiva === 'clientes' && (
+              <ClientesTab
+                key={clienteActual.CUIT}
+                cliente={clienteActual}
+                sesionPin={sesion?.pin || ''}
+                onFacturarCliente={(contacto) => {
+                  setClienteParaFacturar(contacto);
+                  setTabActiva('facturar');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
                 onToast={mostrarToast}
               />

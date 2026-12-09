@@ -75,6 +75,7 @@ export default function InicioTab({
   onSolicitarVep,
   onSolicitarConstancia,
   onIrADocumentos,
+  onIrAHistorial,
   onIrASimulador,
   onToast
 }) {
@@ -410,19 +411,28 @@ export default function InicioTab({
             </button>
           </div>
 
-          {onIrASimulador && (
-            <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
-              <span className="text-[11px] text-slate-500 font-medium">
-                ¿Querés probar escenarios sin afectar tus datos reales?
-              </span>
-              <button
-                type="button"
-                onClick={onIrASimulador}
-                className="inline-flex items-center gap-1 text-[11px] font-extrabold text-petroleo hover:text-ladrillo shrink-0 transition"
-              >
-                <Calculator className="w-3.5 h-3.5" />
-                <span>Probar en Simulador</span>
-              </button>
+          {(onIrASimulador || onIrAHistorial) && (
+            <div className="pt-2.5 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {onIrASimulador && (
+                <button
+                  type="button"
+                  onClick={onIrASimulador}
+                  className="w-full py-2.5 px-3 rounded-xl bg-petroleo-50 hover:bg-petroleo/10 border border-petroleo/20 text-petroleo font-extrabold text-xs inline-flex items-center justify-center gap-1.5 transition active:scale-[0.98]"
+                >
+                  <Calculator className="w-4 h-4 text-ladrillo shrink-0" />
+                  <span>Simular próxima factura</span>
+                </button>
+              )}
+              {onIrAHistorial && (
+                <button
+                  type="button"
+                  onClick={onIrAHistorial}
+                  className="w-full py-2.5 px-3 rounded-xl bg-[#F8FAFC] hover:bg-slate-100 border border-slate-200 text-slate-700 font-extrabold text-xs inline-flex items-center justify-center gap-1.5 transition active:scale-[0.98]"
+                >
+                  <Clock className="w-4 h-4 text-petroleo shrink-0" />
+                  <span>Ver historial completo</span>
+                </button>
+              )}
             </div>
           )}
         </div>

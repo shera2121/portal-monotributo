@@ -14,9 +14,11 @@ import {
   X
 } from 'lucide-react';
 import {
+  leerAgendaCacheLocal,
   obtenerPendientesCliente,
   registrarCancelacionComprobante
 } from '../services/api.js';
+import { buscarTelefonoEnAgenda } from '../utils/agendaClientes.js';
 import {
   cleanCUIT,
   formatARS,
@@ -196,8 +198,19 @@ export default function PendientesTab({
     }
 
     const texto = encodeURIComponent(lineas.join('\n'));
-    const telDigitos = String(item.telefono || '').replace(/\D/g, '');
-    return telDigitos ? `https://wa.me/${telDigitos}?text=${texto}` : `https://wa.me/?text=${texto}`;
+    const telItem = String(item.telefono || '').replace(/\D/g, '');
+    const agendaCache = leerAgendaCacheLocal(cuitCliente);
+    const telAgenda =
+      telItem ||
+      buscarTelefonoEnAgenda(
+        cuitCliente,
+        {
+          cuitContraparte: item.cuitContraparte,
+          razonSocial: item.razonSocial
+        },
+        agendaCache.clientesFrecuentes
+      );
+    return telAgenda ? `https://wa.me/${telAgenda}?text=${texto}` : `https://wa.me/?text=${texto}`;
   };
 
   const renderTarjeta = (item) => {

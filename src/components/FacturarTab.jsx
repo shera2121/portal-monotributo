@@ -2,12 +2,13 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Building2,
+  Calendar,
   CheckCircle2,
+  ChevronRight,
   Clock,
   Download,
   FileCheck2,
   FileMinus2,
-  FilePlus2,
   FileSpreadsheet,
   Fingerprint,
   History,
@@ -22,8 +23,7 @@ import {
   ShieldCheck,
   Users,
   Wallet,
-  X,
-  Zap
+  X
 } from 'lucide-react';
 import { ARCA_DIRECT_MODE, TOPE_CONSUMIDOR_FINAL } from '../config.js';
 import {
@@ -31,6 +31,10 @@ import {
   leerAgendaCacheLocal,
   obtenerAgendaYUltimasFacturas
 } from '../services/api.js';
+import {
+  combinarAgendaClientes,
+  leerContactosManuales
+} from '../utils/agendaClientes.js';
 import { verificarBiometriaParaEmision } from '../utils/biometricAuth.js';
 import { compartirDocumento, descargarBlob } from '../utils/documentHelpers.js';
 import {
@@ -80,6 +84,9 @@ export default function FacturarTab({
   cliente = null,
   ventas = [],
   sesionPin = '',
+  clientePreseleccionado = null,
+  onLimpiarClientePreseleccionado,
+  onIrAHistorial,
   onSolicitarFactura,
   onGuardarPdfEstilizado,
   onToast
@@ -126,6 +133,23 @@ export default function FacturarTab({
   const [fecha, setFecha] = useState(getHoyISO());
   const [fechaDesde, setFechaDesde] = useState(rangoMes.inicio);
   const [fechaHasta, setFechaHasta] = useState(rangoMes.fin);
+  const [editandoFechasServicio, setEditandoFechasServicio] = useState(false);
+
+  const resumenPeriodoServicio = useMemo(() => {
+    if (fechaDesde === rangoMes.inicio && fechaHasta === rangoMes.fin) {
+      try {
+        const [anio, mes] = String(rangoMes.inicio).split('-').map(Number);
+        const nombreMes = new Intl.DateTimeFormat('es-AR', {
+          month: 'long',
+          year: 'numeric'
+        }).format(new Date(anio, (mes || 1) - 1, 1));
+        return nombreMes.charAt(0).toUpperCase() + nombreMes.slice(1);
+      } catch {
+        return `${formatFechaAR(fechaDesde)} al ${formatFechaAR(fechaHasta)}`;
+      }
+    }
+    return `${formatFechaAR(fechaDesde)} al ${formatFechaAR(fechaHasta)}`;
+  }, [fechaDesde, fechaHasta, rangoMes.inicio, rangoMes.fin]);
 
   useEffect(() => {
     if (forzarServiciosArca) {
@@ -371,14 +395,38 @@ export default function FacturarTab({
     }
   };
 
+  const clientesAgendaCombinados = useMemo(
+    () =>
+      combinarAgendaClientes(
+        agendaData.clientesFrecuentes,
+        leerContactosManuales(cliente?.CUIT)
+      ),
+    [agendaData.clientesFrecuentes, cliente?.CUIT]
+  );
+
   const handleSeleccionarClienteFrecuente = (idxStr) => {
     setClienteFrecuenteSel(idxStr);
     if (idxStr === '') return;
-    const item = agendaData.clientesFrecuentes[Number(idxStr)];
+    const item = clientesAgendaCombinados[Number(idxStr)];
     if (!item) return;
     aplicarReceptorDesdeAgenda(item);
     onToast?.(`Receptor completado: ${item.razonSocial}`);
   };
+
+  // Autocompletar automáticamente cuando el usuario toca "Facturar" desde ClientesTab
+  const aplicarReceptorRef = useRef(null);
+  aplicarReceptorRef.current = aplicarReceptorDesdeAgenda;
+
+  useEffect(() => {
+    if (!clientePreseleccionado) return;
+    setModoSeccion('factura');
+    setTipoComprobante('Factura C');
+    setFacturaAsociada('');
+    aplicarReceptorRef.current?.(clientePreseleccionado);
+    onToast?.(`Cliente cargado: ${clientePreseleccionado.razonSocial}`);
+    onLimpiarClientePreseleccionado?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [clientePreseleccionado]);
 
   const handleRepetirFactura = (fac) => {
     if (!fac) return;
@@ -1028,26 +1076,28 @@ export default function FacturarTab({
           </button>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setModalDisenoAbierto(true)}
-          className="w-full py-2.5 px-3.5 rounded-2xl bg-hueso/80 hover:bg-hueso border border-hueso-border text-petroleo font-extrabold text-xs flex items-center justify-between gap-2 transition"
-        >
-          <span className="inline-flex items-center gap-2 min-w-0">
-            <Palette className="w-4 h-4 text-ladrillo shrink-0" />
-            <span className="truncate">
-              Mi Marca y Diseño ({disenoMarca.estilo} •{' '}
-              {disenoMarca.logoDataUrl ? 'con logo' : 'sin logo'})
+        {modoSeccion === 'presupuesto' && (
+          <button
+            type="button"
+            onClick={() => setModalDisenoAbierto(true)}
+            className="w-full py-2.5 px-3.5 rounded-2xl bg-hueso/80 hover:bg-hueso border border-hueso-border text-petroleo font-extrabold text-xs flex items-center justify-between gap-2 transition"
+          >
+            <span className="inline-flex items-center gap-2 min-w-0">
+              <Palette className="w-4 h-4 text-ladrillo shrink-0" />
+              <span className="truncate">
+                Mi Marca y Diseño ({disenoMarca.estilo} •{' '}
+                {disenoMarca.logoDataUrl ? 'con logo' : 'sin logo'})
+              </span>
             </span>
-          </span>
-          <span className="inline-flex items-center gap-1.5 shrink-0">
-            <span
-              className="w-4 h-4 rounded-full border border-black/15"
-              style={{ backgroundColor: disenoMarca.colorPrincipal }}
-            />
-            <span className="text-[11px] underline">Personalizar</span>
-          </span>
-        </button>
+            <span className="inline-flex items-center gap-1.5 shrink-0">
+              <span
+                className="w-4 h-4 rounded-full border border-black/15"
+                style={{ backgroundColor: disenoMarca.colorPrincipal }}
+              />
+              <span className="text-[11px] underline">Personalizar</span>
+            </span>
+          </button>
+        )}
       </section>
 
       {modoSeccion === 'presupuesto' ? (
@@ -1060,24 +1110,32 @@ export default function FacturarTab({
         />
       ) : (
         <>
-          {/* Cabecera Factura ARCA */}
+          {/* Cabecera simplificada Hacer Factura C */}
           <section className="bg-white rounded-3xl shadow-sm border border-slate-200/80 p-4 sm:p-5 space-y-4">
             <div className="flex items-start justify-between gap-2">
               <div>
                 <h2 className="text-lg font-black text-petroleo leading-tight">
-                  {esModoAutomatico ? 'Emitir Comprobante ARCA' : 'Solicitar Comprobante'}
+                  {tipoComprobante === 'Nota de Crédito C'
+                    ? 'Emitir Nota de Crédito C'
+                    : 'Hacer Factura C'}
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
                   {esModoAutomatico
-                    ? 'Modo Automático activo: te pediremos tu huella o PIN biométrico antes de emitir.'
-                    : 'Tu solicitud ingresa al estudio para revisión y emisión segura en ARCA.'}
+                    ? 'Comprobante electrónico ARCA • Protección biométrica activa'
+                    : 'Comprobante electrónico ARCA • Revisión del estudio'}
                 </p>
               </div>
-              {esModoAutomatico && (
-                <span className="inline-flex items-center gap-1 text-[10px] font-extrabold bg-emerald-100 text-emerald-900 border border-emerald-300 px-2.5 py-1 rounded-full shrink-0">
-                  <Zap className="w-3 h-3" />
-                  Automático
-                </span>
+              {tipoComprobante === 'Nota de Crédito C' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTipoComprobante('Factura C');
+                    setFacturaAsociada('');
+                  }}
+                  className="text-[11px] font-extrabold text-petroleo bg-petroleo-50 hover:bg-petroleo/10 border border-petroleo/20 px-2.5 py-1.5 rounded-xl shrink-0 transition"
+                >
+                  Volver a Factura C
+                </button>
               )}
             </div>
 
@@ -1219,6 +1277,63 @@ export default function FacturarTab({
               </div>
             )}
 
+        {/* Atajos rápidos arriba: Repetir última factura + Dictar factura por voz */}
+        {tipoComprobante === 'Factura C' && agendaData.ultimasFacturas.length > 0 && (
+          <div className="p-3.5 rounded-2xl bg-petroleo-50/80 border border-petroleo/20 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-black text-petroleo inline-flex items-center gap-1.5">
+                <History className="w-3.5 h-3.5 text-ladrillo" />
+                Atajo rápido de facturación
+              </span>
+              {actualizandoAgenda && (
+                <span className="text-[10px] font-bold text-slate-500 inline-flex items-center gap-1">
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                  Actualizando
+                </span>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => handleRepetirFactura(agendaData.ultimasFacturas[0])}
+              className="w-full py-2.5 px-3 rounded-xl bg-petroleo hover:bg-petroleo-dark text-white font-extrabold text-xs shadow-sm flex items-center justify-between gap-2 transition active:scale-[0.99]"
+            >
+              <span className="inline-flex items-center gap-1.5 min-w-0">
+                <Repeat className="w-4 h-4 shrink-0 text-hueso" />
+                <span className="truncate">
+                  Repetir última factura ({agendaData.ultimasFacturas[0].razonSocial})
+                </span>
+              </span>
+              <span className="text-[11px] font-black text-hueso shrink-0">
+                {formatARS(agendaData.ultimasFacturas[0].importeTotal)}
+              </span>
+            </button>
+
+            {agendaData.ultimasFacturas.length > 1 && (
+              <select
+                value={facturaRecienteSel}
+                onChange={(e) => {
+                  const idx = e.target.value;
+                  setFacturaRecienteSel(idx);
+                  if (idx !== '') {
+                    handleRepetirFactura(agendaData.ultimasFacturas[Number(idx)]);
+                  }
+                }}
+                aria-label="Elegir otra factura reciente para repetir"
+                className="w-full px-3 py-2 rounded-xl border border-petroleo/25 bg-white text-xs font-bold text-slate-700 focus:outline-none focus:border-petroleo"
+              >
+                <option value="">O elegir otra de tus últimas facturas...</option>
+                {agendaData.ultimasFacturas.map((fac, idx) => (
+                  <option key={fac.id || idx} value={String(idx)}>
+                    {fac.razonSocial} · {formatARS(fac.importeTotal)}
+                    {fac.fecha ? ` (${formatFechaAR(fac.fecha)})` : ''}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+        )}
+
         {/* DICTADO INTELIGENTE POR VOZ (es-AR) */}
         <VoiceInputButton
           titulo="Dictar factura por voz"
@@ -1243,104 +1358,8 @@ export default function FacturarTab({
           </div>
         )}
 
-        {/* 1. Selector Factura C / Nota de Crédito C (Letra C bloqueada para Monotributo) */}
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between gap-2 px-0.5">
-            <span className="text-[11px] font-extrabold text-slate-600 inline-flex items-center gap-1">
-              <Lock className="w-3 h-3 text-petroleo" />
-              Letra C fija (Régimen Monotributo)
-            </span>
-            <span className="text-[10px] font-bold text-petroleo bg-petroleo-50 border border-petroleo/20 px-2 py-0.5 rounded-full">
-              RG 5616 activa
-            </span>
-          </div>
-          <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 rounded-2xl">
-            <button
-              type="button"
-              onClick={() => setTipoComprobante('Factura C')}
-              className={`py-2.5 px-3 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 transition ${
-                tipoComprobante === 'Factura C'
-                  ? 'bg-petroleo text-white shadow-sm'
-                  : 'text-slate-600 hover:text-petroleo'
-              }`}
-            >
-              <FilePlus2 className="w-4 h-4" />
-              <span>Factura C</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setTipoComprobante('Nota de Crédito C')}
-              className={`py-2.5 px-3 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 transition ${
-                tipoComprobante === 'Nota de Crédito C'
-                  ? 'bg-ladrillo text-white shadow-sm'
-                  : 'text-slate-600 hover:text-ladrillo'
-              }`}
-            >
-              <FileMinus2 className="w-4 h-4" />
-              <span>Nota de Crédito C</span>
-            </button>
-          </div>
-        </div>
-
-        {/* 2. Formulario guiado */}
+        {/* Formulario guiado */}
         <form onSubmit={validarYConfirmar} className="space-y-4">
-          {/* Atajo "Repetir última factura" (desde obtenerAgendaYUltimasFacturas) */}
-          {tipoComprobante === 'Factura C' && agendaData.ultimasFacturas.length > 0 && (
-            <div className="p-3.5 rounded-2xl bg-petroleo-50/80 border border-petroleo/20 space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-black text-petroleo inline-flex items-center gap-1.5">
-                  <History className="w-3.5 h-3.5 text-ladrillo" />
-                  Atajo rápido de facturación
-                </span>
-                {actualizandoAgenda && (
-                  <span className="text-[10px] font-bold text-slate-500 inline-flex items-center gap-1">
-                    <Loader2 className="w-3 h-3 animate-spin" />
-                    Actualizando
-                  </span>
-                )}
-              </div>
-
-              <button
-                type="button"
-                onClick={() => handleRepetirFactura(agendaData.ultimasFacturas[0])}
-                className="w-full py-2.5 px-3 rounded-xl bg-petroleo hover:bg-petroleo-dark text-white font-extrabold text-xs shadow-sm flex items-center justify-between gap-2 transition active:scale-[0.99]"
-              >
-                <span className="inline-flex items-center gap-1.5 min-w-0">
-                  <Repeat className="w-4 h-4 shrink-0 text-hueso" />
-                  <span className="truncate">
-                    Repetir última factura ({agendaData.ultimasFacturas[0].razonSocial})
-                  </span>
-                </span>
-                <span className="text-[11px] font-black text-hueso shrink-0">
-                  {formatARS(agendaData.ultimasFacturas[0].importeTotal)}
-                </span>
-              </button>
-
-              {agendaData.ultimasFacturas.length > 1 && (
-                <select
-                  value={facturaRecienteSel}
-                  onChange={(e) => {
-                    const idx = e.target.value;
-                    setFacturaRecienteSel(idx);
-                    if (idx !== '') {
-                      handleRepetirFactura(agendaData.ultimasFacturas[Number(idx)]);
-                    }
-                  }}
-                  aria-label="Elegir otra factura reciente para repetir"
-                  className="w-full px-3 py-2 rounded-xl border border-petroleo/25 bg-white text-xs font-bold text-slate-700 focus:outline-none focus:border-petroleo"
-                >
-                  <option value="">O elegir otra de tus últimas facturas...</option>
-                  {agendaData.ultimasFacturas.map((fac, idx) => (
-                    <option key={fac.id || idx} value={String(idx)}>
-                      {fac.razonSocial} · {formatARS(fac.importeTotal)}
-                      {fac.fecha ? ` (${formatFechaAR(fac.fecha)})` : ''}
-                    </option>
-                  ))}
-                </select>
-              )}
-            </div>
-          )}
-
           {tipoComprobante === 'Nota de Crédito C' && (
             <div className="p-3.5 rounded-2xl bg-ladrillo-50 border border-ladrillo/30 space-y-1.5">
               <label className="block text-xs font-extrabold text-ladrillo-dark">
@@ -1415,58 +1434,82 @@ export default function FacturarTab({
           </div>
 
           {concepto === 'Servicios' && (
-            <div className="grid grid-cols-2 gap-3 bg-[#F8FAFC] p-3 rounded-2xl border border-slate-200">
-              <div>
-                <label className="block text-[11px] font-extrabold text-slate-600 mb-1">
-                  Servicio Desde
-                </label>
-                <input
-                  type="date"
-                  required
-                  value={fechaDesde}
-                  onChange={(e) => setFechaDesde(e.target.value)}
-                  className="w-full px-2.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold focus:outline-none focus:border-petroleo"
-                />
+            <div className="bg-[#F8FAFC] px-3.5 py-2.5 rounded-2xl border border-slate-200 space-y-2.5">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="inline-flex items-center gap-1.5 font-bold text-slate-700 min-w-0">
+                  <Calendar className="w-3.5 h-3.5 text-petroleo shrink-0" />
+                  <span className="truncate">
+                    Período facturado: <strong className="text-petroleo">{resumenPeriodoServicio}</strong>
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setEditandoFechasServicio((prev) => !prev)}
+                  className="text-[11px] font-extrabold text-petroleo hover:text-ladrillo underline shrink-0"
+                >
+                  {editandoFechasServicio ? 'Ocultar' : 'Editar fechas'}
+                </button>
               </div>
-              <div>
-                <label className="block text-[11px] font-extrabold text-slate-600 mb-1">
-                  Servicio Hasta
-                </label>
-                <input
-                  type="date"
-                  required
-                  value={fechaHasta}
-                  onChange={(e) => setFechaHasta(e.target.value)}
-                  className="w-full px-2.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold focus:outline-none focus:border-petroleo"
-                />
-              </div>
+
+              {editandoFechasServicio && (
+                <div className="grid grid-cols-2 gap-3 pt-1 border-t border-slate-200/80">
+                  <div>
+                    <label className="block text-[11px] font-extrabold text-slate-600 mb-1">
+                      Servicio Desde
+                    </label>
+                    <input
+                      type="date"
+                      required
+                      value={fechaDesde}
+                      onChange={(e) => setFechaDesde(e.target.value)}
+                      className="w-full px-2.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold focus:outline-none focus:border-petroleo"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-extrabold text-slate-600 mb-1">
+                      Servicio Hasta
+                    </label>
+                    <input
+                      type="date"
+                      required
+                      value={fechaHasta}
+                      onChange={(e) => setFechaHasta(e.target.value)}
+                      className="w-full px-2.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold focus:outline-none focus:border-petroleo"
+                    />
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
-          {/* Receptor (Autocompletado Padrón ARCA + RG 5616 + Agenda de Clientes Frecuentes) */}
+          {/* Receptor (Autocompletado Padrón ARCA + RG 5616 + Agenda de Clientes) */}
           <div className="space-y-2.5">
-            {agendaData.clientesFrecuentes.length > 0 && (
+            {clientesAgendaCombinados.length > 0 && (
               <div className="rounded-2xl bg-[#F8FAFC] border border-slate-200 p-3 space-y-1.5">
                 <label className="text-[11px] font-extrabold text-petroleo flex items-center gap-1.5">
                   <Users className="w-3.5 h-3.5 text-ladrillo" />
-                  Cliente frecuente ({agendaData.clientesFrecuentes.length})
+                  Cliente frecuente ({clientesAgendaCombinados.length})
                 </label>
                 <select
                   value={clienteFrecuenteSel}
                   onChange={(e) => handleSeleccionarClienteFrecuente(e.target.value)}
                   className="w-full px-3 py-2.5 rounded-xl border-2 border-slate-200 bg-white text-xs font-bold text-slate-800 focus:outline-none focus:border-petroleo"
                 >
-                  <option value="">Elegir cliente frecuente para autocompletar...</option>
-                  {agendaData.clientesFrecuentes.map((cf, idx) => {
+                  <option value="">Elegir cliente de tu agenda para autocompletar...</option>
+                  {clientesAgendaCombinados.map((cf, idx) => {
                     const docTxt = cf.cuit
                       ? formatCUIT(cf.cuit)
                       : cf.dni
                         ? `DNI ${cf.dni}`
                         : 'Consumidor Final';
+                    const sufijoFact =
+                      cf.cantidadFacturas > 0
+                        ? ` (${cf.cantidadFacturas} ${cf.cantidadFacturas === 1 ? 'factura' : 'facturas'})`
+                        : '';
                     return (
                       <option key={cf.id || idx} value={String(idx)}>
-                        {cf.razonSocial} · {docTxt} ({cf.cantidadFacturas}{' '}
-                        {cf.cantidadFacturas === 1 ? 'factura' : 'facturas'})
+                        {cf.razonSocial} · {docTxt}
+                        {sufijoFact}
                       </option>
                     );
                   })}
@@ -1828,6 +1871,34 @@ export default function FacturarTab({
                   ? `Emitir ${cbteInfo.etiqueta}`
                   : `Solicitar ${cbteInfo.etiqueta}`}
           </button>
+
+          {/* Acceso discreto a Nota de Crédito C al pie del formulario */}
+          <div className="pt-1 text-center">
+            {tipoComprobante === 'Factura C' ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setTipoComprobante('Nota de Crédito C');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-500 hover:text-ladrillo transition py-1.5 px-3 rounded-xl hover:bg-ladrillo-50"
+              >
+                <FileMinus2 className="w-3.5 h-3.5" />
+                <span>¿Error en una factura? Emitir Nota de Crédito C</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setTipoComprobante('Factura C');
+                  setFacturaAsociada('');
+                }}
+                className="inline-flex items-center gap-1.5 text-xs font-bold text-petroleo hover:underline py-1.5 px-3"
+              >
+                <span>Volver a Hacer Factura C</span>
+              </button>
+            )}
+          </div>
         </form>
       </section>
 
@@ -1904,6 +1975,18 @@ export default function FacturarTab({
               );
             })}
           </div>
+        )}
+
+        {onIrAHistorial && (
+          <button
+            type="button"
+            onClick={onIrAHistorial}
+            className="w-full py-2.5 px-3.5 rounded-2xl bg-[#F8FAFC] hover:bg-petroleo-50 border border-slate-200 text-petroleo font-extrabold text-xs flex items-center justify-center gap-1.5 transition"
+          >
+            <Clock className="w-3.5 h-3.5" />
+            <span>Ver historial completo</span>
+            <ChevronRight className="w-3.5 h-3.5" />
+          </button>
         )}
       </section>
 

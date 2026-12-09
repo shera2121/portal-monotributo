@@ -1798,7 +1798,13 @@ function normalizarRespuestaAgenda(data = {}) {
         condicionIva: String(c.condicionIva || c.condicionIvaDescripcion || '').trim(),
         condicionIvaReceptorId: Number(c.condicionIvaReceptorId || c.cond_iva_id || 0) || null,
         domicilio: String(c.domicilio || c.receptorDomicilio || '').trim(),
-        cantidadFacturas: Number(c.cantidadFacturas || c.cantidad || c.veces || 1)
+        whatsapp: String(c.whatsapp || c.telefono || c.celular || '').trim(),
+        email: String(c.email || c.correo || '').trim(),
+        cantidadFacturas: Number(c.cantidadFacturas || c.cantidad || c.veces || 1),
+        totalFacturado: parseMontoSeguro(
+          c.totalFacturado ?? c.montoTotal ?? c.importeTotal ?? c.total ?? 0,
+          0
+        )
       };
     });
 
@@ -1887,10 +1893,14 @@ export async function obtenerAgendaYUltimasFacturas({ cuit, pin = '' }) {
           condicionIva: v.condicionIva || '',
           condicionIvaReceptorId: v.condicionIvaReceptorId || null,
           domicilio: v.receptorDomicilio || '',
-          cantidadFacturas: 1
+          cantidadFacturas: 1,
+          totalFacturado: parseMontoSeguro(v.importe, 0)
         });
       } else {
-        mapaClientes.get(key).cantidadFacturas += 1;
+        const entry = mapaClientes.get(key);
+        entry.cantidadFacturas += 1;
+        entry.totalFacturado =
+          Math.round((entry.totalFacturado + parseMontoSeguro(v.importe, 0)) * 100) / 100;
       }
     }
 
