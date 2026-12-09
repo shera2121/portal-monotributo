@@ -523,6 +523,12 @@ export function normalizarRespuestaPortal(data, cuitBuscado = '', pinBuscado = '
         data.modoFacturacion,
       facturacionAutomatica:
         data.cliente.facturacionAutomatica ?? data.facturacionAutomatica,
+      arcaModo:
+        data.cliente.arcaModo ??
+        data.cliente.ARCA_MODO ??
+        data.arcaModo ??
+        data.ARCA_MODO ??
+        'COLA_ESTUDIO',
       Alias:
         data.cliente.Alias ??
         data.cliente.alias ??

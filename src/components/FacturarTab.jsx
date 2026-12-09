@@ -93,12 +93,22 @@ export default function FacturarTab({
 }) {
   const rangoMes = useMemo(() => getRangoMesActual(), []);
 
+  const arcaModo = useMemo(() => {
+    const raw = String(cliente?.arcaModo || '').trim().toUpperCase();
+    if (raw === 'HOMO' || raw === 'PROD' || raw === 'COLA_ESTUDIO') return raw;
+    return 'COLA_ESTUDIO';
+  }, [cliente?.arcaModo]);
+
+  const esColaEstudio = arcaModo === 'COLA_ESTUDIO';
+  const esModoHomo = arcaModo === 'HOMO';
+
   const esModoAutomatico = Boolean(
-    ARCA_DIRECT_MODE ||
-      cliente?.facturacionAutomatica ||
-      /autom[aá]tico|automatico_ws|direct/i.test(
-        String(cliente?.Modalidad_ARCA || cliente?.Modo_Facturacion || '')
-      )
+    !esColaEstudio &&
+      (ARCA_DIRECT_MODE ||
+        cliente?.facturacionAutomatica ||
+        /autom[aá]tico|automatico_ws|direct/i.test(
+          String(cliente?.Modalidad_ARCA || cliente?.Modo_Facturacion || '')
+        ))
   );
 
   const [modoSeccion, setModoSeccion] = useState('factura'); // 'factura' | 'presupuesto'
@@ -213,6 +223,7 @@ export default function FacturarTab({
   const [itemsFactura, setItemsFactura] = useState([]); // Ítems detallados heredados desde Presupuesto
   const [avisoPresupuestoConvertido, setAvisoPresupuestoConvertido] = useState('');
   const [ultimaFacturaEmitida, setUltimaFacturaEmitida] = useState(null);
+  const [solicitudEstudioExito, setSolicitudEstudioExito] = useState(null);
   const [overlayMsg, setOverlayMsg] = useState('');
   const [errorPdf, setErrorPdf] = useState('');
   const [errorForm, setErrorForm] = useState('');
@@ -1005,6 +1016,17 @@ export default function FacturarTab({
           setErrorPdf(`Factura autorizada (CAE ${caeEmitido}), pero falló la generación del PDF diseñado: ${msgPdf}`);
           onToast?.(`Error al generar PDF diseñado: ${msgPdf}`, 'error');
         }
+      } else if (esColaEstudio || String(res?.modo || res?.arcaModo || '').toUpperCase() === 'COLA_ESTUDIO') {
+        setSolicitudEstudioExito({
+          tipoComprobante: preVal.tipoComprobante,
+          receptorNombre: receptorNombreFinal,
+          importe: importeNum,
+          fecha,
+          mensaje:
+            res?.mensaje ||
+            res?.message ||
+            'Solicitud enviada al estudio para su emisión en ARCA.'
+        });
       }
 
       setDescripcion('');
@@ -1114,15 +1136,25 @@ export default function FacturarTab({
           <section className="bg-white rounded-3xl shadow-sm border border-slate-200/80 p-4 sm:p-5 space-y-4">
             <div className="flex items-start justify-between gap-2">
               <div>
-                <h2 className="text-lg font-black text-petroleo leading-tight">
-                  {tipoComprobante === 'Nota de Crédito C'
-                    ? 'Emitir Nota de Crédito C'
-                    : 'Hacer Factura C'}
-                </h2>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-lg font-black text-petroleo leading-tight">
+                    {tipoComprobante === 'Nota de Crédito C'
+                      ? 'Emitir Nota de Crédito C'
+                      : 'Hacer Factura C'}
+                  </h2>
+                  {esModoHomo && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 border border-amber-300 px-2.5 py-0.5 text-[10px] font-extrabold text-amber-900">
+                      <AlertTriangle className="w-3 h-3 text-amber-700 shrink-0" />
+                      Modo Prueba (Sin validez fiscal)
+                    </span>
+                  )}
+                </div>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  {esModoAutomatico
-                    ? 'Comprobante electrónico ARCA • Protección biométrica activa'
-                    : 'Comprobante electrónico ARCA • Revisión del estudio'}
+                  {esColaEstudio
+                    ? 'Emisión asistida por el Estudio • Gestión en ARCA'
+                    : esModoAutomatico
+                      ? 'Comprobante electrónico ARCA • Protección biométrica activa'
+                      : 'Comprobante electrónico ARCA • Revisión del estudio'}
                 </p>
               </div>
               {tipoComprobante === 'Nota de Crédito C' && (
@@ -1138,6 +1170,15 @@ export default function FacturarTab({
                 </button>
               )}
             </div>
+
+            {esColaEstudio && (
+              <div className="rounded-2xl bg-slate-50 border border-slate-200 px-3.5 py-2.5 text-xs text-slate-700 flex items-start gap-2">
+                <Clock className="w-4 h-4 text-petroleo shrink-0 mt-0.5" />
+                <span>
+                  Emisión asistida por el Estudio: cargá los datos y nosotros generamos tu comprobante en ARCA
+                </span>
+              </div>
+            )}
 
             {errorPdf && (
               <div className="p-3.5 rounded-2xl bg-red-50 border-2 border-red-300 text-xs font-bold text-red-900 flex items-start justify-between gap-2">
@@ -1867,9 +1908,11 @@ export default function FacturarTab({
               ? 'Consultando Padrón ARCA...'
               : !condicionIvaEfectivaId
                 ? 'Seleccioná la condición frente al IVA para emitir'
-                : esModoAutomatico
-                  ? `Emitir ${cbteInfo.etiqueta}`
-                  : `Solicitar ${cbteInfo.etiqueta}`}
+                : esColaEstudio
+                  ? 'Enviar solicitud al Estudio'
+                  : esModoAutomatico
+                    ? `Emitir ${cbteInfo.etiqueta}`
+                    : `Solicitar ${cbteInfo.etiqueta}`}
           </button>
 
           {/* Acceso discreto a Nota de Crédito C al pie del formulario */}
@@ -2110,9 +2153,11 @@ export default function FacturarTab({
                         ? esModoAutomatico
                           ? 'Emitiendo en ARCA...'
                           : 'Enviando...'
-                        : esModoAutomatico
-                          ? 'Validar huella y Emitir'
-                          : 'Confirmar envío'}
+                        : esColaEstudio
+                          ? 'Enviar solicitud al Estudio'
+                          : esModoAutomatico
+                            ? 'Validar huella y Emitir'
+                            : 'Confirmar envío'}
                   </span>
                 </button>
               </div>
@@ -2121,6 +2166,64 @@ export default function FacturarTab({
         </div>
       )}
         </>
+      )}
+
+      {/* MODAL ÉXITO COLA_ESTUDIO (EMISIÓN ASISTIDA) */}
+      {solicitudEstudioExito && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="bg-white w-full max-w-md rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden">
+            <div className="bg-emerald-700 text-white px-5 py-4 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <CheckCircle2 className="w-5 h-5 text-emerald-100" />
+                <h4 className="font-extrabold text-base">Solicitud registrada</h4>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSolicitudEstudioExito(null)}
+                className="p-1 rounded-lg hover:bg-white/15"
+                aria-label="Cerrar confirmación"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-5 space-y-4 text-xs">
+              <p className="text-sm font-bold text-slate-800 leading-snug">
+                Tu pedido de <strong>{solicitudEstudioExito.tipoComprobante}</strong> quedó registrado en el estudio.
+              </p>
+              <p className="text-slate-600 leading-relaxed">
+                Nuestro equipo generará el comprobante en ARCA y te enviaremos el <strong>PDF emitido</strong> apenas esté disponible.
+              </p>
+              <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 space-y-1.5">
+                <FilaResumen label="Receptor" valor={solicitudEstudioExito.receptorNombre} />
+                <FilaResumen label="Fecha" valor={formatFechaAR(solicitudEstudioExito.fecha)} />
+                <FilaResumen label="Importe" valor={formatARS(solicitudEstudioExito.importe)} destacado />
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                {onIrAHistorial ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSolicitudEstudioExito(null);
+                      onIrAHistorial();
+                    }}
+                    className="py-3 rounded-2xl border-2 border-slate-200 text-petroleo font-extrabold text-xs hover:bg-slate-50"
+                  >
+                    Ver historial
+                  </button>
+                ) : (
+                  <span />
+                )}
+                <button
+                  type="button"
+                  onClick={() => setSolicitudEstudioExito(null)}
+                  className="py-3 rounded-2xl bg-petroleo hover:bg-petroleo-dark text-white font-extrabold text-xs shadow-sm"
+                >
+                  Entendido
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* MODAL MI MARCA Y DISEÑO (disponible desde Facturas ARCA y Presupuestos) */}

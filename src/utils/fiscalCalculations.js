@@ -559,9 +559,20 @@ export const normalizarCliente = (raw = {}, index = 0) => {
       'MANUAL_WEB'
   ).trim();
 
+  const arcaModoRaw = String(
+    raw.arcaModo || raw.ARCA_MODO || raw.arca_modo || ''
+  )
+    .trim()
+    .toUpperCase();
+  const arcaModo =
+    arcaModoRaw === 'HOMO' || arcaModoRaw === 'PROD' || arcaModoRaw === 'COLA_ESTUDIO'
+      ? arcaModoRaw
+      : 'COLA_ESTUDIO';
+
   const esAutomaticoWs =
-    Boolean(raw.facturacionAutomatica) ||
-    /autom[aá]tico|automatico_ws|direct/i.test(modalidadArcaRaw);
+    arcaModo !== 'COLA_ESTUDIO' &&
+    (Boolean(raw.facturacionAutomatica) ||
+      /autom[aá]tico|automatico_ws|direct/i.test(modalidadArcaRaw));
 
   return {
     Cliente: String(raw.Cliente || raw.nombre || raw['Cliente (Telegram)'] || raw['Nombre'] || `Cliente #${index + 1}`).trim(),
@@ -611,6 +622,7 @@ export const normalizarCliente = (raw = {}, index = 0) => {
       : String(raw.Estado_Pago || raw.estadoPago || raw['Estado Mes'] || raw['Estado Mes Actual'] || 'PENDIENTE').trim(),
     Modalidad_ARCA: modalidadArcaRaw,
     Modo_Facturacion: modalidadArcaRaw,
+    arcaModo,
     facturacionAutomatica: esAutomaticoWs,
     Alias: String(
       raw.Alias || raw.alias || raw.Alias_CBU || raw.aliasCbu || raw.Alias_Bancario || raw['Alias / CBU'] || ''
