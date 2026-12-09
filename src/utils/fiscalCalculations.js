@@ -449,6 +449,106 @@ export const extraerActividadCliente = (raw = {}) => {
   return '';
 };
 
+export const PLANES_CONFIG_DEFAULT = {
+  BASICO: {
+    codigo: 'BASICO',
+    nombre: 'Plan Básico',
+    limites: { maxFacturasMes: 10, maxGastosMes: 15, maxClientesAgenda: 10 },
+    features: {
+      dictadoVoz: false,
+      presupuestosMarca: false,
+      simulador: false,
+      reclamoWhatsapp: false,
+      lecturaIaGastos: false
+    }
+  },
+  PLUS: {
+    codigo: 'PLUS',
+    nombre: 'Plan Plus',
+    limites: { maxFacturasMes: 40, maxGastosMes: 60, maxClientesAgenda: 50 },
+    features: {
+      dictadoVoz: true,
+      presupuestosMarca: false,
+      simulador: true,
+      reclamoWhatsapp: true,
+      lecturaIaGastos: true
+    }
+  },
+  ELITE: {
+    codigo: 'ELITE',
+    nombre: 'Plan Elite',
+    limites: { maxFacturasMes: null, maxGastosMes: null, maxClientesAgenda: null },
+    features: {
+      dictadoVoz: true,
+      presupuestosMarca: true,
+      simulador: true,
+      reclamoWhatsapp: true,
+      lecturaIaGastos: true
+    }
+  }
+};
+
+export function normalizarPlanInfo(rawPlanInfo = null, rawCliente = {}) {
+  const codigoRaw = String(
+    rawPlanInfo?.codigo || rawCliente?.Plan || rawCliente?.plan || 'BASICO'
+  )
+    .trim()
+    .toUpperCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+
+  const codigo =
+    codigoRaw === 'ELITE' ? 'ELITE' : codigoRaw === 'PLUS' ? 'PLUS' : 'BASICO';
+  const base = PLANES_CONFIG_DEFAULT[codigo];
+
+  const estadoCuenta = String(
+    rawPlanInfo?.estadoCuenta || rawCliente?.Estado || rawCliente?.estado || 'Activo'
+  ).trim() || 'Activo';
+
+  const limSrc = rawPlanInfo?.limites || {};
+  const usoSrc = rawPlanInfo?.usoActual || {};
+  const featSrc = rawPlanInfo?.features || {};
+
+  return {
+    codigo,
+    nombre: String(rawPlanInfo?.nombre || base.nombre),
+    estadoCuenta,
+    limites: {
+      maxFacturasMes:
+        limSrc.maxFacturasMes !== undefined ? limSrc.maxFacturasMes : base.limites.maxFacturasMes,
+      maxGastosMes:
+        limSrc.maxGastosMes !== undefined ? limSrc.maxGastosMes : base.limites.maxGastosMes,
+      maxClientesAgenda:
+        limSrc.maxClientesAgenda !== undefined
+          ? limSrc.maxClientesAgenda
+          : base.limites.maxClientesAgenda
+    },
+    usoActual: {
+      periodo: String(usoSrc.periodo || getPeriodoActual()),
+      facturasMes: Number(usoSrc.facturasMes) || 0,
+      gastosMes: Number(usoSrc.gastosMes) || 0
+    },
+    features: {
+      dictadoVoz:
+        featSrc.dictadoVoz !== undefined ? Boolean(featSrc.dictadoVoz) : base.features.dictadoVoz,
+      presupuestosMarca:
+        featSrc.presupuestosMarca !== undefined
+          ? Boolean(featSrc.presupuestosMarca)
+          : base.features.presupuestosMarca,
+      simulador:
+        featSrc.simulador !== undefined ? Boolean(featSrc.simulador) : base.features.simulador,
+      reclamoWhatsapp:
+        featSrc.reclamoWhatsapp !== undefined
+          ? Boolean(featSrc.reclamoWhatsapp)
+          : base.features.reclamoWhatsapp,
+      lecturaIaGastos:
+        featSrc.lecturaIaGastos !== undefined
+          ? Boolean(featSrc.lecturaIaGastos)
+          : base.features.lecturaIaGastos
+    }
+  };
+}
+
 export const normalizarCliente = (raw = {}, index = 0) => {
   const catExtraida = extraerCategoriaMonotributo(raw);
   const cat = catExtraida || 'A';
@@ -623,6 +723,7 @@ export const normalizarCliente = (raw = {}, index = 0) => {
     Modalidad_ARCA: modalidadArcaRaw,
     Modo_Facturacion: modalidadArcaRaw,
     arcaModo,
+    planInfo: normalizarPlanInfo(raw.planInfo, raw),
     facturacionAutomatica: esAutomaticoWs,
     Alias: String(
       raw.Alias || raw.alias || raw.Alias_CBU || raw.aliasCbu || raw.Alias_Bancario || raw['Alias / CBU'] || ''

@@ -65,11 +65,16 @@ export function detectarSuspensionAcceso(data = null, registro = null) {
   ).trim();
 
   const estadoLower = estadoRaw.toLowerCase();
-  const esEstadoBloqueado = estadoLower === 'suspendido' || estadoLower === 'baja';
+  const esEstadoBloqueado =
+    estadoLower === 'suspendido' ||
+    estadoLower === 'baja' ||
+    estadoLower === 'inactivo';
+  const errCodeUp = String(data?.errorCode || data?.codigo || data?.code || '').trim().toUpperCase();
   const tieneFlagSuspendido =
     data?.suspendido === true ||
     registro?.suspendido === true ||
-    String(data?.codigo || data?.code || '').trim().toUpperCase() === 'CLIENTE_SUSPENDIDO';
+    errCodeUp === 'CLIENTE_SUSPENDIDO' ||
+    errCodeUp === 'CUENTA_INACTIVA';
 
   if (!tieneFlagSuspendido && !esEstadoBloqueado) {
     return null;
@@ -529,6 +534,7 @@ export function normalizarRespuestaPortal(data, cuitBuscado = '', pinBuscado = '
         data.arcaModo ??
         data.ARCA_MODO ??
         'COLA_ESTUDIO',
+      planInfo: data.cliente.planInfo ?? data.planInfo ?? null,
       Alias:
         data.cliente.Alias ??
         data.cliente.alias ??
@@ -877,8 +883,15 @@ async function postAppsScript(action, cuit, pin, payload, extraRoot = null) {
       throw suspErr;
     }
     if (json && json.ok === false) {
-      const apiErr = new Error(json.error || 'El servidor devolvió un error al procesar la solicitud.');
-      apiErr.code = json.codigo || json.code || '';
+      const apiErr = new Error(
+        json.mensaje || json.error || 'El servidor devolvió un error al procesar la solicitud.'
+      );
+      apiErr.code = json.errorCode || json.codigo || json.code || '';
+      apiErr.errorCode = json.errorCode || json.codigo || json.code || '';
+      apiErr.recurso = json.recurso || '';
+      apiErr.planActual = json.planActual || '';
+      apiErr.limite = json.limite ?? null;
+      apiErr.mensaje = json.mensaje || json.error || '';
       throw apiErr;
     }
     return json;

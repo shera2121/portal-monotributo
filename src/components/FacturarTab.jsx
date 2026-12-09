@@ -82,6 +82,7 @@ const CONDICIONES_VENTA = [
 
 export default function FacturarTab({
   cliente = null,
+  planInfo = null,
   ventas = [],
   sesionPin = '',
   clientePreseleccionado = null,
@@ -89,9 +90,17 @@ export default function FacturarTab({
   onIrAHistorial,
   onSolicitarFactura,
   onGuardarPdfEstilizado,
+  onAbrirUpgradePlan,
   onToast
 }) {
   const rangoMes = useMemo(() => getRangoMesActual(), []);
+  const planActivo = planInfo || cliente?.planInfo || null;
+  const permitePresupuestos = planActivo?.features?.presupuestosMarca !== false;
+  const permiteDictadoVoz = planActivo?.features?.dictadoVoz !== false;
+  const limiteFacturasMes = planActivo?.limites?.maxFacturasMes ?? null;
+  const facturasMesActual = Number(planActivo?.usoActual?.facturasMes ?? 0);
+  const limiteFacturasAlcanzado =
+    limiteFacturasMes !== null && facturasMesActual >= Number(limiteFacturasMes);
 
   const arcaModo = useMemo(() => {
     const raw = String(cliente?.arcaModo || '').trim().toUpperCase();
@@ -630,6 +639,14 @@ export default function FacturarTab({
       }
     }
 
+    if (limiteFacturasAlcanzado) {
+      onAbrirUpgradePlan?.({
+        motivo: `Alcanzaste el límite mensual de ${limiteFacturasMes} facturas de tu ${planActivo?.nombre || 'Plan Básico'}.`,
+        recursoBloqueado: 'Límite mensual de facturas'
+      });
+      return;
+    }
+
     setErrorModal('');
     setModalConfirmacion(true);
   };
@@ -920,6 +937,17 @@ export default function FacturarTab({
         biometricCredentialId: credentialIdVerificado
       });
 
+      if (res?.errorCode === 'LIMITE_PLAN_ALCANZADO') {
+        setModalConfirmacion(false);
+        onAbrirUpgradePlan?.({
+          motivo:
+            res?.mensaje ||
+            `Alcanzaste el límite mensual de facturas de tu ${planActivo?.nombre || 'plan actual'}.`,
+          recursoBloqueado: 'Límite mensual de facturas'
+        });
+        return;
+      }
+
       setModalConfirmacion(false);
 
       // Si ARCA autorizó la factura con CAE, generar inmediatamente el PDF con el diseño del cliente y respaldar en Drive
@@ -1058,6 +1086,20 @@ export default function FacturarTab({
         setCondicionIvaDescripcion('');
       }
     } catch (err) {
+      if (
+        err?.errorCode === 'LIMITE_PLAN_ALCANZADO' ||
+        /LIMITE_PLAN_ALCANZADO/i.test(String(err?.message || ''))
+      ) {
+        setModalConfirmacion(false);
+        onAbrirUpgradePlan?.({
+          motivo:
+            err?.mensaje ||
+            err?.message ||
+            `Alcanzaste el límite mensual de facturas de tu ${planActivo?.nombre || 'plan actual'}.`,
+          recursoBloqueado: 'Límite mensual de facturas'
+        });
+        return;
+      }
       setErrorModal(err?.message || `No se pudo procesar la ${cbteInfo.etiqueta}.`);
     } finally {
       setEnviando(false);
@@ -1086,7 +1128,16 @@ export default function FacturarTab({
           </button>
           <button
             type="button"
-            onClick={() => setModoSeccion('presupuesto')}
+            onClick={() => {
+              if (!permitePresupuestos) {
+                onAbrirUpgradePlan?.({
+                  motivo: 'Los presupuestos personalizados con tu marca y logo están incluidos en Plan Elite.',
+                  recursoBloqueado: 'Presupuestos con marca'
+                });
+                return;
+              }
+              setModoSeccion('presupuesto');
+            }}
             className={`py-2.5 px-3 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 transition ${
               modoSeccion === 'presupuesto'
                 ? 'bg-ladrillo text-white shadow-sm'
@@ -1095,8 +1146,34 @@ export default function FacturarTab({
           >
             <FileSpreadsheet className="w-4 h-4 shrink-0" />
             <span>Nuevo Presupuesto</span>
+            {!permitePresupuestos && <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" />}
           </button>
         </div>
+
+        {planActivo && (
+          <div className="flex items-center justify-between gap-2 px-1 text-[11px]">
+            <span className="font-bold text-slate-600">
+              {planActivo.nombre || 'Plan Básico'} · Facturas del mes:{' '}
+              <strong className={limiteFacturasAlcanzado ? 'text-red-700' : 'text-petroleo'}>
+                {facturasMesActual} / {limiteFacturasMes === null ? 'Ilimitadas' : limiteFacturasMes}
+              </strong>
+            </span>
+            {limiteFacturasAlcanzado && onAbrirUpgradePlan && (
+              <button
+                type="button"
+                onClick={() =>
+                  onAbrirUpgradePlan({
+                    motivo: `Alcanzaste el límite mensual de ${limiteFacturasMes} facturas de tu ${planActivo?.nombre || 'Plan Básico'}.`,
+                    recursoBloqueado: 'Límite mensual de facturas'
+                  })
+                }
+                className="font-extrabold text-ladrillo underline shrink-0"
+              >
+                Ampliar cupo
+              </button>
+            )}
+          </div>
+        )}
 
         {modoSeccion === 'presupuesto' && (
           <button
@@ -1376,11 +1453,32 @@ export default function FacturarTab({
         )}
 
         {/* DICTADO INTELIGENTE POR VOZ (es-AR) */}
-        <VoiceInputButton
-          titulo="Dictar factura por voz"
-          ejemplo="Ej: Factura C a Consumidor Final por servicios de diseño, 120.000 pesos por transferencia"
-          onResultadoFinal={handleDictadoFactura}
-        />
+        {permiteDictadoVoz ? (
+          <VoiceInputButton
+            titulo="Dictar factura por voz"
+            ejemplo="Ej: Factura C a Consumidor Final por servicios de diseño, 120.000 pesos por transferencia"
+            onResultadoFinal={handleDictadoFactura}
+          />
+        ) : (
+          <button
+            type="button"
+            onClick={() =>
+              onAbrirUpgradePlan?.({
+                motivo: 'El dictado inteligente de facturas por voz está disponible desde Plan Plus.',
+                recursoBloqueado: 'Dictado por voz'
+              })
+            }
+            className="w-full py-2.5 px-3.5 rounded-2xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-600 font-bold text-xs flex items-center justify-between gap-2 transition"
+          >
+            <span className="inline-flex items-center gap-2">
+              <Lock className="w-4 h-4 text-amber-600 shrink-0" />
+              <span>Dictar factura por voz (Plan Plus)</span>
+            </span>
+            <span className="text-[11px] font-extrabold text-petroleo underline shrink-0">
+              Desbloquear
+            </span>
+          </button>
+        )}
 
         {avisoVoz && (
           <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-300 text-xs font-bold text-emerald-900 flex items-start justify-between gap-2">

@@ -3,6 +3,7 @@ import {
   Contact,
   FilePlus2,
   Loader2,
+  Lock,
   Mail,
   MessageCircle,
   Pencil,
@@ -49,11 +50,15 @@ const FORM_INICIAL = {
 
 export default function ClientesTab({
   cliente = null,
+  planInfo = null,
   sesionPin = '',
   onFacturarCliente,
+  onAbrirUpgradePlan,
   onToast
 }) {
   const cuitContribuyente = cleanCUIT(cliente?.CUIT || '');
+  const planActivo = planInfo || cliente?.planInfo || null;
+  const maxClientesAgenda = planActivo?.limites?.maxClientesAgenda ?? null;
   const [agendaRemota, setAgendaRemota] = useState(() =>
     leerAgendaCacheLocal(cuitContribuyente)
   );
@@ -110,6 +115,9 @@ export default function ClientesTab({
     [agendaRemota.clientesFrecuentes, contactosManuales]
   );
 
+  const limiteAgendaAlcanzado =
+    maxClientesAgenda !== null && clientesCombinados.length >= Number(maxClientesAgenda);
+
   const clientesFiltrados = useMemo(() => {
     const q = normalizarTextoSinAcentos(busqueda);
     const qDigitos = String(busqueda || '').replace(/\D/g, '');
@@ -125,6 +133,13 @@ export default function ClientesTab({
   }, [clientesCombinados, busqueda]);
 
   const abrirNuevoContacto = () => {
+    if (limiteAgendaAlcanzado) {
+      onAbrirUpgradePlan?.({
+        motivo: `Alcanzaste el tope de ${maxClientesAgenda} clientes en agenda incluidos en tu ${planActivo?.nombre || 'Plan Básico'}.`,
+        recursoBloqueado: 'Límite de clientes en agenda'
+      });
+      return;
+    }
     setForm(FORM_INICIAL);
     setEditandoExistente(false);
     setEsSoloManual(true);
@@ -282,7 +297,11 @@ export default function ClientesTab({
               onClick={abrirNuevoContacto}
               className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl bg-ladrillo hover:bg-ladrillo-dark text-white font-extrabold text-xs shadow-sm transition active:scale-95"
             >
-              <Plus className="w-4 h-4" />
+              {limiteAgendaAlcanzado ? (
+                <Lock className="w-3.5 h-3.5" />
+              ) : (
+                <Plus className="w-4 h-4" />
+              )}
               <span>Nuevo</span>
             </button>
           </div>
@@ -314,6 +333,11 @@ export default function ClientesTab({
           <span>
             {clientesFiltrados.length}{' '}
             {clientesFiltrados.length === 1 ? 'cliente en agenda' : 'clientes en agenda'}
+            {maxClientesAgenda !== null && (
+              <span className={limiteAgendaAlcanzado ? ' text-red-700 font-extrabold' : ' text-petroleo'}>
+                {' '}· Cupo: {clientesCombinados.length}/{maxClientesAgenda}
+              </span>
+            )}
           </span>
           {sincronizando && (
             <span className="inline-flex items-center gap-1 text-petroleo">

@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   ExternalLink,
   Loader2,
+  Lock,
   MessageCircle,
   Pencil,
   RefreshCw,
@@ -45,11 +46,15 @@ function obtenerAliasInicial(cliente) {
 
 export default function PendientesTab({
   cliente = null,
+  planInfo = null,
   sesionPin = '',
   onPendientesActualizados,
+  onAbrirUpgradePlan,
   onToast
 }) {
   const cuitCliente = cleanCUIT(cliente?.CUIT || '');
+  const permiteReclamoWhatsapp =
+    (planInfo || cliente?.planInfo)?.features?.reclamoWhatsapp !== false;
   const [datos, setDatos] = useState({
     totalACobrar: 0,
     totalAPagar: 0,
@@ -319,17 +324,33 @@ export default function PendientesTab({
             <span>{esCobrar ? 'Marcar Cobrado' : 'Marcar Pagado'}</span>
           </button>
 
-          {esCobrar && (
-            <a
-              href={construirUrlWhatsApp(item)}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs shadow-sm flex items-center justify-center gap-1.5 transition active:scale-[0.98]"
-            >
-              <MessageCircle className="w-4 h-4 shrink-0" />
-              <span>Reclamar por WhatsApp</span>
-            </a>
-          )}
+          {esCobrar &&
+            (permiteReclamoWhatsapp ? (
+              <a
+                href={construirUrlWhatsApp(item)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs shadow-sm flex items-center justify-center gap-1.5 transition active:scale-[0.98]"
+              >
+                <MessageCircle className="w-4 h-4 shrink-0" />
+                <span>Reclamar por WhatsApp</span>
+              </a>
+            ) : (
+              <button
+                type="button"
+                onClick={() =>
+                  onAbrirUpgradePlan?.({
+                    motivo:
+                      'Los reclamos de cobro directos por WhatsApp con tu Alias/CBU están disponibles desde Plan Plus.',
+                    recursoBloqueado: 'Reclamo por WhatsApp'
+                  })
+                }
+                className="py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 font-extrabold text-xs border border-slate-200 flex items-center justify-center gap-1.5 transition"
+              >
+                <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                <span>Reclamar WhatsApp</span>
+              </button>
+            ))}
         </div>
       </article>
     );

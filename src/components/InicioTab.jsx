@@ -12,9 +12,11 @@ import {
   ChevronRight,
   ChevronUp,
   Clock,
+  Crown,
   Download,
   FileBadge2,
   FileDown,
+  Lock,
   PieChart,
   Receipt,
   RefreshCw,
@@ -62,6 +64,7 @@ const REDES_PAGO = ['PagoMisCuentas', 'Red Link', 'Interbanking'];
 
 export default function InicioTab({
   cliente,
+  planInfo = null,
   consentimiento = null,
   calculos,
   alertasArca = [],
@@ -77,8 +80,25 @@ export default function InicioTab({
   onIrADocumentos,
   onIrAHistorial,
   onIrASimulador,
+  onAbrirUpgradePlan,
   onToast
 }) {
+  const planActivo = planInfo || cliente?.planInfo || null;
+  const simuladorPermitido = planActivo?.features?.simulador !== false;
+  const maxFacturasMes = planActivo?.limites?.maxFacturasMes ?? null;
+  const maxGastosMes = planActivo?.limites?.maxGastosMes ?? null;
+  const facturasMesUso = Number(planActivo?.usoActual?.facturasMes ?? 0);
+  const gastosMesUso = Number(planActivo?.usoActual?.gastosMes ?? 0);
+  const handleIrASimuladorSeguro = () => {
+    if (!simuladorPermitido) {
+      onAbrirUpgradePlan?.({
+        motivo: 'El Simulador de Recategorización está disponible desde Plan Plus.',
+        recursoBloqueado: 'Simulador de Monotributo'
+      });
+      return;
+    }
+    onIrASimulador?.();
+  };
   const informeRealRef = useRef(null);
   const [modalVep, setModalVep] = useState(false);
   const [modalConstancia, setModalConstancia] = useState(false);
@@ -416,11 +436,12 @@ export default function InicioTab({
               {onIrASimulador && (
                 <button
                   type="button"
-                  onClick={onIrASimulador}
+                  onClick={handleIrASimuladorSeguro}
                   className="w-full py-2.5 px-3 rounded-xl bg-petroleo-50 hover:bg-petroleo/10 border border-petroleo/20 text-petroleo font-extrabold text-xs inline-flex items-center justify-center gap-1.5 transition active:scale-[0.98]"
                 >
                   <Calculator className="w-4 h-4 text-ladrillo shrink-0" />
                   <span>Simular próxima factura</span>
+                  {!simuladorPermitido && <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" />}
                 </button>
               )}
               {onIrAHistorial && (
@@ -437,6 +458,55 @@ export default function InicioTab({
           )}
         </div>
       </section>
+
+      {/* PLAN ACTIVO Y CONSUMO DEL MES */}
+      {planActivo && (
+        <section className="bg-white rounded-3xl shadow-sm border border-slate-200/80 p-4 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="w-8 h-8 rounded-xl bg-hueso text-petroleo flex items-center justify-center shrink-0">
+                <Crown className="w-4 h-4 text-ladrillo" />
+              </span>
+              <div className="min-w-0">
+                <p className="text-xs font-black text-petroleo truncate">
+                  {planActivo.nombre || 'Plan Básico'}
+                </p>
+                <p className="text-[10px] font-semibold text-slate-500">
+                  Consumo del mes calendario actual
+                </p>
+              </div>
+            </div>
+            {String(planActivo.codigo || '').toUpperCase() !== 'ELITE' && onAbrirUpgradePlan && (
+              <button
+                type="button"
+                onClick={() =>
+                  onAbrirUpgradePlan({
+                    motivo: `Consultá los beneficios de Plan Plus y Plan Elite para ampliar tus topes mensuales y habilitar más herramientas.`,
+                    recursoBloqueado: 'Mejora de plan'
+                  })
+                }
+                className="text-[11px] font-extrabold text-ladrillo bg-ladrillo-50 hover:bg-ladrillo/15 border border-ladrillo/20 px-2.5 py-1 rounded-xl shrink-0 transition"
+              >
+                Mejorar plan
+              </button>
+            )}
+          </div>
+          <div className="grid grid-cols-2 gap-2 text-xs">
+            <div className="rounded-2xl bg-[#F8FAFC] border border-slate-200/80 px-3 py-2">
+              <p className="text-[10px] font-bold uppercase text-slate-500">Facturas del mes</p>
+              <p className="font-black text-petroleo mt-0.5 tabular-nums">
+                {facturasMesUso} / {maxFacturasMes === null ? 'Ilimitadas' : maxFacturasMes}
+              </p>
+            </div>
+            <div className="rounded-2xl bg-[#F8FAFC] border border-slate-200/80 px-3 py-2">
+              <p className="text-[10px] font-bold uppercase text-slate-500">Gastos del mes</p>
+              <p className="font-black text-petroleo mt-0.5 tabular-nums">
+                {gastosMesUso} / {maxGastosMes === null ? 'Ilimitados' : maxGastosMes}
+              </p>
+            </div>
+          </div>
+        </section>
+      )}
 
       {/* 2. PRÓXIMO VENCIMIENTO */}
       <section className="bg-white rounded-3xl shadow-sm border border-slate-200/80 p-4 sm:p-5">
@@ -1110,11 +1180,12 @@ export default function InicioTab({
           {onIrASimulador && (
             <button
               type="button"
-              onClick={onIrASimulador}
+              onClick={handleIrASimuladorSeguro}
               className="w-full py-3 px-4 rounded-2xl bg-petroleo-50 hover:bg-petroleo-100 text-petroleo font-extrabold text-xs border border-petroleo/20 flex items-center justify-center gap-2 transition"
             >
               <Calculator className="w-4 h-4 text-ladrillo" />
               <span>Probar escenarios en el Simulador</span>
+              {!simuladorPermitido && <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" />}
             </button>
           )}
         </section>

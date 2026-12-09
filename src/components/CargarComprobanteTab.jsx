@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertOctagon,
   AlertTriangle,
@@ -12,6 +12,7 @@ import {
   ImagePlus,
   Landmark,
   Loader2,
+  Lock,
   RefreshCw,
   Share2,
   ShieldAlert,
@@ -62,14 +63,25 @@ function normalizarClasificacionIA(valor) {
 }
 
 export default function CargarComprobanteTab({
+  cliente = null,
+  planInfo = null,
   comprasGastos = [],
   modoDemo = false,
   sharedFileNonce = 0,
   onAnalizarComprobante,
   onSubirComprobante,
   onIrAHistorial,
+  onAbrirUpgradePlan,
   onToast
 }) {
+  const listaComprasSegura = Array.isArray(comprasGastos) ? comprasGastos : [];
+  const planActivo = planInfo || cliente?.planInfo || null;
+  const permiteLecturaIa = planActivo?.features?.lecturaIaGastos !== false;
+  const permiteDictadoVoz = planActivo?.features?.dictadoVoz !== false;
+  const limiteGastosMes = planActivo?.limites?.maxGastosMes ?? null;
+  const gastosMesActual = Number(planActivo?.usoActual?.gastosMes ?? 0);
+  const limiteGastosAlcanzado =
+    limiteGastosMes !== null && gastosMesActual >= Number(limiteGastosMes);
   const inputCamaraRef = useRef(null);
   const inputGaleriaRef = useRef(null);
 
@@ -138,9 +150,9 @@ export default function CargarComprobanteTab({
         cuitEmisor,
         numeroComprobante
       },
-      comprasGastos
+      listaComprasSegura
     );
-  }, [esModoConciliacion, archivo, fecha, importeNum, proveedor, cuitEmisor, numeroComprobante, comprasGastos]);
+  }, [esModoConciliacion, archivo, fecha, importeNum, proveedor, cuitEmisor, numeroComprobante, listaComprasSegura]);
 
   const limpiarFormulario = ({ mantenerResultadoConciliacion = false } = {}) => {
     setArchivo(null);
@@ -239,62 +251,80 @@ export default function CargarComprobanteTab({
     if (hayFiscales) setMostrarDetallesIA(true);
   };
 
-  const ejecutarLecturaIA = async (archivoObj) => {
-    if (!onAnalizarComprobante || !archivoObj?.base64) return;
-    setAnalizandoIA(true);
-    setAvisoIA('');
-    setErrorIA('');
-    try {
-      const res = await onAnalizarComprobante({
-        archivoBase64: archivoObj.base64,
-        archivoTipo: archivoObj.tipo || 'image/jpeg',
-        archivoNombre: archivoObj.nombre || 'comprobante.jpg',
-        observacion: observacion.trim()
-      });
-
-      const datos = res?.datos || res?.data || null;
-      if (res?.ok && datos) {
-        aplicarDatosIA(datos);
-        setAvisoIA('✨ Datos leídos con IA — revisá y tocá Enviar');
-      } else {
-        setErrorIA('No se pudieron leer datos automáticamente. Podés enviar igual el archivo o completar los campos.');
+  const ejecutarLecturaIA = useCallback(
+    async (archivoObj) => {
+      if (!permiteLecturaIa) {
+        setAvisoIA(
+          'Carga manual activa: la lectura automática con IA está disponible desde Plan Plus. Completá los datos y tocá Enviar.'
+        );
+        return;
       }
-    } catch {
-      setErrorIA('No se pudo analizar con IA en este momento. Igual podés enviar el comprobante y el estudio lo procesa.');
-    } finally {
-      setAnalizandoIA(false);
-    }
-  };
+      if (!onAnalizarComprobante || !archivoObj?.base64) return;
+      setAnalizandoIA(true);
+      setAvisoIA('');
+      setErrorIA('');
+      try {
+        const res = await onAnalizarComprobante({
+          archivoBase64: archivoObj.base64,
+          archivoTipo: archivoObj.tipo || 'image/jpeg',
+          archivoNombre: archivoObj.nombre || 'comprobante.jpg',
+          observacion: String(observacion || '').trim()
+        });
+
+        const datos = res?.datos || res?.data || null;
+        if (res?.ok && datos) {
+          aplicarDatosIA(datos);
+          setAvisoIA('✨ Datos leídos con IA — revisá y tocá Enviar');
+        } else {
+          setErrorIA('No se pudieron leer datos automáticamente. Podés enviar igual el archivo o completar los campos.');
+        }
+      } catch {
+        setErrorIA('No se pudo analizar con IA en este momento. Igual podés enviar el comprobante y el estudio lo procesa.');
+      } finally {
+        setAnalizandoIA(false);
+      }
+    },
+    [onAnalizarComprobante, observacion, permiteLecturaIa]
+  );
+
+  // Handler unificado (input archivo + Web Share Target) declarado con useCallback antes del useEffect
+  const procesarArchivoSeleccionado = useCallback(
+    async (file) => {
+      if (!file) return;
+      setErrorForm('');
+      setAvisoIA('');
+      setErrorIA('');
+      setResultadoConciliacion(null);
+      setConfirmadoDistinto(false);
+      setProcesandoArchivo(true);
+      try {
+        const proc = await prepararArchivoComprobante(file);
+        setArchivo(proc);
+
+        // Autodetectar extractos bancarios o Mercado Pago por nombre o extensión .csv
+        if (proc.esCsv || PATRON_ARCHIVO_EXTRACTO.test(proc.nombre || '')) {
+          setClasificacion('Resumen Bancario / Mercado Pago');
+          setTipoOperacion('CONCILIACION');
+        }
+
+        if (proc.comprimido) {
+          onToast?.(`Foto optimizada (${formatBytes(proc.tamanoOriginal)} → ${formatBytes(proc.tamanoFinal)}).`);
+        }
+        setProcesandoArchivo(false);
+        // Si lecturaIaGastos es false, permite carga manual sin disparar IA
+        await ejecutarLecturaIA(proc);
+      } catch (err) {
+        setProcesandoArchivo(false);
+        setErrorForm(err?.message || 'No se pudo cargar el archivo.');
+      }
+    },
+    [ejecutarLecturaIA, onToast]
+  );
 
   const handleSeleccionarArchivo = async (e) => {
-    const file = e.target.files?.[0];
+    const file = e?.target?.files?.[0];
     if (!file) return;
-    setErrorForm('');
-    setAvisoIA('');
-    setErrorIA('');
-    setResultadoConciliacion(null);
-    setConfirmadoDistinto(false);
-    setProcesandoArchivo(true);
-    try {
-      const proc = await prepararArchivoComprobante(file);
-      setArchivo(proc);
-
-      // Autodetectar extractos bancarios o Mercado Pago por nombre o extensión .csv
-      if (proc.esCsv || PATRON_ARCHIVO_EXTRACTO.test(proc.nombre || '')) {
-        setClasificacion('Resumen Bancario / Mercado Pago');
-        setTipoOperacion('CONCILIACION');
-      }
-
-      if (proc.comprimido) {
-        onToast(`Foto optimizada (${formatBytes(proc.tamanoOriginal)} → ${formatBytes(proc.tamanoFinal)}).`);
-      }
-      setProcesandoArchivo(false);
-      // Disparo automático de lectura con IA apenas termina de cargarse el archivo
-      await ejecutarLecturaIA(proc);
-    } catch (err) {
-      setProcesandoArchivo(false);
-      setErrorForm(err.message || 'No se pudo cargar el archivo.');
-    }
+    await procesarArchivoSeleccionado(file);
   };
 
   // Consumir archivo compartido desde WhatsApp / Android (Web Share Target API)
@@ -308,7 +338,7 @@ export default function CargarComprobanteTab({
         if (cancelado || !res?.file) return;
         setRecibidoPorShareTarget(true);
         if (res.textoCompartido) {
-          setObservacion((prev) => prev || res.textoCompartido.slice(0, 240));
+          setObservacion((prev) => prev || String(res.textoCompartido).slice(0, 240));
         }
         onToast?.('Comprobante recibido desde WhatsApp. Elegí Pagado o Pendiente de Pago y envialo.');
         procesarArchivoRef.current?.(res.file);
@@ -317,7 +347,7 @@ export default function CargarComprobanteTab({
     return () => {
       cancelado = true;
     };
-  }, [sharedFileNonce]);
+  }, [sharedFileNonce, onToast]);
 
   const handleDictadoComprobante = (transcript) => {
     const parsed = parsearDictadoComprobante(transcript);
@@ -390,13 +420,32 @@ export default function CargarComprobanteTab({
         confirmadoDistinto: fueConfirmadoDistinto
       });
 
+      if (res?.errorCode === 'LIMITE_PLAN_ALCANZADO') {
+        onAbrirUpgradePlan?.({
+          motivo:
+            res?.mensaje ||
+            `Alcanzaste el límite mensual de carga de gastos de tu ${planActivo?.nombre || 'plan actual'}.`,
+          recursoBloqueado: 'Límite mensual de gastos'
+        });
+        return;
+      }
+
       if (res?.resumenConciliacion) {
         setResultadoConciliacion(res.resumenConciliacion);
         limpiarFormulario({ mantenerResultadoConciliacion: true });
       } else {
         limpiarFormulario();
       }
-    } catch {
+    } catch (err) {
+      if (err?.errorCode === 'LIMITE_PLAN_ALCANZADO' || /LIMITE_PLAN_ALCANZADO/i.test(String(err?.message || ''))) {
+        onAbrirUpgradePlan?.({
+          motivo:
+            err?.mensaje ||
+            err?.message ||
+            `Alcanzaste el límite mensual de carga de gastos de tu ${planActivo?.nombre || 'plan actual'}.`,
+          recursoBloqueado: 'Límite mensual de gastos'
+        });
+      }
       // El toast de error ya lo muestra App.jsx
     } finally {
       setEnviando(false);
@@ -406,6 +455,14 @@ export default function CargarComprobanteTab({
   const handleSubmit = async (e) => {
     e.preventDefault();
     setErrorForm('');
+
+    if (limiteGastosAlcanzado && !esModoConciliacion) {
+      onAbrirUpgradePlan?.({
+        motivo: `Alcanzaste el límite mensual de ${limiteGastosMes} gastos de tu ${planActivo?.nombre || 'Plan Básico'}.`,
+        recursoBloqueado: 'Límite mensual de carga de gastos'
+      });
+      return;
+    }
 
     // Solo el archivo es obligatorio: si algún campo queda vacío, el servidor aplica respaldo IA
     if (!archivo) {
@@ -562,7 +619,23 @@ export default function CargarComprobanteTab({
       <section className="bg-white rounded-3xl shadow-sm border border-slate-200/80 p-4 sm:p-5 space-y-5">
         <div className="flex items-start justify-between gap-2">
           <div>
-            <h2 className="text-lg font-black text-petroleo leading-tight">Cargar Comprobante</h2>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-lg font-black text-petroleo leading-tight">Cargar Comprobante</h2>
+              {planActivo && (
+                <span
+                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-extrabold border ${
+                    limiteGastosAlcanzado
+                      ? 'bg-red-100 text-red-800 border-red-200'
+                      : 'bg-slate-100 text-petroleo border-slate-200'
+                  }`}
+                >
+                  Gastos mes:{' '}
+                  {limiteGastosMes !== null
+                    ? `${gastosMesActual}/${limiteGastosMes}`
+                    : `${gastosMesActual} (Ilimitado)`}
+                </span>
+              )}
+            </div>
             <p className="text-xs text-slate-500 mt-0.5">
               Subí tickets, facturas o extractos bancarios/MP (.pdf, .csv o foto).
             </p>
@@ -580,6 +653,30 @@ export default function CargarComprobanteTab({
             </button>
           )}
         </div>
+
+        {!permiteLecturaIa && (
+          <button
+            type="button"
+            onClick={() =>
+              onAbrirUpgradePlan?.({
+                motivo:
+                  'La lectura automática de tickets y facturas con IA está incluida en Plan Plus y Plan Elite. Igual podés cargar el archivo y completar los datos manualmente.',
+                recursoBloqueado: 'Lectura automática con IA'
+              })
+            }
+            className="w-full text-left p-3 rounded-2xl bg-slate-50 hover:bg-hueso/60 border border-slate-200 text-xs text-slate-700 flex items-center justify-between gap-2 transition"
+          >
+            <span className="inline-flex items-center gap-2 min-w-0">
+              <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+              <span className="truncate">
+                Lectura automática con IA (Plan Plus) — <strong>Carga manual habilitada</strong>
+              </span>
+            </span>
+            <span className="text-[11px] font-extrabold text-ladrillo shrink-0 underline">
+              Mejorar
+            </span>
+          </button>
+        )}
 
         {recibidoPorShareTarget && (
           <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-300 text-xs font-bold text-emerald-900 flex items-start gap-2">
@@ -821,11 +918,30 @@ export default function CargarComprobanteTab({
           {/* 2. DICTADO RÁPIDO POR VOZ (SE OCULTA SI ESTÁ EN MODO CONCILIACIÓN PARA SIMPLIFICAR) */}
           {!esModoConciliacion && (
             <div className="space-y-2">
-              <VoiceInputButton
-                titulo="Dictar datos del ticket por voz"
-                ejemplo="Ej: Gasto de EDESA, 45.800 pesos, hoy, factura 0012-00458912"
-                onResultadoFinal={handleDictadoComprobante}
-              />
+              {permiteDictadoVoz ? (
+                <VoiceInputButton
+                  titulo="Dictar datos del ticket por voz"
+                  ejemplo="Ej: Gasto de EDESA, 45.800 pesos, hoy, factura 0012-00458912"
+                  onResultadoFinal={handleDictadoComprobante}
+                />
+              ) : (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onAbrirUpgradePlan?.({
+                      motivo: 'El dictado rápido por voz está disponible en Plan Plus y Plan Elite.',
+                      recursoBloqueado: 'Dictado por voz'
+                    })
+                  }
+                  className="w-full py-3 px-4 rounded-2xl border border-dashed border-slate-300 bg-slate-50 hover:bg-hueso/60 text-slate-600 text-xs font-extrabold flex items-center justify-between gap-2 transition"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <Lock className="w-4 h-4 text-amber-600 shrink-0" />
+                    <span>Dictar datos del ticket por voz (Plan Plus)</span>
+                  </span>
+                  <span className="text-[11px] text-ladrillo underline">Ver planes</span>
+                </button>
+              )}
               {avisoVoz && (
                 <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-300 text-xs font-bold text-emerald-900 flex items-start gap-2">
                   <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />

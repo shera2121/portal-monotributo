@@ -44,6 +44,7 @@ import AdminPanel from './components/AdminPanel.jsx';
 import CargarComprobanteTab from './components/CargarComprobanteTab.jsx';
 import ClientesTab from './components/ClientesTab.jsx';
 import ConsentimientoGate from './components/ConsentimientoGate.jsx';
+import ErrorBoundary from './components/ErrorBoundary.jsx';
 import FacturarTab from './components/FacturarTab.jsx';
 import HistorialTab from './components/HistorialTab.jsx';
 import InicioTab from './components/InicioTab.jsx';
@@ -52,6 +53,7 @@ import LoadingOverlay from './components/LoadingOverlay.jsx';
 import LoginScreen from './components/LoginScreen.jsx';
 import PendientesTab from './components/PendientesTab.jsx';
 import SimuladorTab from './components/SimuladorTab.jsx';
+import UpgradePlanModal from './components/UpgradePlanModal.jsx';
 import { normalizarTelefonoWhatsAppAR } from './utils/agendaClientes.js';
 import { hayArchivoCompartidoPendiente } from './utils/shareTargetStore.js';
 import PrivacyPolicyModal, {
@@ -202,6 +204,18 @@ function ClientPortalApp() {
   // Política de Privacidad y Términos (Ley 25.326) y Modal Legal / Perfil
   const [modalPrivacidad, setModalPrivacidad] = useState(false);
   const [modalLegalPerfil, setModalLegalPerfil] = useState(false);
+  const [upgradeModal, setUpgradeModal] = useState({
+    abierto: false,
+    motivo: '',
+    recursoBloqueado: ''
+  });
+  const abrirUpgradePlan = ({ motivo = '', recursoBloqueado = '' } = {}) => {
+    setUpgradeModal({
+      abierto: true,
+      motivo,
+      recursoBloqueado
+    });
+  };
   const [privacidadAceptada, setPrivacidadAceptada] = useState(() => {
     const saved = leerJsonSeguro(PRIVACY_CONSENT_STORAGE_KEY, null);
     return Boolean(saved?.accepted && saved?.version === PRIVACY_POLICY_VERSION);
@@ -1089,10 +1103,12 @@ function ClientPortalApp() {
                 </div>
               )}
 
+            <ErrorBoundary resetKey={`${clienteActual.CUIT}-${tabActiva}`}>
             {tabActiva === 'inicio' && (
               <InicioTab
                 key={clienteActual.CUIT}
                 cliente={clienteActual}
+                planInfo={clienteActual?.planInfo || null}
                 consentimiento={consentimientoActual}
                 calculos={calculosReales}
                 alertasArca={portalData?.alertasArca || []}
@@ -1124,9 +1140,17 @@ function ClientPortalApp() {
                   window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
                 onIrASimulador={() => {
+                  if (clienteActual?.planInfo?.features?.simulador === false) {
+                    abrirUpgradePlan({
+                      motivo: 'El Simulador de Recategorización está disponible desde Plan Plus.',
+                      recursoBloqueado: 'Simulador de Monotributo'
+                    });
+                    return;
+                  }
                   setTabActiva('simulador');
                   window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
+                onAbrirUpgradePlan={abrirUpgradePlan}
                 onToast={mostrarToast}
               />
             )}
@@ -1135,6 +1159,7 @@ function ClientPortalApp() {
               <FacturarTab
                 key={clienteActual.CUIT}
                 cliente={clienteActual}
+                planInfo={clienteActual?.planInfo || null}
                 ventas={portalData?.ventas || []}
                 sesionPin={sesion?.pin || ''}
                 clientePreseleccionado={clienteParaFacturar}
@@ -1153,6 +1178,7 @@ function ClientPortalApp() {
                     ...pdfPayload
                   })
                 }
+                onAbrirUpgradePlan={abrirUpgradePlan}
                 onToast={mostrarToast}
               />
             )}
@@ -1160,11 +1186,13 @@ function ClientPortalApp() {
             {tabActiva === 'cargar' && (
               <CargarComprobanteTab
                 key={clienteActual.CUIT}
+                cliente={clienteActual}
+                planInfo={clienteActual?.planInfo || null}
                 comprasGastos={portalData?.comprasGastos || []}
                 modoDemo={modoDemo}
                 sharedFileNonce={sharedFileNonce}
                 onAnalizarComprobante={(payload) =>
-                  analyzeReceipt({ cuit: sesion.cuit, pin: sesion.pin, payload })
+                  analyzeReceipt({ cuit: sesion?.cuit || clienteActual.CUIT, pin: sesion?.pin || '', payload })
                 }
                 onSubirComprobante={handleSubirComprobante}
                 onIrAHistorial={() => {
@@ -1172,6 +1200,7 @@ function ClientPortalApp() {
                   setSolapaHistorialNonce((n) => n + 1);
                   setTabActiva('historial');
                 }}
+                onAbrirUpgradePlan={abrirUpgradePlan}
                 onToast={mostrarToast}
               />
             )}
@@ -1180,12 +1209,14 @@ function ClientPortalApp() {
               <PendientesTab
                 key={clienteActual.CUIT}
                 cliente={clienteActual}
+                planInfo={clienteActual?.planInfo || null}
                 sesionPin={sesion?.pin || ''}
                 onPendientesActualizados={(res) => {
                   if (Array.isArray(res?.pendientes)) {
                     setCantidadPendientes(res.pendientes.length);
                   }
                 }}
+                onAbrirUpgradePlan={abrirUpgradePlan}
                 onToast={mostrarToast}
               />
             )}
@@ -1194,12 +1225,14 @@ function ClientPortalApp() {
               <ClientesTab
                 key={clienteActual.CUIT}
                 cliente={clienteActual}
+                planInfo={clienteActual?.planInfo || null}
                 sesionPin={sesion?.pin || ''}
                 onFacturarCliente={(contacto) => {
                   setClienteParaFacturar(contacto);
                   setTabActiva('facturar');
                   window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
+                onAbrirUpgradePlan={abrirUpgradePlan}
                 onToast={mostrarToast}
               />
             )}
@@ -1222,6 +1255,7 @@ function ClientPortalApp() {
             {tabActiva === 'simulador' && (
               <SimuladorTab key={clienteActual.CUIT} cliente={clienteActual} />
             )}
+            </ErrorBoundary>
 
             {/* PIE LEGAL, CONSULTA AL ESTUDIO Y ACCESO BIOMÉTRICO EN APP LOGUEADA */}
             <footer className="mt-6 pt-4 border-t border-slate-200/80 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
@@ -1412,6 +1446,16 @@ function ClientPortalApp() {
           </div>
         </div>
       )}
+      {/* MODAL MEJORA DE PLAN (BASICO / PLUS / ELITE) */}
+      <UpgradePlanModal
+        abierto={upgradeModal.abierto}
+        motivo={upgradeModal.motivo}
+        recursoBloqueado={upgradeModal.recursoBloqueado}
+        planActual={clienteActual?.planInfo || null}
+        cliente={clienteActual}
+        onCerrar={() => setUpgradeModal({ abierto: false, motivo: '', recursoBloqueado: '' })}
+      />
+
       {/* MODAL POLÍTICA DE PRIVACIDAD Y TÉRMINOS DE USO (LEY 25.326) */}
       <PrivacyPolicyModal
         abierto={modalPrivacidad}
