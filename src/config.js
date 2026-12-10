@@ -33,7 +33,7 @@ export const USE_MOCK_DATA =
  */
 export const APPS_SCRIPT_URL =
   envAppsScriptUrl ||
-  'https://script.google.com/macros/s/AKfycbxsIZPA3SDAx9DtrXbS6Exfve7irSjNRDTGEeFIjFHhSv1gNWzfPXi_yqGZMtNMwIVQ/exec';
+  'https://script.google.com/macros/s/AKfycbwLNkOG4xhx9Ro33dcG3XdisBOVwwjTUyfqcaPVeXhKL1Gfnv3mgJGSzN2lCZk8cCfiYg/exec';
 
 /**
  * 2B. URL DEL PUENTE ARCA EN VERCEL (Padrón RG 5616 y Facturación Electrónica)
