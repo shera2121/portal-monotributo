@@ -14,7 +14,12 @@ import {
 } from 'lucide-react';
 import { ESTUDIO_INFO } from './config.js';
 import {
+  DEMO_RESERVED_CREDENTIALS,
+  DEMO_SIMULATED_ACTION_MESSAGE,
+  activarSesionDemoSessionStorage,
   analyzeReceipt,
+  desactivarSesionDemoSessionStorage,
+  esCredencialDemoReservada,
   estaEnModoDemo,
   getAdminDirectory,
   getPortalData,
@@ -32,6 +37,7 @@ import {
   savePushSubscription,
   uploadReceipt
 } from './services/api.js';
+import { leerSesionDemoSessionStorage } from './lib/demoMockData.ts';
 import { normalizarConsentimientoBackend } from './utils/consentimiento.js';
 import { calcularEstadoMonotributo, cleanCUIT, formatCUIT } from './utils/fiscalCalculations.js';
 import {
@@ -155,6 +161,8 @@ function ClientPortalApp() {
   );
 
   const [sesion, setSesion] = useState(() => {
+    const demoGuardada = leerSesionDemoSessionStorage();
+    if (demoGuardada?.isDemo) return demoGuardada;
     const guardada = leerJsonSeguro(SESSION_KEY, null);
     if (tieneCredencialesValidas(guardada)) return guardada;
     if (guardada) eliminarStorageSeguro(SESSION_KEY);
@@ -163,6 +171,8 @@ function ClientPortalApp() {
   const [portalData, setPortalData] = useState(null);
   const [verificandoSesionInicial, setVerificandoSesionInicial] = useState(() => {
     if (debeVerificarLinkFirmado) return true;
+    const demoGuardada = leerSesionDemoSessionStorage();
+    if (demoGuardada?.isDemo) return true;
     const tieneBiometriaActiva = Boolean(obtenerPerfilBiometrico());
     const guardada = leerJsonSeguro(SESSION_KEY, null);
     return !tieneBiometriaActiva && tieneCredencialesValidas(guardada);
@@ -362,14 +372,27 @@ function ClientPortalApp() {
         throw new Error('No se pudieron validar las credenciales del contribuyente.');
       }
 
+      const esDemoSesion = Boolean(
+        credenciales?.isDemo ||
+          data?.isDemo ||
+          esCredencialDemoReservada(cuitRespuesta, pinRespuesta) ||
+          modoDemo
+      );
+
       setSuspensionInfo(null);
       setPortalData(data);
       const nuevaSesion = {
         cuit: cuitRespuesta,
-        pin: pinRespuesta
+        pin: pinRespuesta,
+        ...(esDemoSesion ? { isDemo: true } : {})
       };
       setSesion(nuevaSesion);
-      guardarJsonSeguro(SESSION_KEY, nuevaSesion);
+      if (esDemoSesion) {
+        activarSesionDemoSessionStorage();
+        eliminarStorageSeguro(SESSION_KEY);
+      } else {
+        guardarJsonSeguro(SESSION_KEY, { cuit: cuitRespuesta, pin: pinRespuesta });
+      }
       return true;
     } catch (err) {
       if (epochPeticion !== sesionEpochRef.current) {
@@ -510,6 +533,15 @@ function ClientPortalApp() {
   }, [sesion, Boolean(portalData), modoDemo]);
 
   const clienteActual = portalData?.cliente || null;
+  const esSesionDemo = Boolean(sesion?.isDemo || portalData?.isDemo || modoDemo);
+
+  const handleIngresarModoDemo = async () => {
+    await cargarDatosCliente({
+      cuit: DEMO_RESERVED_CREDENTIALS.cuit,
+      pin: DEMO_RESERVED_CREDENTIALS.pin,
+      isDemo: true
+    });
+  };
   const urlConsultarEstudio = useMemo(() => {
     if (!clienteActual) return '';
     const telEstudio = normalizarTelefonoWhatsAppAR(
@@ -680,6 +712,7 @@ function ClientPortalApp() {
     peticionPortalEnCursoRef.current = null;
     peticionCuitEnCursoRef.current = '';
     verificacionInicialPromesa = null;
+    desactivarSesionDemoSessionStorage();
     limpiarCacheDemoResidual();
     eliminarStorageSeguro(SESSION_KEY);
     setSesion(null);
@@ -733,7 +766,11 @@ function ClientPortalApp() {
       } else {
         await cargarDatosCliente(sesion, { silencioso: true });
       }
-      mostrarToast(`Solicitud de VEP (${payload.impuesto}) enviada al estudio.`);
+      mostrarToast(
+        esSesionDemo
+          ? DEMO_SIMULATED_ACTION_MESSAGE
+          : `Solicitud de VEP (${payload.impuesto}) enviada al estudio.`
+      );
     } catch (err) {
       if (err?.suspension?.suspendido === true) {
         expulsarPorSuspension(err.suspension, sesion?.cuit);
@@ -754,7 +791,11 @@ function ClientPortalApp() {
       } else {
         await cargarDatosCliente(sesion, { silencioso: true });
       }
-      mostrarToast('Pedido de constancia actualizada enviado al estudio.');
+      mostrarToast(
+        esSesionDemo
+          ? DEMO_SIMULATED_ACTION_MESSAGE
+          : 'Pedido de constancia actualizada enviado al estudio.'
+      );
     } catch (err) {
       if (err?.suspension?.suspendido === true) {
         expulsarPorSuspension(err.suspension, sesion?.cuit);
@@ -807,7 +848,9 @@ function ClientPortalApp() {
       const nroEmitido = res?.nroFormateado || res?.ncFormateada || '';
       const fueEmitida =
         Boolean(res?.cae) || String(res?.estado || '').toUpperCase().includes('EMITIDA');
-      if (fueEmitida) {
+      if (esSesionDemo) {
+        mostrarToast(DEMO_SIMULATED_ACTION_MESSAGE);
+      } else if (fueEmitida) {
         mostrarToast(
           `${payload.tipoComprobante}${nroEmitido ? ` N° ${nroEmitido}` : ''} emitida en ARCA${res?.cae ? ` (CAE: ${res.cae})` : ''}.`
         );
@@ -838,7 +881,10 @@ function ClientPortalApp() {
       } else {
         await cargarDatosCliente(sesion, { silencioso: true });
       }
-      if (res?.resumenConciliacion) {
+      if (esSesionDemo) {
+        mostrarToast(DEMO_SIMULATED_ACTION_MESSAGE);
+        if (!res?.resumenConciliacion) setTabActiva('historial');
+      } else if (res?.resumenConciliacion) {
         mostrarToast(res.mensaje || 'Extracto procesado y conciliado con éxito.');
       } else {
         mostrarToast(res?.mensaje || 'Comprobante enviado al estudio. Quedó “En revisión”.');
@@ -947,6 +993,7 @@ function ClientPortalApp() {
       ) : !clienteActual ? (
         <LoginScreen
           onLogin={(creds) => cargarDatosCliente(creds)}
+          onIngresarModoDemo={handleIngresarModoDemo}
           cargando={cargando}
           errorExterno={errorLogin}
           suspensionInfo={suspensionInfo}
@@ -981,8 +1028,24 @@ function ClientPortalApp() {
               (activandoBiometria ? 'Activando acceso biométrico...' : 'Procesando...')
             }
           />
+          {/* BANNER SUPERIOR FIJO MODO DEMO */}
+          {esSesionDemo && (
+            <div className="sticky top-0 z-40 bg-amber-400 text-slate-950 border-b border-amber-500 shadow-sm">
+              <div className="max-w-xl mx-auto px-4 py-1.5 flex items-center justify-between gap-2 text-xs font-black">
+                <span className="truncate tracking-wide">MODO DEMO · VISTA PREVIA</span>
+                <button
+                  type="button"
+                  onClick={handleCerrarSesion}
+                  className="px-2.5 py-1 rounded-lg bg-slate-950 text-white hover:bg-slate-800 text-[11px] font-extrabold shrink-0 transition"
+                >
+                  Salir
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* BARRA SUPERIOR FIJA (CENTRADA PARA MÓVIL Y PROLIJA EN PC) */}
-          <header className="sticky top-0 z-30 bg-petroleo text-white border-b-4 border-ladrillo shadow-md">
+          <header className={`sticky ${esSesionDemo ? 'top-[37px]' : 'top-0'} z-30 bg-petroleo text-white border-b-4 border-ladrillo shadow-md`}>
             <div className="max-w-xl mx-auto px-4 py-3 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2.5 min-w-0">
                 <div className="w-10 h-10 rounded-full bg-white p-0.5 flex items-center justify-center shadow-sm ring-2 ring-white/25 shrink-0 overflow-hidden">
@@ -997,7 +1060,7 @@ function ClientPortalApp() {
                     <h1 className="text-sm font-black tracking-tight truncate">
                       {ESTUDIO_INFO.nombreCorto}
                     </h1>
-                    {modoDemo && (
+                    {esSesionDemo && (
                       <span className="text-[9px] font-black uppercase bg-hueso text-petroleo px-1.5 py-0.5 rounded-md">
                         Demo
                       </span>
@@ -1010,7 +1073,7 @@ function ClientPortalApp() {
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">
-                {modoDemo && (
+                {esSesionDemo && (
                   <button
                     type="button"
                     onClick={() => {
@@ -1189,7 +1252,7 @@ function ClientPortalApp() {
                 cliente={clienteActual}
                 planInfo={clienteActual?.planInfo || null}
                 comprasGastos={portalData?.comprasGastos || []}
-                modoDemo={modoDemo}
+                modoDemo={esSesionDemo}
                 sharedFileNonce={sharedFileNonce}
                 onAnalizarComprobante={(payload) =>
                   analyzeReceipt({ cuit: sesion?.cuit || clienteActual.CUIT, pin: sesion?.pin || '', payload })

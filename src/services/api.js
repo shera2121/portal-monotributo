@@ -23,6 +23,17 @@
 import { APPS_SCRIPT_URL, PUENTE_ARCA_URL, USE_MOCK_DATA, DEMO_CREDENTIALS } from '../config.js';
 import { crearDatosDemoIniciales } from '../data/mockData.js';
 import {
+  DEMO_RESERVED_CREDENTIALS,
+  DEMO_SIMULATED_ACTION_MESSAGE,
+  activarSesionDemoSessionStorage,
+  crearDatosDemoCategoriaC,
+  desactivarSesionDemoSessionStorage,
+  esCredencialDemoReservada,
+  estaEnSesionDemoActiva,
+  guardarDbDemoSessionStorage,
+  leerDbDemoSessionStorage
+} from '../lib/demoMockData.ts';
+import {
   cleanCUIT,
   normalizarCliente,
   normalizarTextoSinAcentos,
@@ -122,6 +133,9 @@ export function guardarAppsScriptUrl(url) {
 }
 
 export function estaEnModoDemo() {
+  if (estaEnSesionDemoActiva()) {
+    return true;
+  }
   // Si el usuario configuró explícitamente una URL en runtime y USE_MOCK_DATA es false -> real.
   // Si USE_MOCK_DATA es true -> demo (salvo override guardado en localStorage para pruebas locales).
   const override = leerStorageSeguro('gr_force_real_mode', '');
@@ -131,7 +145,23 @@ export function estaEnModoDemo() {
   return USE_MOCK_DATA;
 }
 
+export {
+  DEMO_RESERVED_CREDENTIALS,
+  DEMO_SIMULATED_ACTION_MESSAGE,
+  esCredencialDemoReservada,
+  estaEnSesionDemoActiva,
+  activarSesionDemoSessionStorage,
+  desactivarSesionDemoSessionStorage
+};
+
 function obtenerDbDemo() {
+  if (estaEnSesionDemoActiva()) {
+    const enSession = leerDbDemoSessionStorage();
+    if (enSession && enSession.cliente) return enSession;
+    const inicialCatC = crearDatosDemoCategoriaC();
+    guardarDbDemoSessionStorage(inicialCatC);
+    return inicialCatC;
+  }
   const existente = leerJsonSeguro(DEMO_DB_KEY, null);
   if (existente && existente.cliente) return existente;
   const inicial = crearDatosDemoIniciales();
@@ -140,10 +170,19 @@ function obtenerDbDemo() {
 }
 
 function guardarDbDemo(db) {
+  if (estaEnSesionDemoActiva()) {
+    guardarDbDemoSessionStorage(db);
+    return;
+  }
   guardarJsonSeguro(DEMO_DB_KEY, db);
 }
 
 export function resetearDatosDemo() {
+  if (estaEnSesionDemoActiva()) {
+    const inicialCatC = crearDatosDemoCategoriaC();
+    guardarDbDemoSessionStorage(inicialCatC);
+    return inicialCatC;
+  }
   const inicial = crearDatosDemoIniciales();
   guardarJsonSeguro(DEMO_DB_KEY, inicial);
   return inicial;
@@ -747,17 +786,27 @@ export async function getPortalData({ cuit, pin, urlParams = null, urlManual = n
     }
   }
 
-  // MODO DEMO (solo cuando USE_MOCK_DATA está habilitado explícitamente; nunca como fallback)
-  if (estaEnModoDemo()) {
-    await esperar(320);
+  if (esLinkFirmado && !USE_MOCK_DATA) {
+    desactivarSesionDemoSessionStorage();
+  }
+
+  const esCredDemoReservada = !esLinkFirmado && esCredencialDemoReservada(cuitLimpio, pinLimpio);
+
+  // MODO DEMO (por usuario demo reservado 20000000000/0000 en sessionStorage o USE_MOCK_DATA)
+  if (esCredDemoReservada || estaEnModoDemo()) {
+    await esperar(240);
+    if (esCredDemoReservada) {
+      activarSesionDemoSessionStorage();
+    }
     const db = obtenerDbDemo();
 
     const esDemoValido =
-      cuitLimpio === DEMO_CREDENTIALS.cuit && pinLimpio === DEMO_CREDENTIALS.pin;
+      esCredDemoReservada ||
+      (cuitLimpio === DEMO_CREDENTIALS.cuit && pinLimpio === DEMO_CREDENTIALS.pin);
 
     if (!esDemoValido) {
       throw new Error(
-        `Credenciales inválidas. En modo demo ingresá CUIT ${DEMO_CREDENTIALS.cuitFormateado} y PIN ${DEMO_CREDENTIALS.pin}.`
+        `Credenciales inválidas. En modo demo ingresá CUIT ${DEMO_RESERVED_CREDENTIALS.cuitFormateado} y PIN ${DEMO_RESERVED_CREDENTIALS.pin}.`
       );
     }
 
@@ -771,6 +820,7 @@ export async function getPortalData({ cuit, pin, urlParams = null, urlManual = n
       consentimiento: normalizarConsentimientoBackend(db.consentimiento || null),
       solicitudesTramites: normalizarSolicitudesDocumentos(db, db.cliente?.CUIT || cuitLimpio),
       novedades: normalizarNovedades(db.novedades),
+      isDemo: true,
       _demo: true
     };
   }
@@ -837,6 +887,16 @@ export async function getPortalData({ cuit, pin, urlParams = null, urlManual = n
  * Se envía con text/plain;charset=utf-8 para evitar bloqueo CORS preflight de Google Apps Script.
  */
 async function postAppsScript(action, cuit, pin, payload, extraRoot = null) {
+  if (estaEnModoDemo()) {
+    await esperar(220);
+    return {
+      ok: true,
+      demo: true,
+      isDemo: true,
+      mensaje: DEMO_SIMULATED_ACTION_MESSAGE
+    };
+  }
+
   const urlBase = obtenerAppsScriptUrl();
   if (!urlBase || !urlBase.startsWith('https://script.google.com/')) {
     throw new Error('Falta configurar la URL de Google Apps Script en src/config.js.');
@@ -928,6 +988,9 @@ export async function analyzeReceipt({ cuit, pin, payload }) {
       const periodo = getHoyISO().slice(0, 7);
       return {
         ok: true,
+        demo: true,
+        isDemo: true,
+        mensaje: DEMO_SIMULATED_ACTION_MESSAGE,
         datos: {
           clasificacion: 'Resumen Bancario / Mercado Pago',
           tipoOperacion: 'CONCILIACION',
@@ -936,13 +999,16 @@ export async function analyzeReceipt({ cuit, pin, payload }) {
           periodo,
           cantidadMovimientos: 34,
           fecha: getHoyISO(),
-          observacion: `Período ${periodo} — 34 movimientos detectados`
+          observacion: `Período ${periodo} — 34 movimientos detectados (Demo)`
         }
       };
     }
 
     return {
       ok: true,
+      demo: true,
+      isDemo: true,
+      mensaje: DEMO_SIMULATED_ACTION_MESSAGE,
       datos: {
         clasificacion: 'Gasto operativo',
         tipoComprobante: 'Factura A',
@@ -957,7 +1023,7 @@ export async function analyzeReceipt({ cuit, pin, payload }) {
         iva21: 13650,
         iva105: 0,
         otrosTributos: 0,
-        observacion: 'Servicio de internet fibra óptica y telefonía (lectura demo IA)'
+        observacion: 'Servicio de internet fibra óptica y telefonía (lectura demo simulada)'
       }
     };
   }
@@ -1017,15 +1083,21 @@ export async function uploadReceipt({ cuit, pin, payload }) {
     if (!esConciliacion && nuevo.importe > 0) {
       db.cliente.Total_Compras_Gastos = (Number(db.cliente.Total_Compras_Gastos) || 0) + nuevo.importe;
       db.resumen12Meses.comprasGastosAcumulados = db.cliente.Total_Compras_Gastos;
+      if (db.cliente?.planInfo?.usoActual) {
+        db.cliente.planInfo.usoActual.gastosMes =
+          (Number(db.cliente.planInfo.usoActual.gastosMes) || 0) + 1;
+      }
     }
     guardarDbDemo(db);
 
     if (esConciliacion) {
       return {
         ok: true,
+        demo: true,
+        isDemo: true,
         item: nuevo,
         portalData: db,
-        mensaje: 'Extracto conciliado correctamente.',
+        mensaje: DEMO_SIMULATED_ACTION_MESSAGE,
         resumenConciliacion: {
           entidad: nuevo.proveedor || 'Mercado Pago',
           periodo: nuevo.periodo,
@@ -1041,9 +1113,11 @@ export async function uploadReceipt({ cuit, pin, payload }) {
 
     return {
       ok: true,
+      demo: true,
+      isDemo: true,
       item: nuevo,
       portalData: db,
-      mensaje: 'Comprobante enviado al estudio. Quedó “En revisión”.'
+      mensaje: DEMO_SIMULATED_ACTION_MESSAGE
     };
   }
 
@@ -1081,6 +1155,22 @@ export async function consultarReceptorArca(cuitRaw, { signal } = {}) {
       ok: false,
       fallbackManual: true,
       error: 'Ingresá un CUIT de 11 dígitos para consultar el padrón.'
+    };
+  }
+
+  if (estaEnModoDemo()) {
+    await esperar(180);
+    return {
+      ok: true,
+      demo: true,
+      isDemo: true,
+      cuit: cuitLimpio,
+      razonSocial: 'Comercio Demo del Norte S.R.L.',
+      domicilio: 'Av. Belgrano 450, Salta',
+      condicionIvaReceptorId: 1,
+      condicionIvaDescripcion: 'IVA Responsable Inscripto',
+      fallbackManual: false,
+      error: ''
     };
   }
 
@@ -1236,8 +1326,20 @@ export async function requestInvoice({ cuit, pin, payload }) {
     };
 
     db.ventas = [nueva, ...(db.ventas || [])];
+    if (db.cliente?.planInfo?.usoActual) {
+      db.cliente.planInfo.usoActual.facturasMes =
+        (Number(db.cliente.planInfo.usoActual.facturasMes) || 0) + 1;
+    }
     guardarDbDemo(db);
-    return { ok: true, item: nueva, portalData: db };
+    return {
+      ok: true,
+      demo: true,
+      isDemo: true,
+      modo: 'COLA_ESTUDIO',
+      item: nueva,
+      portalData: db,
+      mensaje: DEMO_SIMULATED_ACTION_MESSAGE
+    };
   }
 
   const docDigitos = String(payload.receptorDocumento || payload.docNro || '').replace(/\D/g, '');
@@ -1335,7 +1437,14 @@ export async function requestVep({ cuit, pin, payload }) {
       ...(db.alertasArca || [])
     ];
     guardarDbDemo(db);
-    return { ok: true, item: solicitud, portalData: db };
+    return {
+      ok: true,
+      demo: true,
+      isDemo: true,
+      item: solicitud,
+      portalData: db,
+      mensaje: DEMO_SIMULATED_ACTION_MESSAGE
+    };
   }
 
   return postAppsScript('requestVep', cuit, pin, payload);
@@ -1369,7 +1478,14 @@ export async function requestConstancia({ cuit, pin, payload = {} }) {
       ...(db.alertasArca || [])
     ];
     guardarDbDemo(db);
-    return { ok: true, item: solicitud, portalData: db };
+    return {
+      ok: true,
+      demo: true,
+      isDemo: true,
+      item: solicitud,
+      portalData: db,
+      mensaje: DEMO_SIMULATED_ACTION_MESSAGE
+    };
   }
 
   return postAppsScript('requestConstancia', cuit, pin, payload);
@@ -1388,7 +1504,7 @@ export async function savePushSubscription({ cuit, pin, payload }) {
 
   if (estaEnModoDemo()) {
     await esperar(300);
-    return { ok: true, demo: true, mensaje: 'Notificaciones activadas en modo demo.' };
+    return { ok: true, demo: true, isDemo: true, mensaje: DEMO_SIMULATED_ACTION_MESSAGE };
   }
 
   return postAppsScript('savePushSubscription', cuitLimpio, pin, {
@@ -1425,7 +1541,7 @@ export async function guardarPdfFacturaEstilizada({
 
   if (estaEnModoDemo()) {
     await esperar(300);
-    return { ok: true, demo: true, fileName, mensaje: 'PDF estilizado respaldado en modo demo.' };
+    return { ok: true, demo: true, isDemo: true, fileName, mensaje: DEMO_SIMULATED_ACTION_MESSAGE };
   }
 
   return postAppsScript('guardarPdfFacturaEstilizada', cuitLimpio, pin, {
@@ -1782,7 +1898,15 @@ export async function registrarCancelacionComprobante({
       })
       .filter((item) => Number(item.saldoPendiente || 0) > 0.009);
     guardarDbDemo(db);
-    return { ok: true, fila: filaNum, nuevoImporteCancelado: montoNum, fechaCancelacion: fechaFinal };
+    return {
+      ok: true,
+      demo: true,
+      isDemo: true,
+      fila: filaNum,
+      nuevoImporteCancelado: montoNum,
+      fechaCancelacion: fechaFinal,
+      mensaje: DEMO_SIMULATED_ACTION_MESSAGE
+    };
   }
 
   const params = {

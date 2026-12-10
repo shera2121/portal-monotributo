@@ -143,7 +143,7 @@ export default function PendientesTab({
     setGuardandoCancelacion(true);
     setErrorModal('');
     try {
-      await registrarCancelacionComprobante({
+      const resCanc = await registrarCancelacionComprobante({
         cuit: cuitCliente,
         pin: sesionPin,
         fila: item.fila,
@@ -156,9 +156,11 @@ export default function PendientesTab({
       const esTotal = Math.abs(montoNum - item.saldoPendiente) < 0.02;
       setItemActivo(null);
       onToast?.(
-        esTotal
-          ? `${item.tipoComp} ${item.nroComp} marcado como ${esCobro ? 'Cobrado' : 'Pagado'} (${formatARS(montoNum)}).`
-          : `${esCobro ? 'Cobro' : 'Pago'} parcial registrado por ${formatARS(montoNum)}.`
+        resCanc?.demo && resCanc?.mensaje
+          ? resCanc.mensaje
+          : esTotal
+            ? `${item.tipoComp} ${item.nroComp} marcado como ${esCobro ? 'Cobrado' : 'Pagado'} (${formatARS(montoNum)}).`
+            : `${esCobro ? 'Cobro' : 'Pago'} parcial registrado por ${formatARS(montoNum)}.`
       );
       await cargarPendientes({ silencioso: true });
     } catch (err) {

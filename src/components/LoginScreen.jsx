@@ -22,6 +22,7 @@ const TITULO_SUSPENSION_DEFAULT =
 
 export default function LoginScreen({
   onLogin,
+  onIngresarModoDemo,
   cargando,
   errorExterno,
   suspensionInfo = null,
@@ -87,12 +88,17 @@ export default function LoginScreen({
   };
 
   const handleIngresarDemo = async () => {
-    if (estaProcesandoLogin || !modoDemo) return;
+    if (estaProcesandoLogin) return;
     setErrorLocal('');
+    setErrorBiometria('');
+    if (onIngresarModoDemo) {
+      await onIngresarModoDemo();
+      return;
+    }
     if (!validarConsentimiento()) return;
     setCuitVisual(DEMO_CREDENTIALS.cuitFormateado);
     setPin(DEMO_CREDENTIALS.pin);
-    await onLogin({ cuit: DEMO_CREDENTIALS.cuit, pin: DEMO_CREDENTIALS.pin });
+    await onLogin({ cuit: DEMO_CREDENTIALS.cuit, pin: DEMO_CREDENTIALS.pin, isDemo: true });
   };
 
   const handleClickBiometria = async () => {
@@ -411,6 +417,16 @@ export default function LoginScreen({
                 className="w-full bg-ladrillo hover:bg-ladrillo-dark disabled:opacity-50 text-white font-extrabold text-sm py-4 rounded-2xl shadow-md transition active:scale-[0.99]"
               >
                 {estaProcesandoLogin ? 'Ingresando a tu portal...' : 'Ingresar a mi Portal'}
+              </button>
+
+              <button
+                type="button"
+                onClick={handleIngresarDemo}
+                disabled={estaProcesandoLogin}
+                className="w-full bg-slate-50 hover:bg-hueso/80 border border-slate-200 hover:border-petroleo/30 disabled:opacity-50 text-petroleo font-bold text-xs py-2.5 px-4 rounded-2xl transition flex items-center justify-center gap-2"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-ladrillo shrink-0" />
+                <span>Probar Modo Demo</span>
               </button>
             </form>
 

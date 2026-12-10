@@ -274,7 +274,11 @@ export default function CargarComprobanteTab({
         const datos = res?.datos || res?.data || null;
         if (res?.ok && datos) {
           aplicarDatosIA(datos);
-          setAvisoIA('✨ Datos leídos con IA — revisá y tocá Enviar');
+          setAvisoIA(
+            res?.demo && res?.mensaje
+              ? res.mensaje
+              : '✨ Datos leídos con IA — revisá y tocá Enviar'
+          );
         } else {
           setErrorIA('No se pudieron leer datos automáticamente. Podés enviar igual el archivo o completar los campos.');
         }

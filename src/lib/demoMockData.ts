@@ -1,0 +1,521 @@
+/**
+ * ============================================================================
+ * MODO DEMO AISLADO EN CLIENTE — PORTAL MONOTRIBUTO GR ESTUDIO
+ * ============================================================================
+ * - 100% aislado en el navegador (sessionStorage), sin tocar Apps Script,
+ *   planillas de producción ni Google Drive.
+ * - Credenciales reservadas: CUIT 20000000000 (20-00000000-0) / PIN 0000.
+ * - Perfil realista: Monotributista Categoría C al día, semáforo en verde.
+ */
+
+import { TOPE_CATEGORIA_K_VIGENTE } from '../data/escalasMonotributo.js';
+
+export const DEMO_SESSION_STORAGE_KEY = 'gr_portal_demo_session_v1';
+export const DEMO_DB_SESSION_KEY = 'gr_portal_demo_db_session_v1';
+
+export const DEMO_RESERVED_CREDENTIALS = {
+  cuit: '20000000000',
+  cuitFormateado: '20-00000000-0',
+  pin: '0000'
+};
+
+export const DEMO_SIMULATED_ACTION_MESSAGE =
+  'Modo Demo: acción simulada (no impacta en planillas ni Drive)';
+
+export interface DemoSessionRecord {
+  isDemo: true;
+  cuit: string;
+  pin: string;
+  startedAt: string;
+}
+
+function getSafeSessionStorage(): Storage | null {
+  try {
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      return window.sessionStorage;
+    }
+  } catch {
+    // Entorno sin sessionStorage disponible (ej. tests Node)
+  }
+  return null;
+}
+
+export function esCredencialDemoReservada(cuit: unknown, pin: unknown): boolean {
+  const cuitLimpio = String(cuit ?? '').replace(/\D/g, '');
+  const pinLimpio = String(pin ?? '').trim();
+  return (
+    cuitLimpio === DEMO_RESERVED_CREDENTIALS.cuit &&
+    pinLimpio === DEMO_RESERVED_CREDENTIALS.pin
+  );
+}
+
+export function leerSesionDemoSessionStorage(): DemoSessionRecord | null {
+  const st = getSafeSessionStorage();
+  if (!st) return null;
+  try {
+    const raw = st.getItem(DEMO_SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<DemoSessionRecord>;
+    if (parsed && parsed.isDemo === true) {
+      return {
+        isDemo: true,
+        cuit: DEMO_RESERVED_CREDENTIALS.cuit,
+        pin: DEMO_RESERVED_CREDENTIALS.pin,
+        startedAt: String(parsed.startedAt || new Date().toISOString())
+      };
+    }
+  } catch {
+    // Ignorar JSON corrupto
+  }
+  return null;
+}
+
+export function activarSesionDemoSessionStorage(): DemoSessionRecord {
+  const rec: DemoSessionRecord = {
+    isDemo: true,
+    cuit: DEMO_RESERVED_CREDENTIALS.cuit,
+    pin: DEMO_RESERVED_CREDENTIALS.pin,
+    startedAt: new Date().toISOString()
+  };
+  const st = getSafeSessionStorage();
+  if (st) {
+    try {
+      st.setItem(DEMO_SESSION_STORAGE_KEY, JSON.stringify(rec));
+    } catch {
+      // Ignorar cuota
+    }
+  }
+  return rec;
+}
+
+export function desactivarSesionDemoSessionStorage(): void {
+  const st = getSafeSessionStorage();
+  if (!st) return;
+  try {
+    st.removeItem(DEMO_SESSION_STORAGE_KEY);
+    st.removeItem(DEMO_DB_SESSION_KEY);
+  } catch {
+    // Ignorar
+  }
+}
+
+export function estaEnSesionDemoActiva(): boolean {
+  return Boolean(leerSesionDemoSessionStorage()?.isDemo === true);
+}
+
+export function leerDbDemoSessionStorage<T = Record<string, unknown>>(): T | null {
+  const st = getSafeSessionStorage();
+  if (!st) return null;
+  try {
+    const raw = st.getItem(DEMO_DB_SESSION_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw) as T;
+  } catch {
+    return null;
+  }
+}
+
+export function guardarDbDemoSessionStorage(db: unknown): void {
+  const st = getSafeSessionStorage();
+  if (!st) return;
+  try {
+    st.setItem(DEMO_DB_SESSION_KEY, JSON.stringify(db));
+  } catch {
+    // Ignorar cuota
+  }
+}
+
+function obtenerProximoVencimientoISO(): string {
+  const hoy = new Date();
+  const anio = hoy.getFullYear();
+  const mes = hoy.getMonth(); // 0..11
+  const dia = hoy.getDate();
+  const objetivo = dia <= 20 ? new Date(anio, mes, 20) : new Date(anio, mes + 1, 20);
+  const y = objetivo.getFullYear();
+  const m = String(objetivo.getMonth() + 1).padStart(2, '0');
+  return `${y}-${m}-20`;
+}
+
+function obtenerPeriodoActualYM(): string {
+  const hoy = new Date();
+  return `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, '0')}`;
+}
+
+/**
+ * Dataset realista de un Monotributista Categoría C al día (Servicios — Salta),
+ * con semáforo en verde, comprobantes emitidos/recibidos, vencimientos y novedades.
+ */
+export function crearDatosDemoCategoriaC() {
+  const periodoActual = obtenerPeriodoActualYM();
+  const proximoVto = obtenerProximoVencimientoISO();
+
+  return {
+    isDemo: true,
+    _demo: true,
+
+    cliente: {
+      Cliente: 'FERNÁNDEZ LUCAS MATÍAS',
+      NombreFantasia: 'Norte Creativo · Consultoría & Diseño',
+      CUIT: DEMO_RESERVED_CREDENTIALS.cuit,
+      Chat_ID: DEMO_RESERVED_CREDENTIALS.pin,
+      PIN: DEMO_RESERVED_CREDENTIALS.pin,
+      Localidad: 'Salta Capital, Salta',
+      Actividad: 'Servicios',
+      Categoria_Actual: 'C',
+      Importe_Cuota: 80520.12,
+      Dia_Vencimiento: 20,
+      Fecha_Proximo_Vencimiento: proximoVto,
+      Estado_Pago: 'PAGADO',
+      condicionPrevisionalFiscal: 'General',
+      aplicaIibbUnificado: 'SI',
+      cuotaDesglose: {
+        impuesto: 18246.87,
+        sipa: 22078.7,
+        obraSocial: 25694.55,
+        iibb: 14500,
+        total: 80520.12
+      },
+      Tope_Categoria_Actual: 27591480.84,
+      Tope_Maximo_Monotributo: TOPE_CATEGORIA_K_VIGENTE,
+      Limite_Compras_Art20_CatK: Math.round(TOPE_CATEGORIA_K_VIGENTE * 0.4 * 100) / 100,
+      Total_Ventas_Facturadas: 15420000,
+      Total_Compras_Gastos: 6890000,
+      Ultimo_Comprobante_Bot: '🟢 DENTRO DEL LÍMITE',
+      Modalidad_ARCA: 'MANUAL_WEB',
+      arcaModo: 'COLA_ESTUDIO',
+      Punto_Venta: 2,
+      Link_Privado: '',
+      vepDisponible: null,
+      vepSolicitadoPendiente: false,
+      solicitudVepPendiente: null,
+      constanciaDisponible: {
+        tipo: 'Constancia de Opción Monotributo e Inscripción ARCA',
+        fechaEmision: `${periodoActual}-02`,
+        vigenciaHasta: proximoVto,
+        urlPdf: ''
+      },
+      planInfo: {
+        codigo: 'PLUS',
+        nombre: 'Plan Plus (Demo)',
+        estadoCuenta: 'Activo',
+        limites: {
+          maxFacturasMes: 40,
+          maxGastosMes: 60,
+          maxClientesAgenda: 50
+        },
+        usoActual: {
+          periodo: periodoActual,
+          facturasMes: 5,
+          gastosMes: 6
+        },
+        features: {
+          dictadoVoz: true,
+          presupuestosMarca: true,
+          simulador: true,
+          reclamoWhatsapp: true,
+          lecturaIaGastos: true
+        }
+      }
+    },
+
+    consentimiento: {
+      aceptado: true,
+      requerido: false,
+      estado: 'ACEPTADO',
+      versionTerminos: '2.1',
+      versionPrivacidad: '2.1',
+      fechaAceptacion: `${periodoActual}-01T09:00:00-03:00`
+    },
+
+    resumen12Meses: {
+      periodoDesde: '2026-01',
+      periodoHasta: periodoActual,
+      ventasAcumuladas: 15420000,
+      comprasGastosAcumulados: 6890000,
+      cantidadVentas: 34,
+      cantidadCompras: 41,
+      ultimaActualizacion: `${periodoActual}-10 09:30`
+    },
+
+    ventas: [
+      {
+        id: 'DEMO-V-105',
+        tipoComprobante: 'Factura C',
+        numeroComprobante: '0002-00000219',
+        cae: '76491820451230',
+        vtoCae: proximoVto,
+        fecha: `${periodoActual}-08`,
+        periodo: periodoActual,
+        concepto: 'Servicios',
+        fechaDesde: `${periodoActual}-01`,
+        fechaHasta: `${periodoActual}-08`,
+        receptorTipo: 'CUIT / DNI específico',
+        receptorDocumento: '30-71548291-2',
+        receptorNombre: 'Bodega Valle Calchaquí S.R.L.',
+        condicionIva: 'IVA Responsable Inscripto',
+        condicionIvaReceptorId: 1,
+        condicionVenta: 'Transferencia / Mercado Pago',
+        descripcion: 'Gestión mensual de campañas digitales y diseño de piezas',
+        importe: 780000,
+        estadoPago: 'Cobrada',
+        montoCancelado: 780000,
+        estado: 'Emitida / Con CAE',
+        motivoObservacion: '',
+        archivoUrl: ''
+      },
+      {
+        id: 'DEMO-V-104',
+        tipoComprobante: 'Factura C',
+        numeroComprobante: '0002-00000218',
+        cae: '76488712309451',
+        vtoCae: proximoVto,
+        fecha: `${periodoActual}-05`,
+        periodo: periodoActual,
+        concepto: 'Servicios',
+        fechaDesde: `${periodoActual}-01`,
+        fechaHasta: `${periodoActual}-05`,
+        receptorTipo: 'CUIT / DNI específico',
+        receptorDocumento: '30-70984512-9',
+        receptorNombre: 'Hotel Colonial Salta S.A.',
+        condicionIva: 'IVA Responsable Inscripto',
+        condicionIvaReceptorId: 1,
+        condicionVenta: 'Cuenta Corriente',
+        descripcion: 'Rediseño de identidad visual y catálogo digital temporada alta',
+        importe: 920000,
+        estadoPago: 'Pendiente de Cobro',
+        montoCancelado: 300000,
+        estado: 'Emitida / Con CAE',
+        motivoObservacion: '',
+        archivoUrl: ''
+      },
+      {
+        id: 'DEMO-V-103',
+        tipoComprobante: 'Nota de Crédito C',
+        numeroComprobante: '0002-00000019',
+        cae: '76471029384712',
+        fecha: '2026-11-24',
+        periodo: '2026-11',
+        concepto: 'Servicios',
+        fechaDesde: '2026-11-01',
+        fechaHasta: '2026-11-30',
+        receptorTipo: 'CUIT / DNI específico',
+        receptorDocumento: '27-31884512-6',
+        receptorNombre: 'Estudio Jurídico Belgrano',
+        condicionIva: 'Responsable Monotributo',
+        condicionIvaReceptorId: 6,
+        condicionVenta: 'Transferencia / Mercado Pago',
+        descripcion: 'Bonificación por ajuste de pauta mensual',
+        importe: 140000,
+        estadoPago: 'Cobrada',
+        montoCancelado: 140000,
+        estado: 'Emitida / Con CAE',
+        motivoObservacion: '',
+        archivoUrl: ''
+      },
+      {
+        id: 'DEMO-V-102',
+        tipoComprobante: 'Factura C',
+        numeroComprobante: '0002-00000212',
+        cae: '76460192837465',
+        fecha: '2026-11-12',
+        periodo: '2026-11',
+        concepto: 'Servicios',
+        fechaDesde: '2026-11-01',
+        fechaHasta: '2026-11-12',
+        receptorTipo: 'Consumidor Final',
+        receptorDocumento: '',
+        receptorNombre: 'Consumidor Final',
+        condicionIva: 'Consumidor Final',
+        condicionIvaReceptorId: 5,
+        condicionVenta: 'Contado',
+        descripcion: 'Consultoría puntual en optimización de tienda online',
+        importe: 350000,
+        estadoPago: 'Cobrada',
+        montoCancelado: 350000,
+        estado: 'Emitida / Con CAE',
+        motivoObservacion: '',
+        archivoUrl: ''
+      }
+    ],
+
+    comprasGastos: [
+      {
+        id: 'DEMO-C-205',
+        clasificacion: 'Gasto operativo',
+        tipoComprobante: 'Factura A',
+        fecha: `${periodoActual}-06`,
+        periodo: periodoActual,
+        importe: 62400,
+        proveedor: 'TELECOM ARGENTINA S.A.',
+        cuitEmisor: '30-63945373-8',
+        numeroComprobante: '0144-09821455',
+        observacion: 'Internet fibra óptica oficina — período actual',
+        estadoPago: 'Pagado',
+        montoCancelado: 62400,
+        estado: 'Registrado',
+        motivoObservacion: '',
+        archivoNombre: 'telecom_fibra_demo.pdf',
+        archivoTamano: 142100,
+        archivoTipo: 'application/pdf',
+        archivoUrl: '',
+        fechaCarga: `${periodoActual}-07T11:20:00-03:00`
+      },
+      {
+        id: 'DEMO-C-204',
+        clasificacion: 'Gasto operativo',
+        tipoComprobante: 'Factura B',
+        fecha: `${periodoActual}-04`,
+        periodo: periodoActual,
+        importe: 48950,
+        proveedor: 'EDESA S.A.',
+        cuitEmisor: '30-68897442-1',
+        numeroComprobante: '0012-00491022',
+        observacion: 'Energía eléctrica oficina Salta',
+        estadoPago: 'Pendiente de Pago',
+        montoCancelado: 0,
+        estado: 'Registrado',
+        motivoObservacion: '',
+        archivoNombre: 'edesa_demo.pdf',
+        archivoTamano: 168400,
+        archivoTipo: 'application/pdf',
+        archivoUrl: '',
+        fechaCarga: `${periodoActual}-05T09:10:00-03:00`
+      },
+      {
+        id: 'DEMO-C-203',
+        clasificacion: 'Compra / Proveedor',
+        tipoComprobante: 'Factura C',
+        fecha: '2026-11-26',
+        periodo: '2026-11',
+        importe: 185000,
+        proveedor: 'IMPRENTA DEL NORTE S.R.L.',
+        cuitEmisor: '30-71203948-5',
+        numeroComprobante: '0004-00018290',
+        observacion: 'Insumos gráficos y papelería comercial',
+        estadoPago: 'Pagado',
+        montoCancelado: 185000,
+        estado: 'Registrado',
+        motivoObservacion: '',
+        archivoNombre: 'imprenta_norte_demo.jpg',
+        archivoTamano: 215000,
+        archivoTipo: 'image/jpeg',
+        archivoUrl: '',
+        fechaCarga: '2026-11-27T14:40:00-03:00'
+      },
+      {
+        id: 'DEMO-C-202',
+        clasificacion: 'Pago VEP / Monotributo',
+        tipoComprobante: 'Comprobante VEP',
+        fecha: '2026-11-18',
+        periodo: '2026-11',
+        importe: 80520.12,
+        proveedor: 'ARCA — Monotributo Unificado Salta',
+        cuitEmisor: '33-69345023-9',
+        numeroComprobante: 'VEP-202611-0091',
+        observacion: 'Cuota mensual Cat. C abonada en término',
+        estadoPago: 'Pagado',
+        montoCancelado: 80520.12,
+        estado: 'Registrado',
+        motivoObservacion: '',
+        archivoNombre: 'vep_monotributo_catC.pdf',
+        archivoTamano: 98200,
+        archivoTipo: 'application/pdf',
+        archivoUrl: '',
+        fechaCarga: '2026-11-18T16:05:00-03:00'
+      }
+    ],
+
+    pendientesDemo: [
+      {
+        fila: 101,
+        fechaComp: `${periodoActual}-05`,
+        tipoComp: 'Factura C',
+        nroComp: '0002-00000218',
+        cuitContraparte: '30709845129',
+        razonSocial: 'Hotel Colonial Salta S.A.',
+        importeTotal: 920000,
+        importeCancelado: 300000,
+        saldoPendiente: 620000,
+        estadoPago: 'Pago Parcial',
+        tipoMovimiento: 'HABER',
+        linkPdf: ''
+      },
+      {
+        fila: 102,
+        fechaComp: `${periodoActual}-04`,
+        tipoComp: 'Factura B',
+        nroComp: '0012-00491022',
+        cuitContraparte: '30688974421',
+        razonSocial: 'EDESA S.A.',
+        importeTotal: 48950,
+        importeCancelado: 0,
+        saldoPendiente: 48950,
+        estadoPago: 'Pendiente de Pago',
+        tipoMovimiento: 'DEBE',
+        linkPdf: ''
+      }
+    ],
+
+    solicitudesTramites: [
+      {
+        id: 'DEMO-SOL-01',
+        cuit: DEMO_RESERVED_CREDENTIALS.cuit,
+        fecha: `${periodoActual}-02`,
+        tipo: 'Constancia de Monotributo',
+        impuesto: 'Monotributo',
+        periodo: periodoActual,
+        detalle: 'Constancia de Opción Cat. C vigente',
+        estado: 'Enviado',
+        observaciones: 'Disponible para descarga y presentación bancaria (Demo).'
+      }
+    ],
+
+    alertasArca: [
+      {
+        id: 'DEMO-AL-01',
+        fecha: `${periodoActual}-09`,
+        origen: 'GR Estudio Impositivo Digital',
+        titulo: 'Cuota Monotributo Cat. C al día',
+        detalle:
+          'Tu situación fiscal se encuentra en regla (55,9% del tope anual de Categoría C). Próximo vencimiento: día 20.',
+        prioridad: 'Normal',
+        leida: false
+      },
+      {
+        id: 'DEMO-AL-02',
+        fecha: `${periodoActual}-03`,
+        origen: 'Domicilio Fiscal Electrónico (ARCA)',
+        titulo: 'Sin intimaciones ni novedades urgentes',
+        detalle:
+          'Ventanilla electrónica controlada por el estudio sin requerimientos pendientes.',
+        prioridad: 'Normal',
+        leida: true
+      }
+    ],
+
+    novedades: [
+      {
+        id: 'DEMO-NOV-01',
+        activo: true,
+        etiqueta: 'VENCIMIENTOS',
+        titulo: 'Próximo vencimiento Monotributo Unificado Salta: día 20',
+        descripcion:
+          'Recordá tener saldo disponible si adheriste al débito automático o solicitá tu VEP en 1 toque desde el inicio.',
+        textoBoton: '',
+        enlaceUrl: '',
+        estilo: 'petroleo'
+      },
+      {
+        id: 'DEMO-NOV-02',
+        activo: true,
+        etiqueta: 'ESTUDIO DIGITAL',
+        titulo: 'Subí tus tickets y facturas desde WhatsApp o la cámara',
+        descripcion:
+          'Nuestra IA lee automáticamente CUIT, fecha e importe y actualiza tu semáforo de recategorización al instante.',
+        textoBoton: '',
+        enlaceUrl: '',
+        estilo: 'verde'
+      }
+    ]
+  };
+}
