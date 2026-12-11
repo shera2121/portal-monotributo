@@ -536,7 +536,13 @@ export function normalizarCodigoPlanStrict(valorRaw = '') {
   if (limpio === 'SIN_PLAN' || limpio === 'SINPLAN' || limpio === 'NO_ACTIVO') {
     return 'SIN_PLAN';
   }
-  if (limpio === 'INACTIVO' || limpio === 'DESACTIVADO' || limpio === 'VENCIDO') {
+  if (
+    limpio === 'INACTIVO' ||
+    limpio === 'CUENTA_INACTIVA' ||
+    limpio === 'PLAN_INACTIVO' ||
+    limpio === 'DESACTIVADO' ||
+    limpio === 'VENCIDO'
+  ) {
     return 'INACTIVO';
   }
   if (limpio === 'ELITE' || limpio.startsWith('ELITE_')) return 'ELITE';

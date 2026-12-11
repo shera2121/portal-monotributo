@@ -84,13 +84,21 @@ export function detectarPlanNoHabilitado(data = null, registro = null) {
   const codigoNorm = normalizarCodigoPlanStrict(valorRaw);
 
   const estadoCuentaRaw = String(
-    planInfoSrc?.estadoCuenta || cli?.estadoPlan || cli?.Estado_Plan || data?.estadoPlan || ''
+    planInfoSrc?.estadoCuenta ||
+      cli?.estadoPlan ||
+      cli?.Estado_Plan ||
+      data?.estadoPlan ||
+      data?.errorCode ||
+      data?.codigo ||
+      data?.code ||
+      ''
   ).trim();
-  const estadoPlanNorm = normalizarCodigoPlanStrict(estadoCuentaRaw);
+  const estadoPlanNorm = estadoCuentaRaw ? normalizarCodigoPlanStrict(estadoCuentaRaw) : '';
 
   const planInactivoExplicito =
     codigoNorm === 'INACTIVO' ||
     estadoPlanNorm === 'INACTIVO' ||
+    estadoPlanNorm === 'SIN_PLAN' ||
     data?.planHabilitado === false ||
     cli?.planHabilitado === false ||
     planInfoSrc?.planHabilitado === false;
@@ -943,6 +951,15 @@ export async function getPortalData({ cuit, pin, urlParams = null, urlManual = n
   // Verificar suspensión/baja ANTES de evaluar errores genéricos
   const suspServidor = detectarSuspensionAcceso(data, data?.cliente || null);
   if (suspServidor) return suspServidor;
+
+  // Si el backend devuelve explícitamente CUENTA_INACTIVA o SIN_PLAN (incluso con ok: false / error)
+  const codigoErrBackend = normalizarCodigoPlanStrict(
+    data?.errorCode || data?.codigo || data?.code || ''
+  );
+  if (codigoErrBackend === 'INACTIVO' || codigoErrBackend === 'SIN_PLAN') {
+    const bloqueoErr = detectarPlanNoHabilitado(data, data?.cliente || { CUIT: cuitLimpio });
+    if (bloqueoErr) return bloqueoErr;
+  }
 
   if (data && data.error) {
     throw new Error(data.error);

@@ -278,9 +278,12 @@ function ClientPortalApp() {
     eliminarStorageSeguro(SESSION_KEY);
     setSesion(null);
     setPortalData(null);
+    setCargando(false);
+    setVerificandoSesionInicial(false);
     setTabActiva('inicio');
     setSolapaHistorial('compras');
     setErrorLogin('');
+    setPlanBloqueadoInfo(null);
     setSuspensionInfo({
       suspendido: true,
       estado: infoSusp?.estado || 'Suspendido',
@@ -300,6 +303,8 @@ function ClientPortalApp() {
     eliminarStorageSeguro(SESSION_KEY);
     setSesion(null);
     setPortalData(null);
+    setCargando(false);
+    setVerificandoSesionInicial(false);
     setTabActiva('inicio');
     setSolapaHistorial('compras');
     setErrorLogin('');
@@ -453,11 +458,16 @@ function ClientPortalApp() {
       if (!silencioso && !esVerificacionInicial) mostrarToast(msg, 'error');
       return false;
     } finally {
+      const esPeticionActiva =
+        peticionPortalEnCursoRef.current === ejecutarCarga ||
+        peticionPortalEnCursoRef.current === null;
       if (peticionPortalEnCursoRef.current === ejecutarCarga) {
         peticionPortalEnCursoRef.current = null;
         peticionCuitEnCursoRef.current = '';
       }
-      if (!silencioso && epochPeticion === sesionEpochRef.current) setCargando(false);
+      if (!silencioso && esPeticionActiva) {
+        setCargando(false);
+      }
     }
     })();
 
@@ -502,7 +512,7 @@ function ClientPortalApp() {
       );
     }
     const estadoLogin = await cargarDatosCliente({ cuit: res.cuit, pin: res.pin });
-    if (estadoLogin === 'suspendido') {
+    if (estadoLogin === 'suspendido' || estadoLogin === 'sin_plan') {
       return;
     }
     if (estadoLogin !== true) {
@@ -1051,6 +1061,8 @@ function ClientPortalApp() {
           planBloqueadoInfo={planBloqueadoInfo}
           onLimpiarPlanBloqueado={() => {
             setPlanBloqueadoInfo(null);
+            setCargando(false);
+            setVerificandoSesionInicial(false);
             setErrorLogin('');
           }}
           modoDemo={modoDemo}

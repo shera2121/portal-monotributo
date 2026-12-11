@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { DEMO_CREDENTIALS, ESTUDIO_INFO } from '../config.js';
 import { cleanCUIT, formatCUIT } from '../utils/fiscalCalculations.js';
+import { debeMostrarOverlayVerificacion } from '../utils/loginAccessState.js';
 import InstallPwaBanner from './InstallPwaBanner.jsx';
 import LoadingOverlay from './LoadingOverlay.jsx';
 
@@ -127,6 +128,12 @@ export default function LoginScreen({
   const estaSuspendido = Boolean(suspensionInfo && suspensionInfo.suspendido === true);
   const sinPlanHabilitado =
     !estaSuspendido && Boolean(planBloqueadoInfo && planBloqueadoInfo.sinPlanHabilitado === true);
+  const mostrarOverlayAcceso = debeMostrarOverlayVerificacion({
+    cargando,
+    verificandoBio,
+    estaSuspendido,
+    sinPlanHabilitado
+  });
   const cuitSuspendidoFormateado = formatCUIT(
     suspensionInfo?.cuit || cuitVisual || perfilBiometrico?.cuit || ''
   );
@@ -162,7 +169,7 @@ export default function LoginScreen({
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] flex flex-col justify-between">
-      <LoadingOverlay visible={estaProcesandoLogin} message="Verificando acceso..." />
+      <LoadingOverlay visible={mostrarOverlayAcceso} message="Verificando acceso..." />
       {/* Cabecera Institucional */}
       <div className="bg-petroleo text-white border-b-4 border-ladrillo px-4 pt-8 pb-12">
         <div className="max-w-md mx-auto text-center space-y-3">

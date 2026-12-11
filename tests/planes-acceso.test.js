@@ -9,6 +9,11 @@ import {
   getPortalData
 } from '../src/services/api.js';
 import { normalizarPlanInfo } from '../src/utils/fiscalCalculations.js';
+import {
+  aplicarVolverAlInicio,
+  debeMostrarOverlayVerificacion,
+  ejecutarFlujoLoginConEstado
+} from '../src/utils/loginAccessState.js';
 
 function createMemoryStorage() {
   const map = new Map();
@@ -182,5 +187,111 @@ test('Modo Demo (20-00000000-0 / 0000) funciona sin restricciones de plan ni lí
   } finally {
     desactivarSesionDemoSessionStorage();
     globalThis.window = prevWindow;
+  }
+});
+
+test('Ante SIN_PLAN o CUENTA_INACTIVA, el estado de carga finaliza en false, sin overlay bloqueante, y el usuario puede volver al inicio', async () => {
+  const prevWindow = globalThis.window;
+  const prevFetch = globalThis.fetch;
+
+  globalThis.window = {
+    sessionStorage: createMemoryStorage(),
+    localStorage: createMemoryStorage()
+  };
+
+  try {
+    desactivarSesionDemoSessionStorage();
+
+    // Casos de plan no habilitado (SIN_PLAN / plan vacío / plan CUENTA_INACTIVA)
+    for (const payloadServidor of [
+      crearRespuestaBackendReal({ planPortal: 'SIN_PLAN' }),
+      crearRespuestaBackendReal({ planPortal: '' }),
+      crearRespuestaBackendReal({ plan: 'CUENTA_INACTIVA' })
+    ]) {
+      globalThis.fetch = async () => ({
+        ok: true,
+        json: async () => payloadServidor
+      });
+
+      let sesionesLimpiadas = 0;
+      const { resultado, estado } = await ejecutarFlujoLoginConEstado({
+        credenciales: { cuit: '27301112223', pin: '7788' },
+        fetcher: (creds) => getPortalData(creds),
+        onLimpiarSesion: () => {
+          sesionesLimpiadas += 1;
+        }
+      });
+
+      assert.equal(resultado, 'sin_plan');
+      assert.equal(estado.cargando, false, 'cargando debe quedar en false tras detectar SIN_PLAN');
+      assert.equal(estado.verificandoSesionInicial, false);
+      assert.equal(estado.sesion, null);
+      assert.equal(estado.portalData, null);
+      assert.equal(sesionesLimpiadas, 1);
+      assert.equal(estado.planBloqueadoInfo?.sinPlanHabilitado, true);
+
+      assert.equal(
+        debeMostrarOverlayVerificacion({
+          cargando: estado.cargando,
+          verificandoBio: false,
+          estaSuspendido: false,
+          sinPlanHabilitado: Boolean(estado.planBloqueadoInfo?.sinPlanHabilitado)
+        }),
+        false
+      );
+      assert.equal(
+        debeMostrarOverlayVerificacion({
+          cargando: true,
+          verificandoBio: false,
+          estaSuspendido: false,
+          sinPlanHabilitado: true
+        }),
+        false
+      );
+
+      const estadoInicio = aplicarVolverAlInicio(estado);
+      assert.equal(estadoInicio.cargando, false);
+      assert.equal(estadoInicio.planBloqueadoInfo, null);
+      assert.equal(estadoInicio.errorLogin, '');
+    }
+
+    // Caso de cuenta inactiva / suspendida devuelta por errorCode CUENTA_INACTIVA
+    globalThis.fetch = async () => ({
+      ok: true,
+      json: async () => ({
+        ok: false,
+        errorCode: 'CUENTA_INACTIVA',
+        error: 'Cuenta inactiva',
+        cuit: '27301112223'
+      })
+    });
+    let sesionesLimpiadasInactiva = 0;
+    const resInactiva = await ejecutarFlujoLoginConEstado({
+      credenciales: { cuit: '27301112223', pin: '7788' },
+      fetcher: (creds) => getPortalData(creds),
+      onLimpiarSesion: () => {
+        sesionesLimpiadasInactiva += 1;
+      }
+    });
+    assert.equal(resInactiva.resultado, 'suspendido');
+    assert.equal(resInactiva.estado.cargando, false);
+    assert.equal(resInactiva.estado.verificandoSesionInicial, false);
+    assert.equal(sesionesLimpiadasInactiva, 1);
+    assert.equal(
+      debeMostrarOverlayVerificacion({
+        cargando: resInactiva.estado.cargando,
+        verificandoBio: false,
+        estaSuspendido: Boolean(resInactiva.estado.suspensionInfo?.suspendido),
+        sinPlanHabilitado: false
+      }),
+      false
+    );
+    const vuelto = aplicarVolverAlInicio(resInactiva.estado);
+    assert.equal(vuelto.cargando, false);
+    assert.equal(vuelto.suspensionInfo, null);
+  } finally {
+    desactivarSesionDemoSessionStorage();
+    globalThis.window = prevWindow;
+    globalThis.fetch = prevFetch;
   }
 });
