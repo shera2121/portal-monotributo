@@ -32,6 +32,7 @@ import {
 import { comprimirImagenParaOcr, formatBytes } from '../utils/imageCompressor.js';
 import {
   CLASIFICACIONES_COMPROBANTE,
+  DEFAULT_JURISDICCION_IIBB,
   normalizarRespuestaOcr
 } from '../utils/ocrMapper.js';
 import { consumirArchivoCompartido } from '../utils/shareTargetStore.js';
@@ -91,6 +92,10 @@ export default function CargarComprobanteTab({
   const [iva21Str, setIva21Str] = useState('');
   const [iva105Str, setIva105Str] = useState('');
   const [otrosTributosStr, setOtrosTributosStr] = useState('');
+  const [percepcionIIBBStr, setPercepcionIIBBStr] = useState('');
+  const [jurisdiccionIIBB, setJurisdiccionIIBB] = useState(DEFAULT_JURISDICCION_IIBB);
+  const [percepcionIVAStr, setPercepcionIVAStr] = useState('');
+  const [retencionesDetectadas, setRetencionesDetectadas] = useState([]);
   const [mostrarDetallesIA, setMostrarDetallesIA] = useState(false);
 
   // Estados de lectura IA, voz, conciliación y envío
@@ -135,6 +140,23 @@ export default function CargarComprobanteTab({
 
   const importeNum = parseMontoSeguro(importeStr, 0);
   const montoParcialNum = parseMontoSeguro(montoParcialStr, 0);
+  const percepcionIIBBNum = parseMontoSeguro(percepcionIIBBStr, 0);
+  const percepcionIVANum = parseMontoSeguro(percepcionIVAStr, 0);
+  const totalRetencionesNum = useMemo(
+    () =>
+      Math.round(
+        (Array.isArray(retencionesDetectadas) ? retencionesDetectadas : []).reduce(
+          (acc, r) => acc + parseMontoSeguro(r?.importe, 0),
+          0
+        ) * 100
+      ) / 100,
+    [retencionesDetectadas]
+  );
+  const tienePercepcionesORetenciones = Boolean(
+    percepcionIIBBNum > 0 ||
+      percepcionIVANum > 0 ||
+      (retencionesDetectadas.length > 0 && totalRetencionesNum > 0)
+  );
   const montoCanceladoFinal =
     estadoPago === 'Pagado'
       ? importeNum
@@ -182,6 +204,10 @@ export default function CargarComprobanteTab({
     setIva21Str('');
     setIva105Str('');
     setOtrosTributosStr('');
+    setPercepcionIIBBStr('');
+    setJurisdiccionIIBB(DEFAULT_JURISDICCION_IIBB);
+    setPercepcionIVAStr('');
+    setRetencionesDetectadas([]);
     setMostrarDetallesIA(false);
     setDatosFiscalesPrecargadosIA(false);
     setEstadoPago('Pagado');
@@ -223,6 +249,22 @@ export default function CargarComprobanteTab({
       const obsAuto = norm.observacion || partesObs.join(' — ');
       if (obsAuto && puedeEscribir('observacion')) setObservacion(obsAuto);
       if (norm.fecha && puedeEscribir('fecha')) setFecha(norm.fecha);
+      if (norm.percepcionIIBB && puedeEscribir('percepcionIIBB')) {
+        setPercepcionIIBBStr(norm.percepcionIIBB);
+      }
+      if (norm.jurisdiccionIIBB && puedeEscribir('jurisdiccionIIBB')) {
+        setJurisdiccionIIBB(norm.jurisdiccionIIBB);
+      }
+      if (norm.percepcionIVA && puedeEscribir('percepcionIVA')) {
+        setPercepcionIVAStr(norm.percepcionIVA);
+      }
+      if (
+        Array.isArray(norm.retencionesDetectadas) &&
+        norm.retencionesDetectadas.length > 0 &&
+        puedeEscribir('retencionesDetectadas')
+      ) {
+        setRetencionesDetectadas(norm.retencionesDetectadas);
+      }
       return true;
     }
 
@@ -278,8 +320,27 @@ export default function CargarComprobanteTab({
       setOtrosTributosStr(norm.otrosTributos);
       if (Number(norm.otrosTributos) > 0) completoAlgunFiscal = true;
     }
+    if (norm.percepcionIIBB && puedeEscribir('percepcionIIBB')) {
+      setPercepcionIIBBStr(norm.percepcionIIBB);
+      if (Number(norm.percepcionIIBB) > 0) completoAlgunFiscal = true;
+    }
+    if (norm.jurisdiccionIIBB && puedeEscribir('jurisdiccionIIBB')) {
+      setJurisdiccionIIBB(norm.jurisdiccionIIBB);
+    }
+    if (norm.percepcionIVA && puedeEscribir('percepcionIVA')) {
+      setPercepcionIVAStr(norm.percepcionIVA);
+      if (Number(norm.percepcionIVA) > 0) completoAlgunFiscal = true;
+    }
+    if (
+      Array.isArray(norm.retencionesDetectadas) &&
+      norm.retencionesDetectadas.length > 0 &&
+      puedeEscribir('retencionesDetectadas')
+    ) {
+      setRetencionesDetectadas(norm.retencionesDetectadas);
+      completoAlgunFiscal = true;
+    }
 
-    if (completoAlgunFiscal || norm.tieneDatosFiscales) {
+    if (completoAlgunFiscal || norm.tieneDatosFiscales || norm.tienePercepcionesORetenciones) {
       setDatosFiscalesPrecargadosIA(true);
       setMostrarDetallesIA(true);
     }
@@ -391,6 +452,7 @@ export default function CargarComprobanteTab({
       cancelarOcrEnCurso();
       camposEditadosRef.current.clear();
       setDatosFiscalesPrecargadosIA(false);
+      setRetencionesDetectadas([]);
       setErrorForm('');
       setAvisoIA('');
       setErrorIA('');
@@ -531,6 +593,11 @@ export default function CargarComprobanteTab({
         iva21: iva21Str ? parseMontoSeguro(iva21Str, 0) : 0,
         iva105: iva105Str ? parseMontoSeguro(iva105Str, 0) : 0,
         otrosTributos: otrosTributosStr ? parseMontoSeguro(otrosTributosStr, 0) : 0,
+        percepcionIIBB: percepcionIIBBNum,
+        percepcionIVA: percepcionIVANum,
+        jurisdiccionIIBB: String(jurisdiccionIIBB || DEFAULT_JURISDICCION_IIBB).trim() || DEFAULT_JURISDICCION_IIBB,
+        retencionesDetectadas: Array.isArray(retencionesDetectadas) ? retencionesDetectadas : [],
+        isDemo: Boolean(modoDemo),
         observacion: observacion.trim(),
         estadoPago: esModoConciliacion ? 'Pagado' : estadoPago,
         montoCancelado: esModoConciliacion ? 0 : montoCanceladoFinal,
@@ -616,7 +683,15 @@ export default function CargarComprobanteTab({
   };
 
   const tieneDatosFiscalesIA = Boolean(
-    tipoComprobante || tipoOperacion || cuitEmisor || cae || netoGravadoStr || iva21Str || iva105Str || otrosTributosStr
+    tipoComprobante ||
+      tipoOperacion ||
+      cuitEmisor ||
+      cae ||
+      netoGravadoStr ||
+      iva21Str ||
+      iva105Str ||
+      otrosTributosStr ||
+      tienePercepcionesORetenciones
   );
 
   // Nunca mostrar overlay bloqueante durante la lectura IA en segundo plano
@@ -1195,6 +1270,41 @@ export default function CargarComprobanteTab({
                     className="w-full px-3.5 py-2.5 rounded-xl border-2 border-slate-200 bg-slate-50 text-sm focus:outline-none focus:border-petroleo"
                   />
                 </div>
+
+                {retencionesDetectadas.length > 0 && (
+                  <div className="rounded-2xl border border-emerald-300 bg-emerald-50/80 p-3.5 space-y-2">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-black text-emerald-900">
+                        <Sparkles className="w-3.5 h-3.5 text-ladrillo shrink-0" />
+                        <span>SIRCREB / SIRCUPA / Retenciones detectadas ({retencionesDetectadas.length})</span>
+                      </span>
+                      <span className="text-xs font-black text-petroleo bg-white border border-emerald-200 px-2.5 py-0.5 rounded-full">
+                        Total: {formatARS(totalRetencionesNum)}
+                      </span>
+                    </div>
+                    <div className="space-y-1">
+                      {retencionesDetectadas.map((ret, idx) => (
+                        <div
+                          key={`${ret.tipo}-${idx}`}
+                          className="flex items-center justify-between gap-2 text-[11px] bg-white/90 rounded-xl px-2.5 py-1.5 border border-emerald-200/70"
+                        >
+                          <div className="min-w-0">
+                            <span className="font-extrabold text-petroleo">{ret.tipo}</span>
+                            {ret.jurisdiccion && (
+                              <span className="text-slate-500"> · {ret.jurisdiccion}</span>
+                            )}
+                            {ret.fecha && (
+                              <span className="text-slate-400"> · {formatFechaAR(ret.fecha)}</span>
+                            )}
+                          </div>
+                          <span className="font-black text-emerald-800 shrink-0">
+                            {formatARS(ret.importe)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             ) : (
               <>
@@ -1355,11 +1465,15 @@ export default function CargarComprobanteTab({
                     <span className="inline-flex items-center gap-1.5 flex-wrap text-left">
                       <Sparkles className="w-3.5 h-3.5 text-ladrillo shrink-0" />
                       <span>Datos fiscales detallados (CUIT, CAE, IVA)</span>
-                      {(datosFiscalesPrecargadosIA || tieneDatosFiscalesIA) && (
+                      {tienePercepcionesORetenciones ? (
+                        <span className="inline-flex items-center gap-1 text-[10px] font-black bg-amber-100 text-amber-900 border border-amber-300 px-2 py-0.5 rounded-full">
+                          ✨ Percepciones / SIRCREB detectados
+                        </span>
+                      ) : (datosFiscalesPrecargadosIA || tieneDatosFiscalesIA) ? (
                         <span className="inline-flex items-center gap-1 text-[10px] font-black bg-emerald-100 text-emerald-800 border border-emerald-200 px-2 py-0.5 rounded-full">
                           ✨ Datos fiscales precargados
                         </span>
-                      )}
+                      ) : null}
                     </span>
                     {mostrarDetallesIA ? <ChevronUp className="w-4 h-4 shrink-0" /> : <ChevronDown className="w-4 h-4 shrink-0" />}
                   </button>
@@ -1482,6 +1596,92 @@ export default function CargarComprobanteTab({
                             className="w-full px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-bold focus:outline-none focus:border-petroleo"
                           />
                         </div>
+                      </div>
+
+                      {/* Percepciones IIBB / IVA editables (3_Ret_Perc_SIRCREB) */}
+                      <div className="pt-2 border-t border-slate-200/80 space-y-2">
+                        <p className="text-[10px] font-extrabold uppercase tracking-wide text-petroleo">
+                          Percepciones y Retenciones (opcional)
+                        </p>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                          <div>
+                            <label className="block text-[10px] font-bold text-slate-500 mb-1">
+                              Percepción IIBB ($)
+                            </label>
+                            <input
+                              type="text"
+                              inputMode="decimal"
+                              value={percepcionIIBBStr}
+                              onChange={(e) => {
+                                marcarCampoEditado('percepcionIIBB');
+                                setPercepcionIIBBStr(e.target.value);
+                              }}
+                              placeholder="0"
+                              className="w-full px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-petroleo focus:outline-none focus:border-petroleo"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] font-bold text-slate-500 mb-1">
+                              Jurisdicción IIBB
+                            </label>
+                            <input
+                              type="text"
+                              value={jurisdiccionIIBB}
+                              onChange={(e) => {
+                                marcarCampoEditado('jurisdiccionIIBB');
+                                setJurisdiccionIIBB(e.target.value);
+                              }}
+                              placeholder="917 - Salta"
+                              className="w-full px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold focus:outline-none focus:border-petroleo"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] font-bold text-slate-500 mb-1">
+                              Percepción IVA ($)
+                            </label>
+                            <input
+                              type="text"
+                              inputMode="decimal"
+                              value={percepcionIVAStr}
+                              onChange={(e) => {
+                                marcarCampoEditado('percepcionIVA');
+                                setPercepcionIVAStr(e.target.value);
+                              }}
+                              placeholder="0"
+                              className="w-full px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-petroleo focus:outline-none focus:border-petroleo"
+                            />
+                          </div>
+                        </div>
+
+                        {retencionesDetectadas.length > 0 && (
+                          <div className="rounded-xl border border-amber-300 bg-amber-50/80 p-2.5 space-y-1.5">
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                              <span className="text-[11px] font-extrabold text-amber-950">
+                                SIRCREB / SIRCUPA / Retenciones detectadas ({retencionesDetectadas.length})
+                              </span>
+                              <span className="text-[11px] font-black text-petroleo">
+                                Suma: {formatARS(totalRetencionesNum)}
+                              </span>
+                            </div>
+                            <div className="space-y-1">
+                              {retencionesDetectadas.map((ret, idx) => (
+                                <div
+                                  key={`${ret.tipo}-${idx}`}
+                                  className="flex items-center justify-between gap-2 text-[10px] bg-white rounded-lg px-2 py-1 border border-amber-200/80"
+                                >
+                                  <span className="truncate font-semibold text-slate-700">
+                                    <strong>{ret.tipo}</strong>
+                                    {ret.jurisdiccion ? ` · ${ret.jurisdiccion}` : ''}
+                                    {ret.fecha ? ` · ${formatFechaAR(ret.fecha)}` : ''}
+                                  </span>
+                                  <span className="font-black text-petroleo shrink-0">
+                                    {formatARS(ret.importe)}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
                       </div>
                     </div>
                   )}

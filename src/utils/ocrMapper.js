@@ -9,6 +9,8 @@
 
 import { limpiarFechasLargasEnTexto, parseMontoSeguro } from './fiscalCalculations.js';
 
+export const DEFAULT_JURISDICCION_IIBB = '917 - Salta';
+
 export const CLASIFICACIONES_COMPROBANTE = [
   'Compra / Proveedor',
   'Gasto operativo',
@@ -190,6 +192,39 @@ function primerTexto(candidatos = []) {
   return '';
 }
 
+function normalizarRetencionesDetectadasOcr(raw = null) {
+  if (!Array.isArray(raw)) return [];
+  const items = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const importe = parseMontoSeguro(
+      item.importe ?? item.monto ?? item.valor ?? item.importeRetencion,
+      0
+    );
+    if (!(importe > 0)) continue;
+    const tipo =
+      primerTexto([item.tipo, item.regimen, item.impuesto, item.categoria, item.concepto]) ||
+      'SIRCREB';
+    const jurisdiccion =
+      primerTexto([
+        item.jurisdiccion,
+        item.jurisdiccionIIBB,
+        item.provincia,
+        DEFAULT_JURISDICCION_IIBB
+      ]) || DEFAULT_JURISDICCION_IIBB;
+    const fecha = normalizarFechaOcr(item.fecha ?? item.fechaRetencion ?? item.fechaMovimiento);
+    const descripcion = primerTexto([item.descripcion, item.detalle, item.concepto, tipo]);
+    items.push({
+      tipo,
+      jurisdiccion,
+      fecha,
+      importe: Math.round(importe * 100) / 100,
+      descripcion
+    });
+  }
+  return items;
+}
+
 /**
  * Extrae y normaliza la respuesta de analyzeReceipt tolerando variantes de nombres de campos.
  */
@@ -270,6 +305,49 @@ export function normalizarRespuestaOcr(respuesta = null) {
     datos.totalIva
   ]);
   const iva105 = valorNumericoTexto([datos.iva105, datos.iva_105, datos.iva10_5]);
+  const percepcionIIBB = valorNumericoTexto([
+    datos.percepcionIIBB,
+    datos.percepcion_iibb,
+    datos.percepcionIibb,
+    datos.percIIBB,
+    datos.perc_iibb,
+    datos.percepcionesIIBB,
+    datos.iibbPercepcion,
+    respuesta.percepcionIIBB,
+    respuesta.percepcion_iibb
+  ]);
+  const percepcionIVA = valorNumericoTexto([
+    datos.percepcionIVA,
+    datos.percepcion_iva,
+    datos.percepcionIva,
+    datos.percIVA,
+    datos.perc_iva,
+    datos.percepcionesIVA,
+    datos.ivaPercepcion,
+    respuesta.percepcionIVA,
+    respuesta.percepcion_iva
+  ]);
+  const jurisdiccionIIBB = primerTexto([
+    datos.jurisdiccionIIBB,
+    datos.jurisdiccion_iibb,
+    datos.jurisdiccionIibb,
+    datos.jurisdiccion,
+    respuesta.jurisdiccionIIBB,
+    respuesta.jurisdiccion_iibb
+  ]);
+  const retencionesDetectadas = normalizarRetencionesDetectadasOcr(
+    datos.retencionesDetectadas ??
+      datos.retenciones_detectadas ??
+      datos.retenciones ??
+      datos.retencionesSircreb ??
+      datos.sircreb ??
+      datos.sircupa ??
+      respuesta.retencionesDetectadas ??
+      respuesta.retenciones_detectadas
+  );
+  const totalRetencionesDetectadas =
+    Math.round(retencionesDetectadas.reduce((acc, r) => acc + (Number(r.importe) || 0), 0) * 100) /
+    100;
   const otrosTributos = valorNumericoTexto([
     datos.otrosTributos,
     datos.otros_tributos,
@@ -290,6 +368,12 @@ export function normalizarRespuestaOcr(respuesta = null) {
     datos.cantidadMovimientos ?? datos.movimientosDetectados ?? datos.movimientos ?? null;
   const periodo = primerTexto([datos.periodo]);
 
+  const tienePercepcionesORetenciones = Boolean(
+    (percepcionIIBB && Number(percepcionIIBB) > 0) ||
+      (percepcionIVA && Number(percepcionIVA) > 0) ||
+      (retencionesDetectadas.length > 0 && totalRetencionesDetectadas > 0)
+  );
+
   const tieneDatosFiscales = Boolean(
     tipoComprobante ||
       (tipoOperacion && !esConciliacion) ||
@@ -298,7 +382,8 @@ export function normalizarRespuestaOcr(respuesta = null) {
       (netoGravado && Number(netoGravado) > 0) ||
       (iva21 && Number(iva21) > 0) ||
       (iva105 && Number(iva105) > 0) ||
-      (otrosTributos && Number(otrosTributos) > 0)
+      (otrosTributos && Number(otrosTributos) > 0) ||
+      tienePercepcionesORetenciones
   );
 
   const tieneAlgunDato = Boolean(
@@ -329,6 +414,12 @@ export function normalizarRespuestaOcr(respuesta = null) {
     iva21,
     iva105,
     otrosTributos,
+    percepcionIIBB,
+    percepcionIVA,
+    jurisdiccionIIBB,
+    retencionesDetectadas,
+    totalRetencionesDetectadas,
+    tienePercepcionesORetenciones,
     observacion,
     periodo,
     cantidadMovimientos,

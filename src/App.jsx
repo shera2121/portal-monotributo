@@ -938,13 +938,34 @@ function ClientPortalApp() {
       } else {
         await cargarDatosCliente(sesion, { silencioso: true });
       }
+      const filasRetPerc = Number(
+        res?.filasRetPercSircreb ??
+          res?.retPercRegistradas ??
+          res?.retencionesRegistradas ??
+          res?.sircrebRegistradas ??
+          res?.percepcionesRegistradas ??
+          res?.retPercCount ??
+          res?.resumenConciliacion?.retencionesRegistradas ??
+          0
+      );
+      const sufijoRetPerc =
+        filasRetPerc > 0
+          ? ` Se registraron ${filasRetPerc} ${filasRetPerc === 1 ? 'ítem' : 'ítems'} en 3_Ret_Perc_SIRCREB.`
+          : res?.hojaRetPerc === '3_Ret_Perc_SIRCREB'
+            ? ' Se registraron percepciones/retenciones en 3_Ret_Perc_SIRCREB.'
+            : '';
+
       if (esSesionDemo) {
         mostrarToast(DEMO_SIMULATED_ACTION_MESSAGE);
         if (!res?.resumenConciliacion) setTabActiva('historial');
       } else if (res?.resumenConciliacion) {
-        mostrarToast(res.mensaje || 'Extracto procesado y conciliado con éxito.');
+        mostrarToast(
+          `${res.mensaje || 'Extracto procesado y conciliado con éxito.'}${sufijoRetPerc}`
+        );
       } else {
-        mostrarToast(res?.mensaje || 'Comprobante enviado al estudio. Quedó “En revisión”.');
+        mostrarToast(
+          `${res?.mensaje || 'Comprobante enviado al estudio. Quedó “En revisión”.'}${sufijoRetPerc}`
+        );
         setTabActiva('historial');
       }
       if (payload?.estadoPago && payload.estadoPago !== 'Pagado') {

@@ -1190,7 +1190,15 @@ export async function analyzeReceipt({ cuit, pin, payload }) {
  * 1. Subir comprobante de Compra / Gasto / Resumen (o Extracto de Conciliación)
  */
 export async function uploadReceipt({ cuit, pin, payload }) {
-  if (estaEnModoDemo()) {
+  const percepcionIIBBNum = parseMontoSeguro(payload?.percepcionIIBB, 0);
+  const percepcionIVANum = parseMontoSeguro(payload?.percepcionIVA, 0);
+  const jurisdiccionIIBBFinal =
+    String(payload?.jurisdiccionIIBB || '917 - Salta').trim() || '917 - Salta';
+  const retencionesDetectadasFinal = Array.isArray(payload?.retencionesDetectadas)
+    ? payload.retencionesDetectadas
+    : [];
+
+  if (estaEnModoDemo() || payload?.isDemo === true) {
     await esperar(420);
     const db = obtenerDbDemo();
     const esConciliacion =
@@ -1213,6 +1221,10 @@ export async function uploadReceipt({ cuit, pin, payload }) {
       iva21: Number(payload.iva21) || 0,
       iva105: Number(payload.iva105) || 0,
       otrosTributos: Number(payload.otrosTributos) || 0,
+      percepcionIIBB: percepcionIIBBNum,
+      percepcionIVA: percepcionIVANum,
+      jurisdiccionIIBB: jurisdiccionIIBBFinal,
+      retencionesDetectadas: retencionesDetectadasFinal,
       observacion: payload.observacion || '',
       estadoPago: payload.estadoPago || 'Pagado',
       montoCancelado:
@@ -1283,10 +1295,17 @@ export async function uploadReceipt({ cuit, pin, payload }) {
     pin,
     {
       ...payload,
+      percepcionIIBB: percepcionIIBBNum,
+      percepcionIVA: percepcionIVANum,
+      jurisdiccionIIBB: jurisdiccionIIBBFinal,
+      retencionesDetectadas: retencionesDetectadasFinal,
       ...(estadoPagoNorm ? { estadoPago: estadoPagoNorm } : {}),
       ...(montoCanceladoNorm !== undefined ? { montoCancelado: montoCanceladoNorm } : {})
     },
     {
+      percepcionIIBB: percepcionIIBBNum,
+      percepcionIVA: percepcionIVANum,
+      jurisdiccionIIBB: jurisdiccionIIBBFinal,
       ...(estadoPagoNorm ? { estadoPago: estadoPagoNorm } : {}),
       ...(montoCanceladoNorm !== undefined ? { montoCancelado: montoCanceladoNorm } : {})
     }

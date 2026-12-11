@@ -566,6 +566,25 @@ export function simularLecturaOcrDemo(payload: {
         periodo,
         cantidadMovimientos: 34,
         fecha: fechaHoy,
+        retencionesDetectadas: [
+          {
+            tipo: entidad === 'Mercado Pago' ? 'SIRCUPA' : 'SIRCREB',
+            jurisdiccion: '917 - Salta',
+            fecha: fechaHoy,
+            importe: 3250,
+            descripcion:
+              entidad === 'Mercado Pago'
+                ? 'Retención SIRCUPA IIBB Salta (Demo)'
+                : 'Retención SIRCREB IIBB Salta (Demo)'
+          },
+          {
+            tipo: entidad === 'Mercado Pago' ? 'SIRCUPA' : 'SIRCREB',
+            jurisdiccion: '917 - Salta',
+            fecha: fechaHoy,
+            importe: 1600,
+            descripcion: 'Retención acreditaciones bancarias (Demo)'
+          }
+        ],
         observacion: `Período ${periodo} — 34 movimientos detectados (Demo)`
       }
     };
@@ -636,6 +655,10 @@ export function simularLecturaOcrDemo(payload: {
       iva21: 13650,
       iva105: 0,
       otrosTributos: 0,
+      percepcionIIBB: 2275,
+      percepcionIVA: 0,
+      jurisdiccionIIBB: '917 - Salta',
+      retencionesDetectadas: [],
       observacion: 'Servicio de internet fibra óptica y telefonía (lectura demo simulada)'
     }
   };

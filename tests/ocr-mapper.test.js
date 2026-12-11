@@ -5,7 +5,7 @@ import {
   normalizarFechaOcr,
   normalizarRespuestaOcr
 } from '../src/utils/ocrMapper.js';
-import { analyzeReceipt } from '../src/services/api.js';
+import { analyzeReceipt, uploadReceipt } from '../src/services/api.js';
 import {
   desactivarSesionDemoSessionStorage,
   simularLecturaOcrDemo
@@ -198,6 +198,116 @@ test('analyzeReceipt limpia prefijo Base64, envía mimeType image/jpeg, normaliz
     });
     assert.equal(resErr.ok, false);
     assert.equal(resErr.error, 'Cuota diaria de Gemini excedida');
+  } finally {
+    desactivarSesionDemoSessionStorage();
+    globalThis.window = prevWindow;
+    globalThis.fetch = prevFetch;
+  }
+});
+
+test('normalizarRespuestaOcr, Modo Demo y uploadReceipt manejan percepcionIIBB, percepcionIVA y retencionesDetectadas (SIRCREB/SIRCUPA)', async () => {
+  const prevWindow = globalThis.window;
+  const prevFetch = globalThis.fetch;
+
+  const store = new Map();
+  globalThis.window = {
+    sessionStorage: {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k)
+    },
+    localStorage: {
+      getItem: () => null,
+      setItem: () => {},
+      removeItem: () => {}
+    }
+  };
+
+  try {
+    desactivarSesionDemoSessionStorage();
+
+    // 1. Variantes en raíz y dentro de datos
+    const normPerc = normalizarRespuestaOcr({
+      ok: true,
+      percepcion_iva: 1850.5,
+      datos: {
+        fecha: '2026-12-11',
+        importe: 120000,
+        proveedor: 'PROVEEDOR NORTE S.A.',
+        percepcionIIBB: 3600,
+        jurisdiccionIIBB: '917 - Salta'
+      }
+    });
+    assert.equal(normPerc.percepcionIIBB, '3600');
+    assert.equal(normPerc.percepcionIVA, '1850.5');
+    assert.equal(normPerc.jurisdiccionIIBB, '917 - Salta');
+    assert.equal(normPerc.tienePercepcionesORetenciones, true);
+    assert.equal(normPerc.tieneDatosFiscales, true);
+
+    // 2. Retenciones SIRCREB / SIRCUPA en resumen bancario
+    const normRet = normalizarRespuestaOcr({
+      ok: true,
+      datos: {
+        clasificacion: 'Resumen Bancario / Mercado Pago',
+        tipoOperacion: 'CONCILIACION',
+        entidad: 'Mercado Pago',
+        retencionesDetectadas: [
+          { tipo: 'SIRCUPA', jurisdiccion: '917 - Salta', fecha: '10/12/2026', importe: 2100 },
+          { tipo: 'SIRCUPA', jurisdiccion: '917 - Salta', fecha: '11/12/2026', importe: 1400.5 }
+        ]
+      }
+    });
+    assert.equal(normRet.retencionesDetectadas.length, 2);
+    assert.equal(normRet.totalRetencionesDetectadas, 3500.5);
+    assert.equal(normRet.tienePercepcionesORetenciones, true);
+
+    // 3. Modo Demo simula percepción IIBB en Factura A y SIRCREB/SIRCUPA en extracto
+    const demoFac = normalizarRespuestaOcr(
+      simularLecturaOcrDemo({ archivoNombre: 'factura_a.jpg', archivoTipo: 'image/jpeg' })
+    );
+    assert.equal(Number(demoFac.percepcionIIBB) > 0, true);
+    assert.equal(demoFac.jurisdiccionIIBB, '917 - Salta');
+    assert.equal(demoFac.tienePercepcionesORetenciones, true);
+
+    const demoExt = normalizarRespuestaOcr(
+      simularLecturaOcrDemo({ archivoNombre: 'extracto_macro.pdf', archivoTipo: 'application/pdf' })
+    );
+    assert.equal(demoExt.retencionesDetectadas.length >= 1, true);
+    assert.equal(demoExt.totalRetencionesDetectadas > 0, true);
+
+    // 4. uploadReceipt envía percepcionIIBB, percepcionIVA, jurisdiccionIIBB y retencionesDetectadas en producción
+    let bodyUpload = null;
+    globalThis.fetch = async (_url, opts) => {
+      bodyUpload = JSON.parse(opts.body);
+      return {
+        ok: true,
+        text: async () =>
+          JSON.stringify({
+            ok: true,
+            filasRetPercSircreb: 2,
+            mensaje: 'Comprobante guardado'
+          })
+      };
+    };
+
+    const resUp = await uploadReceipt({
+      cuit: '27301112223',
+      pin: '7788',
+      payload: {
+        clasificacion: 'Gasto operativo',
+        importe: 120000,
+        percepcionIIBB: 3600,
+        percepcionIVA: 1850.5,
+        jurisdiccionIIBB: '917 - Salta',
+        retencionesDetectadas: [{ tipo: 'SIRCREB', importe: 1500, jurisdiccion: '917 - Salta' }]
+      }
+    });
+
+    assert.equal(resUp.filasRetPercSircreb, 2);
+    assert.equal(bodyUpload.payload.percepcionIIBB, 3600);
+    assert.equal(bodyUpload.payload.percepcionIVA, 1850.5);
+    assert.equal(bodyUpload.payload.jurisdiccionIIBB, '917 - Salta');
+    assert.equal(bodyUpload.payload.retencionesDetectadas.length, 1);
   } finally {
     desactivarSesionDemoSessionStorage();
     globalThis.window = prevWindow;
