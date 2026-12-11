@@ -59,6 +59,7 @@ import {
 } from '../utils/storage.js';
 
 import { comprimirImagenParaOcr } from '../utils/imageCompressor.js';
+import { normalizarRespuestaOcr } from '../utils/ocrMapper.js';
 export { comprimirImagenParaOcr };
 
 const DEMO_DB_KEY = 'gr_portal_demo_db_v2';
@@ -1087,6 +1088,8 @@ async function postAppsScript(action, cuit, pin, payload, extraRoot = null, opti
       apiErr.planActual = json.planActual || '';
       apiErr.limite = json.limite ?? null;
       apiErr.mensaje = json.mensaje || json.error || '';
+      apiErr.error = json.error || json.mensaje || '';
+      apiErr.fromServerOkFalse = true;
       throw apiErr;
     }
     return json;
@@ -1113,25 +1116,74 @@ export async function analyzeReceipt({ cuit, pin, payload }) {
       abortErr.name = 'AbortError';
       throw abortErr;
     }
-    return simularLecturaOcrDemo({
+    const demoRes = simularLecturaOcrDemo({
       archivoNombre: payload?.archivoNombre || '',
-      archivoTipo: payload?.archivoTipo || ''
+      archivoTipo: payload?.archivoTipo || payload?.mimeType || ''
     });
+    return {
+      ...demoRes,
+      datosNormalizados: normalizarRespuestaOcr(demoRes)
+    };
   }
 
-  return postAppsScript(
-    'analyzeReceipt',
-    cuit,
-    pin,
-    {
-      archivoBase64: payload?.archivoBase64 || '',
-      archivoTipo: payload?.archivoTipo || 'image/jpeg',
-      archivoNombre: payload?.archivoNombre || 'comprobante.jpg',
-      observacion: payload?.observacion || ''
-    },
-    null,
-    { timeoutMs, signal }
-  );
+  // Limpiar prefijo data:...;base64, y saltos de línea del Base64 antes de enviar
+  const base64Limpio = String(payload?.archivoBase64 || payload?.base64 || '')
+    .replace(/^data:[^;]+;base64,/i, '')
+    .replace(/\s+/g, '')
+    .trim();
+
+  const tipoRaw = String(payload?.mimeType || payload?.archivoTipo || '').trim().toLowerCase();
+  const nombreRaw = String(payload?.archivoNombre || '').trim();
+  const esPdf = tipoRaw === 'application/pdf' || nombreRaw.toLowerCase().endsWith('.pdf');
+  const esCsv =
+    tipoRaw === 'text/csv' ||
+    tipoRaw === 'application/csv' ||
+    nombreRaw.toLowerCase().endsWith('.csv');
+  const mimeTypeFinal = esPdf ? 'application/pdf' : esCsv ? 'text/csv' : 'image/jpeg';
+
+  try {
+    const res = await postAppsScript(
+      'analyzeReceipt',
+      cuit,
+      pin,
+      {
+        archivoBase64: base64Limpio,
+        mimeType: mimeTypeFinal,
+        archivoTipo: mimeTypeFinal,
+        archivoNombre:
+          nombreRaw || (esPdf ? 'comprobante.pdf' : esCsv ? 'extracto.csv' : 'comprobante.jpg'),
+        observacion: payload?.observacion || ''
+      },
+      null,
+      { timeoutMs, signal }
+    );
+
+    if (res && res.ok === false) {
+      const detalle = String(res.error || res.mensaje || res.detalle || '').trim();
+      return {
+        ...res,
+        ok: false,
+        error: detalle || 'El servidor no pudo leer el comprobante.'
+      };
+    }
+
+    return {
+      ...res,
+      ok: res?.ok !== false,
+      datosNormalizados: normalizarRespuestaOcr(res)
+    };
+  } catch (err) {
+    if (err?.fromServerOkFalse) {
+      const detalle = String(err.error || err.mensaje || err.message || '').trim();
+      return {
+        ok: false,
+        error: detalle || 'El servidor no pudo leer el comprobante.',
+        mensaje: detalle || 'El servidor no pudo leer el comprobante.',
+        errorCode: err.errorCode || err.code || ''
+      };
+    }
+    throw err;
+  }
 }
 
 /**

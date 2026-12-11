@@ -5,7 +5,11 @@ import {
   normalizarFechaOcr,
   normalizarRespuestaOcr
 } from '../src/utils/ocrMapper.js';
-import { simularLecturaOcrDemo } from '../src/lib/demoMockData.ts';
+import { analyzeReceipt } from '../src/services/api.js';
+import {
+  desactivarSesionDemoSessionStorage,
+  simularLecturaOcrDemo
+} from '../src/lib/demoMockData.ts';
 
 test('normalizarFechaOcr convierte formatos DD/MM/YYYY, YYYYMMDD y ISO a YYYY-MM-DD', () => {
   assert.equal(normalizarFechaOcr('09/12/2026'), '2026-12-09');
@@ -100,4 +104,103 @@ test('simularLecturaOcrDemo precarga correctamente en Modo Demo (Factura, VEP, T
   );
   assert.equal(demoMp.esConciliacion, true);
   assert.equal(demoMp.clasificacion, 'Resumen Bancario / Mercado Pago');
+});
+
+test('analyzeReceipt limpia prefijo Base64, envía mimeType image/jpeg, normaliza raíz/anidado y propaga error cuando ok:false', async () => {
+  const prevWindow = globalThis.window;
+  const prevFetch = globalThis.fetch;
+
+  const store = new Map();
+  globalThis.window = {
+    sessionStorage: {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k)
+    },
+    localStorage: {
+      getItem: () => null,
+      setItem: () => {},
+      removeItem: () => {}
+    }
+  };
+
+  try {
+    desactivarSesionDemoSessionStorage();
+
+    // 1. Verifica limpieza de data:image/...;base64,, mimeType y lectura en raíz (res.fecha, res.importe)
+    let bodyEnviado = null;
+    globalThis.fetch = async (_url, opts) => {
+      bodyEnviado = JSON.parse(opts.body);
+      return {
+        ok: true,
+        text: async () =>
+          JSON.stringify({
+            ok: true,
+            fecha: '11/12/2026',
+            importe: 54200,
+            proveedor: 'EDESA S.A.',
+            numeroComprobante: '0012-00001234'
+          })
+      };
+    };
+
+    const resRaiz = await analyzeReceipt({
+      cuit: '27301112223',
+      pin: '7788',
+      payload: {
+        archivoBase64: 'data:image/png;base64,QUJDREVGRw==\n',
+        archivoTipo: 'image/png',
+        archivoNombre: 'foto_camara.png'
+      }
+    });
+
+    assert.equal(bodyEnviado.payload.archivoBase64, 'QUJDREVGRw==');
+    assert.equal(bodyEnviado.payload.mimeType, 'image/jpeg');
+    assert.equal(resRaiz.ok, true);
+    assert.equal(resRaiz.datosNormalizados.fecha, '2026-12-11');
+    assert.equal(resRaiz.datosNormalizados.importe, '54200');
+    assert.equal(resRaiz.datosNormalizados.proveedor, 'EDESA S.A.');
+
+    // 2. Verifica bloques anidados comprobante y resultado
+    const desdeComprobante = normalizarRespuestaOcr({
+      ok: true,
+      comprobante: { fecha: '2026-12-10', monto: 9800, emisor: 'YPF' }
+    });
+    assert.equal(desdeComprobante.fecha, '2026-12-10');
+    assert.equal(desdeComprobante.importe, '9800');
+    assert.equal(desdeComprobante.proveedor, 'YPF');
+
+    const desdeResultado = normalizarRespuestaOcr({
+      ok: true,
+      resultado: { fecha: '2026-12-09', total: 12000, razonSocial: 'TELECOM' }
+    });
+    assert.equal(desdeResultado.importe, '12000');
+    assert.equal(desdeResultado.proveedor, 'TELECOM');
+
+    // 3. Verifica propagación del detalle de error cuando ok: false
+    globalThis.fetch = async () => ({
+      ok: true,
+      text: async () =>
+        JSON.stringify({
+          ok: false,
+          error: 'Cuota diaria de Gemini excedida'
+        })
+    });
+
+    const resErr = await analyzeReceipt({
+      cuit: '27301112223',
+      pin: '7788',
+      payload: {
+        archivoBase64: 'QUJD',
+        archivoTipo: 'image/jpeg',
+        archivoNombre: 'ticket.jpg'
+      }
+    });
+    assert.equal(resErr.ok, false);
+    assert.equal(resErr.error, 'Cuota diaria de Gemini excedida');
+  } finally {
+    desactivarSesionDemoSessionStorage();
+    globalThis.window = prevWindow;
+    globalThis.fetch = prevFetch;
+  }
 });

@@ -196,12 +196,15 @@ function primerTexto(candidatos = []) {
 export function normalizarRespuestaOcr(respuesta = null) {
   if (!respuesta || typeof respuesta !== 'object') return null;
 
-  const datos =
+  const anidado =
     (respuesta.datos && typeof respuesta.datos === 'object' && respuesta.datos) ||
-    (respuesta.data && typeof respuesta.data === 'object' && respuesta.data) ||
-    (respuesta.resultado && typeof respuesta.resultado === 'object' && respuesta.resultado) ||
     (respuesta.comprobante && typeof respuesta.comprobante === 'object' && respuesta.comprobante) ||
-    respuesta;
+    (respuesta.resultado && typeof respuesta.resultado === 'object' && respuesta.resultado) ||
+    (respuesta.data && typeof respuesta.data === 'object' && respuesta.data) ||
+    null;
+
+  // Fusiona raíz + bloque anidado (datos/comprobante/resultado/data) para tolerar cualquier formato
+  const datos = anidado ? { ...respuesta, ...anidado } : respuesta;
 
   if (!datos || typeof datos !== 'object') return null;
 

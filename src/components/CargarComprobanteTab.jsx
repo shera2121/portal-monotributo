@@ -336,8 +336,17 @@ export default function CargarComprobanteTab({
 
         if (requestId !== ocrRequestIdRef.current) return;
 
-        const datosNormalizadosAplicados =
-          res?.ok !== false && aplicarDatosIA(res, { respetarEditados });
+        if (res?.ok === false) {
+          const detalleError = String(res?.error || res?.mensaje || res?.detalle || '').trim();
+          setErrorIA(
+            detalleError
+              ? `No se pudo leer con IA: ${detalleError}. Igual podés enviar solo con la foto o completar manualmente.`
+              : 'No se pudieron detectar datos automáticamente. Podés enviar igual solo con la foto o completar manualmente.'
+          );
+          return;
+        }
+
+        const datosNormalizadosAplicados = aplicarDatosIA(res, { respetarEditados });
         if (datosNormalizadosAplicados) {
           setAvisoIA(
             res?.demo && res?.mensaje
@@ -345,18 +354,24 @@ export default function CargarComprobanteTab({
               : '✨ Datos leídos con IA — revisá y tocá Enviar'
           );
         } else {
+          const detalleVacio = String(res?.error || res?.mensaje || '').trim();
           setErrorIA(
-            'No se pudieron detectar datos automáticamente. Podés enviar igual solo con la foto o completar manualmente.'
+            detalleVacio
+              ? `Lectura IA sin datos: ${detalleVacio}. Podés enviar igual solo con la foto o completar manualmente.`
+              : 'No se pudieron detectar datos automáticamente. Podés enviar igual solo con la foto o completar manualmente.'
           );
         }
       } catch (err) {
         if (requestId !== ocrRequestIdRef.current) return;
         if (err?.name === 'AbortError' && err?.code !== 'OCR_TIMEOUT') return;
         const fueTimeout = err?.code === 'OCR_TIMEOUT' || err?.name === 'TimeoutError';
+        const detalleErr = String(err?.mensaje || err?.message || '').trim();
         setErrorIA(
           fueTimeout
             ? 'La lectura IA demoró más de 25 s. Podés enviar igual solo con la foto o completar los campos manualmente.'
-            : 'No se pudo analizar con IA en este momento. Igual podés enviar el comprobante solo con la foto y el estudio lo procesa.'
+            : detalleErr
+              ? `No se pudo analizar con IA (${detalleErr}). Igual podés enviar el comprobante solo con la foto.`
+              : 'No se pudo analizar con IA en este momento. Igual podés enviar el comprobante solo con la foto y el estudio lo procesa.'
         );
       } finally {
         if (timeoutTimer) clearTimeout(timeoutTimer);
