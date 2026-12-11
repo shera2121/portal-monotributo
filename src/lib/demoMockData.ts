@@ -194,14 +194,16 @@ export function crearDatosDemoCategoriaC() {
         vigenciaHasta: proximoVto,
         urlPdf: ''
       },
+      plan: 'ELITE',
+      planPortal: 'ELITE',
       planInfo: {
-        codigo: 'PLUS',
-        nombre: 'Plan Plus (Demo)',
+        codigo: 'ELITE',
+        nombre: 'Plan Elite (Demo sin restricciones)',
         estadoCuenta: 'Activo',
         limites: {
-          maxFacturasMes: 40,
-          maxGastosMes: 60,
-          maxClientesAgenda: 50
+          maxFacturasMes: null,
+          maxGastosMes: null,
+          maxClientesAgenda: null
         },
         usoActual: {
           periodo: periodoActual,
@@ -517,5 +519,124 @@ export function crearDatosDemoCategoriaC() {
         estilo: 'verde'
       }
     ]
+  };
+}
+
+/**
+ * Simula la lectura OCR de un comprobante en Modo Demo con el mismo formato
+ * de respuesta que el backend real de Apps Script (analyzeReceipt).
+ */
+export function simularLecturaOcrDemo(payload: {
+  archivoNombre?: string;
+  archivoTipo?: string;
+} = {}) {
+  const hoy = new Date();
+  const fechaHoy = `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, '0')}-${String(
+    hoy.getDate()
+  ).padStart(2, '0')}`;
+  const periodo = fechaHoy.slice(0, 7);
+  const nombre = String(payload?.archivoNombre || '').toLowerCase();
+
+  const esExtracto =
+    payload?.archivoTipo === 'text/csv' ||
+    /\.csv$|extracto|resumen|movimientos|mercadopago|mercado.?pago|galicia|santander|macro|bbva/.test(
+      nombre
+    );
+
+  if (esExtracto) {
+    const entidad = nombre.includes('macro')
+      ? 'Banco Macro'
+      : nombre.includes('galicia')
+        ? 'Banco Galicia'
+        : nombre.includes('santander')
+          ? 'Banco Santander'
+          : nombre.includes('bbva')
+            ? 'BBVA'
+            : 'Mercado Pago';
+    return {
+      ok: true,
+      demo: true,
+      isDemo: true,
+      mensaje: DEMO_SIMULATED_ACTION_MESSAGE,
+      datos: {
+        clasificacion: 'Resumen Bancario / Mercado Pago',
+        tipoOperacion: 'CONCILIACION',
+        entidad,
+        proveedor: entidad,
+        periodo,
+        cantidadMovimientos: 34,
+        fecha: fechaHoy,
+        observacion: `Período ${periodo} — 34 movimientos detectados (Demo)`
+      }
+    };
+  }
+
+  if (/\bvep\b|monotributo|arca|afip/i.test(nombre)) {
+    return {
+      ok: true,
+      demo: true,
+      isDemo: true,
+      mensaje: DEMO_SIMULATED_ACTION_MESSAGE,
+      datos: {
+        clasificacion: 'Pago VEP / Monotributo',
+        tipoComprobante: 'VEP',
+        tipoOperacion: 'Pago Impuesto',
+        fecha: fechaHoy,
+        importe: 80520.12,
+        proveedor: 'ARCA — Monotributo Unificado',
+        cuitEmisor: '33-69345023-9',
+        numeroComprobante: '0000-48291034',
+        observacion: `VEP Monotributo período ${periodo} (lectura demo simulada)`
+      }
+    };
+  }
+
+  if (/ticket|super|mercado|farmacia|estacion|ypf|shell/i.test(nombre)) {
+    return {
+      ok: true,
+      demo: true,
+      isDemo: true,
+      mensaje: DEMO_SIMULATED_ACTION_MESSAGE,
+      datos: {
+        clasificacion: 'Ticket / Otro',
+        tipoComprobante: 'Ticket Factura B',
+        tipoOperacion: 'Compra / Gasto',
+        fecha: fechaHoy,
+        importe: 32450,
+        proveedor: 'ESTACIÓN DE SERVICIO NORTE S.R.L.',
+        cuitEmisor: '30-71122334-5',
+        puntoVenta: 4,
+        numero: 18492,
+        cae: '76480911223344',
+        netoGravado: 26818.18,
+        iva21: 5631.82,
+        iva105: 0,
+        otrosTributos: 0,
+        observacion: 'Combustible y gastos de movilidad (lectura demo simulada)'
+      }
+    };
+  }
+
+  return {
+    ok: true,
+    demo: true,
+    isDemo: true,
+    mensaje: DEMO_SIMULATED_ACTION_MESSAGE,
+    datos: {
+      clasificacion: 'Gasto operativo',
+      tipoComprobante: 'Factura A',
+      tipoOperacion: 'Compra / Gasto',
+      fecha: fechaHoy,
+      importe: 78650,
+      proveedor: 'TELECOM ARGENTINA S.A.',
+      cuitEmisor: '30-63945373-8',
+      numeroComprobante: '0144-09124877',
+      cae: '76471829304512',
+      netoGravado: 65000,
+      iva21: 13650,
+      iva105: 0,
+      otrosTributos: 0,
+      observacion: 'Servicio de internet fibra óptica y telefonía (lectura demo simulada)'
+    }
   };
 }

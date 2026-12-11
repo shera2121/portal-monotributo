@@ -1,10 +1,11 @@
 /**
  * Procesa y comprime automáticamente imágenes de comprobantes/facturas en el cliente
- * usando HTML5 Canvas (ancho máximo 1280px manteniendo proporción, JPEG calidad 0.75),
- * manteniendo PDFs y extractos CSV sin modificar.
+ * usando HTML5 Canvas en memoria (lado mayor máximo 1280px manteniendo proporción,
+ * calidad JPEG 0.75), manteniendo archivos PDF y extractos CSV sin modificar.
  */
 
-export const DEFAULT_MAX_WIDTH_PX = 1280;
+export const DEFAULT_MAX_DIMENSION_PX = 1280;
+export const DEFAULT_MAX_WIDTH_PX = DEFAULT_MAX_DIMENSION_PX;
 export const DEFAULT_JPEG_QUALITY = 0.75;
 
 export function formatBytes(bytes = 0) {
@@ -15,79 +16,131 @@ export function formatBytes(bytes = 0) {
 }
 
 /**
- * Redimensiona una imagen (image/*) manteniendo su proporción a un ancho máximo
- * (por defecto 1280px) y la exporta en image/jpeg con calidad 0.75 usando HTML5 Canvas.
+ * Redimensiona una imagen (JPEG/PNG/WebP u otro image/*) usando <canvas> en memoria
+ * para que su lado mayor no supere maxDimension (1280px) y calidad JPEG 0.75.
  */
 export async function comprimirImagenCanvas(
   file,
-  { maxWidth = DEFAULT_MAX_WIDTH_PX, quality = DEFAULT_JPEG_QUALITY } = {}
+  {
+    maxDimension = DEFAULT_MAX_DIMENSION_PX,
+    maxWidth = DEFAULT_MAX_DIMENSION_PX,
+    quality = DEFAULT_JPEG_QUALITY
+  } = {}
 ) {
+  const limite = Math.min(
+    Number(maxDimension) || DEFAULT_MAX_DIMENSION_PX,
+    Number(maxWidth) || DEFAULT_MAX_DIMENSION_PX
+  );
   const originalSize = Number(file?.size) || 0;
-  const dataUrlOriginal = await leerComoDataUrl(file);
-  const img = await cargarImagen(dataUrlOriginal);
 
-  const origWidth = img.naturalWidth || img.width || 0;
-  const origHeight = img.naturalHeight || img.height || 0;
-  if (!origWidth || !origHeight) {
-    throw new Error('No se pudieron leer las dimensiones de la imagen.');
+  let sourceDrawable = null;
+  let origWidth = 0;
+  let origHeight = 0;
+  let dataUrlOriginal = '';
+  let bitmapToClose = null;
+
+  // createImageBitmap es más rápido en celulares y respeta orientación EXIF
+  if (typeof createImageBitmap === 'function') {
+    try {
+      const bitmap = await createImageBitmap(file);
+      sourceDrawable = bitmap;
+      bitmapToClose = bitmap;
+      origWidth = bitmap.width || 0;
+      origHeight = bitmap.height || 0;
+    } catch {
+      sourceDrawable = null;
+    }
   }
 
-  let width = origWidth;
-  let height = origHeight;
-  if (width > maxWidth) {
-    height = Math.max(1, Math.round((height * maxWidth) / width));
-    width = maxWidth;
+  if (!sourceDrawable) {
+    dataUrlOriginal = await leerComoDataUrl(file);
+    const img = await cargarImagen(dataUrlOriginal);
+    sourceDrawable = img;
+    origWidth = img.naturalWidth || img.width || 0;
+    origHeight = img.naturalHeight || img.height || 0;
   }
 
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext('2d');
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, width, height);
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(img, 0, 0, width, height);
+  try {
+    if (!origWidth || !origHeight) {
+      throw new Error('No se pudieron leer las dimensiones de la imagen.');
+    }
 
-  const compressedDataUrl = canvas.toDataURL('image/jpeg', quality);
-  const compressedBase64 = compressedDataUrl.split(',')[1] || '';
-  const compressedSize = Math.round((compressedBase64.length * 3) / 4);
+    const ladoMayor = Math.max(origWidth, origHeight);
+    let width = origWidth;
+    let height = origHeight;
+    if (ladoMayor > limite) {
+      const ratio = limite / ladoMayor;
+      width = Math.max(1, Math.round(origWidth * ratio));
+      height = Math.max(1, Math.round(origHeight * ratio));
+    }
 
-  // Si ya era un JPEG chico que no superaba el ancho máximo y al recomprimir pesó más, conservar el original
-  const mantenerOriginal =
-    file.type === 'image/jpeg' &&
-    origWidth <= maxWidth &&
-    originalSize > 0 &&
-    compressedSize >= originalSize;
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('No se pudo inicializar el lienzo de compresión.');
+    }
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, width, height);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(sourceDrawable, 0, 0, width, height);
 
-  if (mantenerOriginal) {
+    const compressedDataUrl = canvas.toDataURL('image/jpeg', quality);
+    const compressedBase64 = compressedDataUrl.split(',')[1] || '';
+    const compressedSize = Math.round((compressedBase64.length * 3) / 4);
+
+    // Si ya era un JPEG chico que no superaba 1280px en ningún lado y al recomprimir pesó más, conservar original
+    const mantenerOriginal =
+      file.type === 'image/jpeg' &&
+      ladoMayor <= limite &&
+      originalSize > 0 &&
+      compressedSize >= originalSize;
+
+    if (mantenerOriginal) {
+      const finalDataUrl = dataUrlOriginal || (await leerComoDataUrl(file));
+      return {
+        tipo: 'image/jpeg',
+        width: origWidth,
+        height: origHeight,
+        tamanoFinal: originalSize,
+        comprimido: false,
+        dataUrl: finalDataUrl,
+        base64: finalDataUrl.split(',')[1] || ''
+      };
+    }
+
     return {
       tipo: 'image/jpeg',
-      width: origWidth,
-      height: origHeight,
-      tamanoFinal: originalSize,
-      comprimido: false,
-      dataUrl: dataUrlOriginal,
-      base64: dataUrlOriginal.split(',')[1] || ''
+      width,
+      height,
+      tamanoFinal: compressedSize,
+      comprimido: originalSize > 0 ? compressedSize < originalSize : true,
+      dataUrl: compressedDataUrl,
+      base64: compressedBase64
     };
+  } finally {
+    if (bitmapToClose && typeof bitmapToClose.close === 'function') {
+      try {
+        bitmapToClose.close();
+      } catch {
+        // Ignorar
+      }
+    }
   }
-
-  return {
-    tipo: 'image/jpeg',
-    width,
-    height,
-    tamanoFinal: compressedSize,
-    comprimido: originalSize > 0 ? compressedSize < originalSize : true,
-    dataUrl: compressedDataUrl,
-    base64: compressedBase64
-  };
 }
 
-export async function prepararArchivoComprobante(
+/**
+ * Utilidad rápida para OCR en el cliente:
+ * - Redimensiona imágenes (JPEG/PNG/WebP) en <canvas> en memoria a un máximo de 1280px
+ *   en su lado mayor y calidad JPEG 0.75.
+ * - Deja archivos PDF (y CSV) intactos sin recomprimir.
+ */
+export async function comprimirImagenParaOcr(
   file,
   {
-    maxWidth = DEFAULT_MAX_WIDTH_PX,
-    maxDimension = DEFAULT_MAX_WIDTH_PX,
+    maxDimension = DEFAULT_MAX_DIMENSION_PX,
     quality = DEFAULT_JPEG_QUALITY
   } = {}
 ) {
@@ -108,7 +161,7 @@ export async function prepararArchivoComprobante(
     throw new Error('Formato no soportado. Subí una foto (JPG, PNG, WEBP), un PDF o un extracto CSV.');
   }
 
-  // Los PDF y CSV se envían sin modificar
+  // Los PDF y CSV se devuelven sin modificar
   if (esPdf || esCsv) {
     const dataUrl = await leerComoDataUrl(file);
     return {
@@ -120,19 +173,22 @@ export async function prepararArchivoComprobante(
       esPdf,
       esCsv,
       previewUrl: esCsv ? '' : dataUrl,
+      dataUrl,
       base64: dataUrl.split(',')[1] || ''
     };
   }
 
-  // Toda imagen (image/*) pasa por compresión HTML5 Canvas (máx. 1280px de ancho, JPEG 0.75)
-  const anchoObjetivo = Math.min(Number(maxWidth) || DEFAULT_MAX_WIDTH_PX, Number(maxDimension) || DEFAULT_MAX_WIDTH_PX);
   const resultado = await comprimirImagenCanvas(file, {
-    maxWidth: anchoObjetivo,
+    maxDimension,
     quality
   });
 
+  const nombreJpg = /\.jpe?g$/i.test(String(file.name || ''))
+    ? file.name
+    : `${String(file.name || 'comprobante').replace(/\.[^.]+$/, '')}.jpg`;
+
   return {
-    nombre: file.name,
+    nombre: resultado.comprimido ? nombreJpg : file.name,
     tipo: resultado.tipo,
     tamanoOriginal: originalSize,
     tamanoFinal: resultado.tamanoFinal,
@@ -142,8 +198,24 @@ export async function prepararArchivoComprobante(
     width: resultado.width,
     height: resultado.height,
     previewUrl: resultado.dataUrl,
+    dataUrl: resultado.dataUrl,
     base64: resultado.base64
   };
+}
+
+export async function prepararArchivoComprobante(
+  file,
+  {
+    maxWidth = DEFAULT_MAX_DIMENSION_PX,
+    maxDimension = DEFAULT_MAX_DIMENSION_PX,
+    quality = DEFAULT_JPEG_QUALITY
+  } = {}
+) {
+  const limite = Math.min(
+    Number(maxWidth) || DEFAULT_MAX_DIMENSION_PX,
+    Number(maxDimension) || DEFAULT_MAX_DIMENSION_PX
+  );
+  return comprimirImagenParaOcr(file, { maxDimension: limite, quality });
 }
 
 function leerComoDataUrl(file) {

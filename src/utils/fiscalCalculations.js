@@ -488,30 +488,98 @@ export const PLANES_CONFIG_DEFAULT = {
   }
 };
 
-export function normalizarPlanInfo(rawPlanInfo = null, rawCliente = {}) {
-  const codigoRaw = String(
-    rawPlanInfo?.codigo || rawCliente?.Plan || rawCliente?.plan || 'BASICO'
-  )
+export const PLANES_ACTIVOS_VALIDOS = new Set(['BASICO', 'PLUS', 'ELITE']);
+
+export function extraerCodigoPlanRaw(rawPlanInfo = null, rawCliente = {}, rawRoot = null) {
+  const candidatos = [
+    rawPlanInfo?.codigo,
+    rawPlanInfo?.plan,
+    rawCliente?.planPortal,
+    rawCliente?.Plan_Portal,
+    rawCliente?.plan_portal,
+    rawCliente?.['Plan Portal'],
+    rawCliente?.['Plan_Portal'],
+    rawCliente?.plan,
+    rawCliente?.Plan,
+    rawCliente?.Plan_App,
+    rawCliente?.planApp,
+    rawRoot?.planPortal,
+    rawRoot?.Plan_Portal,
+    rawRoot?.plan_portal,
+    rawRoot?.['Plan Portal'],
+    rawRoot?.plan,
+    rawRoot?.Plan,
+    rawRoot?.planInfo?.codigo,
+    rawRoot?.planInfo?.plan
+  ];
+
+  for (const cand of candidatos) {
+    if (cand === undefined || cand === null) continue;
+    const texto = String(cand).trim();
+    if (texto) return texto;
+  }
+  return '';
+}
+
+export function normalizarCodigoPlanStrict(valorRaw = '') {
+  const limpio = String(valorRaw || '')
     .trim()
     .toUpperCase()
     .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '');
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/^PLAN[\s_-]+/, '')
+    .replace(/\s+/g, '_');
 
-  const codigo =
-    codigoRaw === 'ELITE' ? 'ELITE' : codigoRaw === 'PLUS' ? 'PLUS' : 'BASICO';
+  if (!limpio || limpio === 'S/D' || limpio === '-' || limpio === 'NONE' || limpio === 'NINGUNO' || limpio === 'NULL') {
+    return 'SIN_PLAN';
+  }
+  if (limpio === 'SIN_PLAN' || limpio === 'SINPLAN' || limpio === 'NO_ACTIVO') {
+    return 'SIN_PLAN';
+  }
+  if (limpio === 'INACTIVO' || limpio === 'DESACTIVADO' || limpio === 'VENCIDO') {
+    return 'INACTIVO';
+  }
+  if (limpio === 'ELITE' || limpio.startsWith('ELITE_')) return 'ELITE';
+  if (limpio === 'PLUS' || limpio.startsWith('PLUS_')) return 'PLUS';
+  if (limpio === 'BASICO' || limpio.startsWith('BASICO_')) return 'BASICO';
+  return limpio;
+}
+
+export function normalizarPlanInfo(rawPlanInfo = null, rawCliente = {}) {
+  const valorRaw = extraerCodigoPlanRaw(rawPlanInfo, rawCliente);
+  const codigoStrict = normalizarCodigoPlanStrict(valorRaw);
+  const estadoCuenta =
+    String(
+      rawPlanInfo?.estadoCuenta ||
+        rawCliente?.estadoPlan ||
+        rawCliente?.Estado_Plan ||
+        rawCliente?.Estado ||
+        rawCliente?.estado ||
+        'Activo'
+    ).trim() || 'Activo';
+  const estadoPlanNorm = normalizarCodigoPlanStrict(estadoCuenta);
+
+  const planHabilitado =
+    PLANES_ACTIVOS_VALIDOS.has(codigoStrict) &&
+    estadoPlanNorm !== 'INACTIVO' &&
+    estadoPlanNorm !== 'SIN_PLAN';
+
+  const codigo = PLANES_ACTIVOS_VALIDOS.has(codigoStrict) ? codigoStrict : 'BASICO';
   const base = PLANES_CONFIG_DEFAULT[codigo];
-
-  const estadoCuenta = String(
-    rawPlanInfo?.estadoCuenta || rawCliente?.Estado || rawCliente?.estado || 'Activo'
-  ).trim() || 'Activo';
 
   const limSrc = rawPlanInfo?.limites || {};
   const usoSrc = rawPlanInfo?.usoActual || {};
   const featSrc = rawPlanInfo?.features || {};
 
   return {
-    codigo,
-    nombre: String(rawPlanInfo?.nombre || base.nombre),
+    codigo: planHabilitado ? codigo : codigoStrict === 'INACTIVO' || estadoPlanNorm === 'INACTIVO' ? 'INACTIVO' : 'SIN_PLAN',
+    codigoOperativo: codigo,
+    planHabilitado,
+    nombre: planHabilitado
+      ? String(rawPlanInfo?.nombre || base.nombre)
+      : codigoStrict === 'INACTIVO' || estadoPlanNorm === 'INACTIVO'
+        ? 'Plan Inactivo'
+        : 'Sin plan habilitado',
     estadoCuenta,
     limites: {
       maxFacturasMes:
@@ -723,6 +791,8 @@ export const normalizarCliente = (raw = {}, index = 0) => {
     Modalidad_ARCA: modalidadArcaRaw,
     Modo_Facturacion: modalidadArcaRaw,
     arcaModo,
+    plan: extraerCodigoPlanRaw(raw.planInfo, raw),
+    planPortal: extraerCodigoPlanRaw(raw.planInfo, raw),
     planInfo: normalizarPlanInfo(raw.planInfo, raw),
     facturacionAutomatica: esAutomaticoWs,
     Alias: String(

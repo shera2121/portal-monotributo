@@ -31,11 +31,15 @@ import {
   esCredencialDemoReservada,
   estaEnSesionDemoActiva,
   guardarDbDemoSessionStorage,
-  leerDbDemoSessionStorage
+  leerDbDemoSessionStorage,
+  simularLecturaOcrDemo
 } from '../lib/demoMockData.ts';
 import {
+  PLANES_ACTIVOS_VALIDOS,
   cleanCUIT,
+  extraerCodigoPlanRaw,
   normalizarCliente,
+  normalizarCodigoPlanStrict,
   normalizarTextoSinAcentos,
   parseMontoSeguro,
   getHoyISO,
@@ -54,10 +58,62 @@ import {
   guardarJsonSeguro
 } from '../utils/storage.js';
 
+import { comprimirImagenParaOcr } from '../utils/imageCompressor.js';
+export { comprimirImagenParaOcr };
+
 const DEMO_DB_KEY = 'gr_portal_demo_db_v2';
 const APPS_SCRIPT_STORAGE_KEY = 'gr_apps_script_url';
 const TITULO_SUSPENSION_CLIENTES =
   'Suspensión temporal. Comunicate con GR Estudio Impositivo Digital para regularizar tu situación.';
+const MENSAJE_PLAN_NO_HABILITADO =
+  'Tu cuenta está registrada, pero aún no tenés un plan del Portal de Autogestión habilitado. Escribinos por WhatsApp para activar tu plan Básico o Plus.';
+
+/**
+ * Valida en modo real (isDemo === false) que el contribuyente tenga un plan del Portal activo
+ * (BASICO, PLUS o ELITE). Si plan / planPortal viene vacío, nulo, "SIN_PLAN" o "INACTIVO",
+ * devuelve un objeto estructurado de bloqueo para impedir el acceso al panel operativo.
+ */
+export function detectarPlanNoHabilitado(data = null, registro = null) {
+  if (data?.isDemo === true || data?._demo === true) {
+    return null;
+  }
+
+  const cli = registro || data?.cliente || {};
+  const planInfoSrc = cli?.planInfo || data?.planInfo || null;
+  const valorRaw = extraerCodigoPlanRaw(planInfoSrc, cli, data);
+  const codigoNorm = normalizarCodigoPlanStrict(valorRaw);
+
+  const estadoCuentaRaw = String(
+    planInfoSrc?.estadoCuenta || cli?.estadoPlan || cli?.Estado_Plan || data?.estadoPlan || ''
+  ).trim();
+  const estadoPlanNorm = normalizarCodigoPlanStrict(estadoCuentaRaw);
+
+  const planInactivoExplicito =
+    codigoNorm === 'INACTIVO' ||
+    estadoPlanNorm === 'INACTIVO' ||
+    data?.planHabilitado === false ||
+    cli?.planHabilitado === false ||
+    planInfoSrc?.planHabilitado === false;
+
+  const planEsActivoValido = PLANES_ACTIVOS_VALIDOS.has(codigoNorm) && !planInactivoExplicito;
+  if (planEsActivoValido) {
+    return null;
+  }
+
+  const estadoPlan =
+    codigoNorm === 'INACTIVO' || estadoPlanNorm === 'INACTIVO' ? 'INACTIVO' : 'SIN_PLAN';
+
+  return {
+    sinPlanHabilitado: true,
+    codigo: 'SIN_PLAN_HABILITADO',
+    estadoPlan,
+    planRaw: valorRaw || estadoPlan,
+    clienteNombre: String(cli?.Cliente || cli?.nombre || data?.clienteNombre || '').trim(),
+    cuit: cleanCUIT(cli?.CUIT || cli?.cuit || data?.cuit || ''),
+    titulo: 'Portal de Autogestión pendiente de activación',
+    mensaje: MENSAJE_PLAN_NO_HABILITADO
+  };
+}
 
 /**
  * Detecta de forma centralizada si el cliente está en estado "Suspendido" o "Baja"
@@ -574,6 +630,19 @@ export function normalizarRespuestaPortal(data, cuitBuscado = '', pinBuscado = '
         data.ARCA_MODO ??
         'COLA_ESTUDIO',
       planInfo: data.cliente.planInfo ?? data.planInfo ?? null,
+      plan:
+        data.cliente.plan ??
+        data.cliente.Plan ??
+        data.plan ??
+        data.Plan,
+      planPortal:
+        data.cliente.planPortal ??
+        data.cliente.Plan_Portal ??
+        data.cliente.plan_portal ??
+        data.cliente['Plan Portal'] ??
+        data.planPortal ??
+        data.Plan_Portal ??
+        data.plan_portal,
       Alias:
         data.cliente.Alias ??
         data.cliente.alias ??
@@ -849,7 +918,11 @@ export async function getPortalData({ cuit, pin, urlParams = null, urlManual = n
     const suspFirmado = detectarSuspensionAcceso(json, json?.cliente || null);
     if (suspFirmado) return suspFirmado;
     const normalizado = normalizarRespuestaPortal(json, urlParams.cuitParam, urlParams.chatIdParam);
-    if (normalizado) return normalizado;
+    if (normalizado) {
+      const bloqueoPlanFirmado = detectarPlanNoHabilitado(json, normalizado.cliente);
+      if (bloqueoPlanFirmado) return bloqueoPlanFirmado;
+      return normalizado;
+    }
     throw new Error(json?.error || 'El enlace privado expiró o no es válido.');
   }
 
@@ -876,7 +949,11 @@ export async function getPortalData({ cuit, pin, urlParams = null, urlManual = n
   }
 
   const normalizado = normalizarRespuestaPortal(data, cuitLimpio, pinLimpio);
-  if (normalizado) return normalizado;
+  if (normalizado) {
+    const bloqueoPlan = detectarPlanNoHabilitado(data, normalizado.cliente);
+    if (bloqueoPlan) return bloqueoPlan;
+    return normalizado;
+  }
 
   throw new Error('No encontramos un contribuyente donde coincidan ese CUIT y PIN de acceso. Verificá tus datos con el estudio.');
 }
@@ -886,7 +963,7 @@ export async function getPortalData({ cuit, pin, urlParams = null, urlManual = n
  * Body JSON: { action, cuit, pin, payload }
  * Se envía con text/plain;charset=utf-8 para evitar bloqueo CORS preflight de Google Apps Script.
  */
-async function postAppsScript(action, cuit, pin, payload, extraRoot = null) {
+async function postAppsScript(action, cuit, pin, payload, extraRoot = null, options = null) {
   if (estaEnModoDemo()) {
     await esperar(220);
     return {
@@ -910,6 +987,30 @@ async function postAppsScript(action, cuit, pin, payload, extraRoot = null) {
     payload
   };
 
+  const timeoutMs = Number(options?.timeoutMs) || 0;
+  const externalSignal = options?.signal || null;
+  const controller = timeoutMs > 0 || externalSignal ? new AbortController() : null;
+  let timedOut = false;
+  let timerId = null;
+  const onExternalAbort = () => controller?.abort();
+
+  if (controller) {
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        const abortErr = new Error('Solicitud cancelada.');
+        abortErr.name = 'AbortError';
+        throw abortErr;
+      }
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+    if (timeoutMs > 0) {
+      timerId = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, timeoutMs);
+    }
+  }
+
   let res;
   try {
     res = await fetch(urlBase, {
@@ -918,12 +1019,29 @@ async function postAppsScript(action, cuit, pin, payload, extraRoot = null) {
       headers: {
         'Content-Type': 'text/plain;charset=utf-8'
       },
+      ...(controller ? { signal: controller.signal } : {}),
       body: JSON.stringify(bodyObj)
     });
   } catch (errNet) {
+    if (timedOut) {
+      const timeoutErr = new Error(
+        `La lectura demoró más de ${Math.round(timeoutMs / 1000)} segundos.`
+      );
+      timeoutErr.code = 'OCR_TIMEOUT';
+      timeoutErr.name = 'TimeoutError';
+      throw timeoutErr;
+    }
+    if (errNet?.name === 'AbortError') {
+      throw errNet;
+    }
     throw new Error(
       `Error de red al enviar "${action}" al servidor del estudio: ${errNet?.message || 'sin conexión o bloqueado por el navegador'}.`
     );
+  } finally {
+    if (timerId) clearTimeout(timerId);
+    if (externalSignal) {
+      externalSignal.removeEventListener('abort', onExternalAbort);
+    }
   }
 
   const text = await res.text();
@@ -968,72 +1086,35 @@ async function postAppsScript(action, cuit, pin, payload, extraRoot = null) {
  * Sin ninguna API key en el frontend.
  */
 export async function analyzeReceipt({ cuit, pin, payload }) {
-  if (estaEnModoDemo()) {
-    await esperar(700);
-    const nombre = String(payload?.archivoNombre || '').toLowerCase();
-    const esExtracto =
-      payload?.archivoTipo === 'text/csv' ||
-      /\.csv$|extracto|resumen|movimientos|mercadopago|mercado.?pago|galicia|santander|macro|bbva/.test(nombre);
+  const signal = payload?.signal || null;
+  const timeoutMs = Number(payload?.timeoutMs) > 0 ? Number(payload.timeoutMs) : 15000;
 
-    if (esExtracto) {
-      const entidad = nombre.includes('macro')
-        ? 'Banco Macro'
-        : nombre.includes('galicia')
-          ? 'Banco Galicia'
-          : nombre.includes('santander')
-            ? 'Banco Santander'
-            : nombre.includes('bbva')
-              ? 'BBVA'
-              : 'Mercado Pago';
-      const periodo = getHoyISO().slice(0, 7);
-      return {
-        ok: true,
-        demo: true,
-        isDemo: true,
-        mensaje: DEMO_SIMULATED_ACTION_MESSAGE,
-        datos: {
-          clasificacion: 'Resumen Bancario / Mercado Pago',
-          tipoOperacion: 'CONCILIACION',
-          entidad,
-          proveedor: entidad,
-          periodo,
-          cantidadMovimientos: 34,
-          fecha: getHoyISO(),
-          observacion: `Período ${periodo} — 34 movimientos detectados (Demo)`
-        }
-      };
+  if (estaEnModoDemo() || payload?.isDemo === true) {
+    await esperar(450);
+    if (signal?.aborted) {
+      const abortErr = new Error('Solicitud cancelada.');
+      abortErr.name = 'AbortError';
+      throw abortErr;
     }
-
-    return {
-      ok: true,
-      demo: true,
-      isDemo: true,
-      mensaje: DEMO_SIMULATED_ACTION_MESSAGE,
-      datos: {
-        clasificacion: 'Gasto operativo',
-        tipoComprobante: 'Factura A',
-        tipoOperacion: 'Compra / Gasto',
-        fecha: getHoyISO(),
-        importe: 78650,
-        proveedor: 'TELECOM ARGENTINA S.A.',
-        cuitEmisor: '30-63945373-8',
-        numeroComprobante: '0144-09124877',
-        cae: '76471829304512',
-        netoGravado: 65000,
-        iva21: 13650,
-        iva105: 0,
-        otrosTributos: 0,
-        observacion: 'Servicio de internet fibra óptica y telefonía (lectura demo simulada)'
-      }
-    };
+    return simularLecturaOcrDemo({
+      archivoNombre: payload?.archivoNombre || '',
+      archivoTipo: payload?.archivoTipo || ''
+    });
   }
 
-  return postAppsScript('analyzeReceipt', cuit, pin, {
-    archivoBase64: payload.archivoBase64 || '',
-    archivoTipo: payload.archivoTipo || 'image/jpeg',
-    archivoNombre: payload.archivoNombre || 'comprobante.jpg',
-    observacion: payload.observacion || ''
-  });
+  return postAppsScript(
+    'analyzeReceipt',
+    cuit,
+    pin,
+    {
+      archivoBase64: payload?.archivoBase64 || '',
+      archivoTipo: payload?.archivoTipo || 'image/jpeg',
+      archivoNombre: payload?.archivoNombre || 'comprobante.jpg',
+      observacion: payload?.observacion || ''
+    },
+    null,
+    { timeoutMs, signal }
+  );
 }
 
 /**

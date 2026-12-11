@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
+  Crown,
   Fingerprint,
   KeyRound,
   Lock,
@@ -27,6 +28,8 @@ export default function LoginScreen({
   errorExterno,
   suspensionInfo = null,
   onLimpiarSuspension,
+  planBloqueadoInfo = null,
+  onLimpiarPlanBloqueado,
   modoDemo,
   onAbrirModoEstudio,
   privacidadAceptada,
@@ -122,8 +125,13 @@ export default function LoginScreen({
 
   const errorMostrar = errorLocal || errorExterno;
   const estaSuspendido = Boolean(suspensionInfo && suspensionInfo.suspendido === true);
+  const sinPlanHabilitado =
+    !estaSuspendido && Boolean(planBloqueadoInfo && planBloqueadoInfo.sinPlanHabilitado === true);
   const cuitSuspendidoFormateado = formatCUIT(
     suspensionInfo?.cuit || cuitVisual || perfilBiometrico?.cuit || ''
+  );
+  const cuitSinPlanFormateado = formatCUIT(
+    planBloqueadoInfo?.cuit || cuitVisual || perfilBiometrico?.cuit || ''
   );
   const mensajeWhatsappSuspension = `Hola GR Estudio Impositivo Digital, me figura un aviso de ${
     suspensionInfo?.estado || 'Suspensión temporal'
@@ -134,12 +142,22 @@ export default function LoginScreen({
     mensajeWhatsappSuspension
   )}`;
 
+  const mensajeWhatsappActivarPlan = `Hola ${ESTUDIO_INFO.nombreCompleto}, mi cuenta ya está registrada${
+    planBloqueadoInfo?.clienteNombre ? ` (${planBloqueadoInfo.clienteNombre})` : ''
+  }${
+    cuitSinPlanFormateado ? ` — CUIT ${cuitSinPlanFormateado}` : ''
+  }, y quisiera activar mi plan Básico o Plus en el Portal de Autogestión.`;
+  const urlWhatsappActivarPlan = `https://wa.me/${ESTUDIO_INFO.whatsappContacto || ''}?text=${encodeURIComponent(
+    mensajeWhatsappActivarPlan
+  )}`;
+
   const handleVolverCambiarCuit = () => {
     setCuitVisual('');
     setPin('');
     setErrorLocal('');
     setErrorBiometria('');
     onLimpiarSuspension?.();
+    onLimpiarPlanBloqueado?.();
   };
 
   return (
@@ -226,6 +244,64 @@ export default function LoginScreen({
                   <ArrowLeft className="w-4 h-4 shrink-0" />
                   <span>Volver / Cambiar CUIT</span>
                 </button>
+              </div>
+            </section>
+          ) : sinPlanHabilitado ? (
+            <section className="bg-white rounded-3xl shadow-xl border-2 border-petroleo/25 overflow-hidden">
+              <div className="bg-petroleo-50 border-b border-petroleo/15 px-6 py-5 text-center space-y-3">
+                <div className="w-14 h-14 rounded-2xl bg-petroleo text-hueso flex items-center justify-center mx-auto shadow-md">
+                  <Crown className="w-7 h-7" />
+                </div>
+
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider px-3 py-1 rounded-full bg-ladrillo text-white">
+                  {planBloqueadoInfo?.estadoPlan === 'INACTIVO'
+                    ? 'Plan del Portal: Inactivo'
+                    : 'Plan del Portal: Pendiente de activación'}
+                </span>
+
+                <h2 className="text-base sm:text-lg font-black text-petroleo leading-snug">
+                  {planBloqueadoInfo?.titulo || 'Activá tu plan del Portal de Autogestión'}
+                </h2>
+
+                {(planBloqueadoInfo?.clienteNombre || cuitSinPlanFormateado) && (
+                  <p className="text-xs font-bold text-slate-600">
+                    {planBloqueadoInfo?.clienteNombre ? `${planBloqueadoInfo.clienteNombre} · ` : ''}
+                    {cuitSinPlanFormateado ? `CUIT ${cuitSinPlanFormateado}` : ''}
+                  </p>
+                )}
+              </div>
+
+              <div className="p-6 space-y-5">
+                <div className="rounded-2xl bg-hueso/70 border border-hueso-border p-4 text-center space-y-1.5">
+                  <p className="text-xs sm:text-sm font-bold text-petroleo leading-relaxed">
+                    {planBloqueadoInfo?.mensaje ||
+                      'Tu cuenta está registrada, pero aún no tenés un plan del Portal de Autogestión habilitado. Escribinos por WhatsApp para activar tu plan Básico o Plus.'}
+                  </p>
+                  <p className="text-[11px] text-slate-600 font-medium">
+                    {ESTUDIO_INFO.nombreCompleto} ({ESTUDIO_INFO.razonSocial})
+                  </p>
+                </div>
+
+                <div className="space-y-2.5">
+                  <a
+                    href={urlWhatsappActivarPlan}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full py-3.5 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-sm shadow-md flex items-center justify-center gap-2 transition active:scale-[0.99]"
+                  >
+                    <MessageCircle className="w-5 h-5 shrink-0" />
+                    <span>Escribinos por WhatsApp para activar tu plan</span>
+                  </a>
+
+                  <button
+                    type="button"
+                    onClick={handleVolverCambiarCuit}
+                    className="w-full py-3 px-4 rounded-2xl bg-slate-50 hover:bg-slate-100 border-2 border-petroleo/20 text-petroleo font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 transition active:scale-[0.99]"
+                  >
+                    <ArrowLeft className="w-4 h-4 shrink-0" />
+                    <span>Volver al inicio</span>
+                  </button>
+                </div>
               </div>
             </section>
           ) : (

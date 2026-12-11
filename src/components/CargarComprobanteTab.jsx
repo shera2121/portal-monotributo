@@ -29,38 +29,21 @@ import {
   getHoyISO,
   parseMontoSeguro
 } from '../utils/fiscalCalculations.js';
-import { formatBytes, prepararArchivoComprobante } from '../utils/imageCompressor.js';
+import { comprimirImagenParaOcr, formatBytes } from '../utils/imageCompressor.js';
+import {
+  CLASIFICACIONES_COMPROBANTE,
+  normalizarRespuestaOcr
+} from '../utils/ocrMapper.js';
 import { consumirArchivoCompartido } from '../utils/shareTargetStore.js';
 import { parsearDictadoComprobante } from '../utils/voiceParser.js';
 import LoadingOverlay from './LoadingOverlay.jsx';
 import VoiceInputButton from './VoiceInputButton.jsx';
 
-const CLASIFICACIONES = [
-  'Compra / Proveedor',
-  'Gasto operativo',
-  'Resumen Bancario / Mercado Pago',
-  'Pago VEP / Monotributo',
-  'Pago Honorarios',
-  'Ticket / Otro'
-];
+const CLASIFICACIONES = CLASIFICACIONES_COMPROBANTE;
+const OCR_TIMEOUT_MS = 15000;
 
 const PATRON_ARCHIVO_EXTRACTO =
   /\.csv$|extracto|resumen|movimientos|mercadopago|mercado.?pago|galicia|santander|macro|bbva/i;
-
-function normalizarClasificacionIA(valor) {
-  if (!valor) return '';
-  const v = String(valor).trim().toLowerCase();
-  const exacta = CLASIFICACIONES.find((c) => c.toLowerCase() === v);
-  if (exacta) return exacta;
-  if (v.includes('vep') || v.includes('monotributo')) return 'Pago VEP / Monotributo';
-  if (v.includes('honorario')) return 'Pago Honorarios';
-  if (v.includes('resumen') || v.includes('bancar') || v.includes('mercado pago') || v.includes('concili')) {
-    return 'Resumen Bancario / Mercado Pago';
-  }
-  if (v.includes('compra') || v.includes('proveedor')) return 'Compra / Proveedor';
-  if (v.includes('gasto')) return 'Gasto operativo';
-  return 'Ticket / Otro';
-}
 
 export default function CargarComprobanteTab({
   cliente = null,
@@ -76,12 +59,12 @@ export default function CargarComprobanteTab({
 }) {
   const listaComprasSegura = Array.isArray(comprasGastos) ? comprasGastos : [];
   const planActivo = planInfo || cliente?.planInfo || null;
-  const permiteLecturaIa = planActivo?.features?.lecturaIaGastos !== false;
-  const permiteDictadoVoz = planActivo?.features?.dictadoVoz !== false;
+  const permiteLecturaIa = Boolean(modoDemo) || planActivo?.features?.lecturaIaGastos !== false;
+  const permiteDictadoVoz = Boolean(modoDemo) || planActivo?.features?.dictadoVoz !== false;
   const limiteGastosMes = planActivo?.limites?.maxGastosMes ?? null;
   const gastosMesActual = Number(planActivo?.usoActual?.gastosMes ?? 0);
   const limiteGastosAlcanzado =
-    limiteGastosMes !== null && gastosMesActual >= Number(limiteGastosMes);
+    !modoDemo && limiteGastosMes !== null && gastosMesActual >= Number(limiteGastosMes);
   const inputCamaraRef = useRef(null);
   const inputGaleriaRef = useRef(null);
 
@@ -112,12 +95,39 @@ export default function CargarComprobanteTab({
 
   // Estados de lectura IA, voz, conciliación y envío
   const [analizandoIA, setAnalizandoIA] = useState(false);
+  const [datosFiscalesPrecargadosIA, setDatosFiscalesPrecargadosIA] = useState(false);
   const [avisoIA, setAvisoIA] = useState('');
   const [errorIA, setErrorIA] = useState('');
   const [errorForm, setErrorForm] = useState('');
   const [avisoVoz, setAvisoVoz] = useState('');
   const [enviando, setEnviando] = useState(false);
   const [resultadoConciliacion, setResultadoConciliacion] = useState(null);
+
+  // Control de edición manual (para no pisar campos editados por el usuario) y cancelación OCR
+  const camposEditadosRef = useRef(new Set());
+  const ocrAbortRef = useRef(null);
+  const ocrRequestIdRef = useRef(0);
+  const observacionRef = useRef('');
+  observacionRef.current = observacion;
+
+  const marcarCampoEditado = useCallback((campo) => {
+    if (campo) camposEditadosRef.current.add(campo);
+  }, []);
+
+  const cancelarOcrEnCurso = useCallback(() => {
+    ocrRequestIdRef.current += 1;
+    if (ocrAbortRef.current) {
+      try {
+        ocrAbortRef.current.abort();
+      } catch {
+        // Ignorar
+      }
+      ocrAbortRef.current = null;
+    }
+    setAnalizandoIA(false);
+  }, []);
+
+  useEffect(() => () => cancelarOcrEnCurso(), [cancelarOcrEnCurso]);
 
   // Estado del validador anti-duplicados
   const [alertaDuplicadoModal, setAlertaDuplicadoModal] = useState(null);
@@ -155,6 +165,8 @@ export default function CargarComprobanteTab({
   }, [esModoConciliacion, archivo, fecha, importeNum, proveedor, cuitEmisor, numeroComprobante, listaComprasSegura]);
 
   const limpiarFormulario = ({ mantenerResultadoConciliacion = false } = {}) => {
+    cancelarOcrEnCurso();
+    camposEditadosRef.current.clear();
     setArchivo(null);
     setClasificacion('');
     setFecha(getHoyISO());
@@ -171,6 +183,7 @@ export default function CargarComprobanteTab({
     setIva105Str('');
     setOtrosTributosStr('');
     setMostrarDetallesIA(false);
+    setDatosFiscalesPrecargadosIA(false);
     setEstadoPago('Pagado');
     setMontoParcialStr('');
     setRecibidoPorShareTarget(false);
@@ -188,71 +201,94 @@ export default function CargarComprobanteTab({
     if (inputGaleriaRef.current) inputGaleriaRef.current.value = '';
   };
 
-  const aplicarDatosIA = (datos = {}) => {
-    if (!datos || typeof datos !== 'object') return;
+  const aplicarDatosIA = useCallback((respuesta = null, { respetarEditados = true } = {}) => {
+    const norm = normalizarRespuestaOcr(respuesta);
+    if (!norm) return false;
+
+    const puedeEscribir = (campo) =>
+      !respetarEditados || !camposEditadosRef.current.has(campo);
+
     setConfirmadoDistinto(false);
 
-    const esConciliacionIA = String(datos.tipoOperacion || '').toUpperCase() === 'CONCILIACION';
+    if (norm.esConciliacion) {
+      if (puedeEscribir('clasificacion')) setClasificacion('Resumen Bancario / Mercado Pago');
+      if (puedeEscribir('tipoOperacion')) setTipoOperacion('CONCILIACION');
+      if (norm.proveedor && puedeEscribir('proveedor')) setProveedor(norm.proveedor);
 
-    if (esConciliacionIA) {
-      setClasificacion('Resumen Bancario / Mercado Pago');
-      setTipoOperacion('CONCILIACION');
-      const entidadDetectada = datos.entidad || datos.proveedor || '';
-      if (entidadDetectada) setProveedor(String(entidadDetectada));
-
-      const movs = datos.cantidadMovimientos ?? datos.movimientosDetectados ?? datos.movimientos;
       const partesObs = [];
-      if (datos.periodo) partesObs.push(`Período ${datos.periodo}`);
-      if (movs) partesObs.push(`${movs} movimientos detectados`);
-      const obsAuto = datos.observacion ? String(datos.observacion) : partesObs.join(' — ');
-      if (obsAuto) setObservacion(obsAuto);
-      if (datos.fecha) setFecha(String(datos.fecha).slice(0, 10));
-      return;
+      if (norm.periodo) partesObs.push(`Período ${norm.periodo}`);
+      if (norm.cantidadMovimientos) {
+        partesObs.push(`${norm.cantidadMovimientos} movimientos detectados`);
+      }
+      const obsAuto = norm.observacion || partesObs.join(' — ');
+      if (obsAuto && puedeEscribir('observacion')) setObservacion(obsAuto);
+      if (norm.fecha && puedeEscribir('fecha')) setFecha(norm.fecha);
+      return true;
     }
 
-    if (datos.clasificacion) setClasificacion(normalizarClasificacionIA(datos.clasificacion));
-    if (datos.tipoComprobante !== undefined && datos.tipoComprobante !== null) {
-      setTipoComprobante(String(datos.tipoComprobante));
+    if (norm.clasificacion && puedeEscribir('clasificacion')) {
+      setClasificacion(norm.clasificacion);
     }
-    if (datos.tipoOperacion !== undefined && datos.tipoOperacion !== null) {
-      setTipoOperacion(String(datos.tipoOperacion));
+    if (norm.fecha && puedeEscribir('fecha')) {
+      setFecha(norm.fecha);
     }
-    if (datos.fecha) setFecha(String(datos.fecha).slice(0, 10));
-    if (datos.importe !== undefined && datos.importe !== null && datos.importe !== '') {
-      setImporteStr(String(datos.importe));
+    if (norm.importe && puedeEscribir('importe')) {
+      setImporteStr(norm.importe);
     }
-    if (datos.proveedor || datos.entidad) setProveedor(String(datos.proveedor || datos.entidad));
-    if (datos.cuitEmisor) setCuitEmisor(String(datos.cuitEmisor));
-    if (datos.numeroComprobante) setNumeroComprobante(String(datos.numeroComprobante));
-    if (datos.cae) setCae(String(datos.cae));
-    if (datos.netoGravado !== undefined && datos.netoGravado !== null && datos.netoGravado !== '') {
-      setNetoGravadoStr(String(datos.netoGravado));
+    if (norm.proveedor && puedeEscribir('proveedor')) {
+      setProveedor(norm.proveedor);
     }
-    if (datos.iva21 !== undefined && datos.iva21 !== null && datos.iva21 !== '') {
-      setIva21Str(String(datos.iva21));
+    if (norm.numeroComprobante && puedeEscribir('numeroComprobante')) {
+      setNumeroComprobante(norm.numeroComprobante);
     }
-    if (datos.iva105 !== undefined && datos.iva105 !== null && datos.iva105 !== '') {
-      setIva105Str(String(datos.iva105));
+    if (norm.observacion && puedeEscribir('observacion')) {
+      setObservacion(norm.observacion);
     }
-    if (datos.otrosTributos !== undefined && datos.otrosTributos !== null && datos.otrosTributos !== '') {
-      setOtrosTributosStr(String(datos.otrosTributos));
-    }
-    if (datos.observacion) setObservacion(String(datos.observacion));
 
-    const hayFiscales = Boolean(
-      datos.cae ||
-        datos.cuitEmisor ||
-        datos.tipoComprobante ||
-        datos.netoGravado ||
-        datos.iva21 ||
-        datos.iva105 ||
-        datos.otrosTributos
-    );
-    if (hayFiscales) setMostrarDetallesIA(true);
-  };
+    let completoAlgunFiscal = false;
+    if (norm.tipoComprobante && puedeEscribir('tipoComprobante')) {
+      setTipoComprobante(norm.tipoComprobante);
+      completoAlgunFiscal = true;
+    }
+    if (norm.tipoOperacion && puedeEscribir('tipoOperacion')) {
+      setTipoOperacion(norm.tipoOperacion);
+      completoAlgunFiscal = true;
+    }
+    if (norm.cuitEmisor && puedeEscribir('cuitEmisor')) {
+      setCuitEmisor(norm.cuitEmisor);
+      completoAlgunFiscal = true;
+    }
+    if (norm.cae && puedeEscribir('cae')) {
+      setCae(norm.cae);
+      completoAlgunFiscal = true;
+    }
+    if (norm.netoGravado && puedeEscribir('netoGravado')) {
+      setNetoGravadoStr(norm.netoGravado);
+      if (Number(norm.netoGravado) > 0) completoAlgunFiscal = true;
+    }
+    if (norm.iva21 && puedeEscribir('iva21')) {
+      setIva21Str(norm.iva21);
+      if (Number(norm.iva21) > 0) completoAlgunFiscal = true;
+    }
+    if (norm.iva105 && puedeEscribir('iva105')) {
+      setIva105Str(norm.iva105);
+      if (Number(norm.iva105) > 0) completoAlgunFiscal = true;
+    }
+    if (norm.otrosTributos && puedeEscribir('otrosTributos')) {
+      setOtrosTributosStr(norm.otrosTributos);
+      if (Number(norm.otrosTributos) > 0) completoAlgunFiscal = true;
+    }
+
+    if (completoAlgunFiscal || norm.tieneDatosFiscales) {
+      setDatosFiscalesPrecargadosIA(true);
+      setMostrarDetallesIA(true);
+    }
+
+    return true;
+  }, []);
 
   const ejecutarLecturaIA = useCallback(
-    async (archivoObj) => {
+    async (archivoObj, { respetarEditados = true } = {}) => {
       if (!permiteLecturaIa) {
         setAvisoIA(
           'Carga manual activa: la lectura automática con IA está disponible desde Plan Plus. Completá los datos y tocá Enviar.'
@@ -260,41 +296,86 @@ export default function CargarComprobanteTab({
         return;
       }
       if (!onAnalizarComprobante || !archivoObj?.base64) return;
+
+      cancelarOcrEnCurso();
+      const requestId = ocrRequestIdRef.current;
+      const controller = new AbortController();
+      ocrAbortRef.current = controller;
+
+      let timeoutTimer = null;
+      const timeoutPromise = new Promise((_, reject) => {
+        timeoutTimer = setTimeout(() => {
+          try {
+            controller.abort();
+          } catch {
+            // Ignorar
+          }
+          const err = new Error('La lectura IA excedió los 15 segundos.');
+          err.code = 'OCR_TIMEOUT';
+          reject(err);
+        }, OCR_TIMEOUT_MS);
+      });
+
       setAnalizandoIA(true);
       setAvisoIA('');
       setErrorIA('');
-      try {
-        const res = await onAnalizarComprobante({
-          archivoBase64: archivoObj.base64,
-          archivoTipo: archivoObj.tipo || 'image/jpeg',
-          archivoNombre: archivoObj.nombre || 'comprobante.jpg',
-          observacion: String(observacion || '').trim()
-        });
 
-        const datos = res?.datos || res?.data || null;
-        if (res?.ok && datos) {
-          aplicarDatosIA(datos);
+      try {
+        const res = await Promise.race([
+          onAnalizarComprobante({
+            archivoBase64: archivoObj.base64,
+            archivoTipo: archivoObj.tipo || 'image/jpeg',
+            archivoNombre: archivoObj.nombre || 'comprobante.jpg',
+            observacion: String(observacionRef.current || '').trim(),
+            isDemo: Boolean(modoDemo),
+            timeoutMs: OCR_TIMEOUT_MS,
+            signal: controller.signal
+          }),
+          timeoutPromise
+        ]);
+
+        if (requestId !== ocrRequestIdRef.current) return;
+
+        const datosNormalizadosAplicados =
+          res?.ok !== false && aplicarDatosIA(res, { respetarEditados });
+        if (datosNormalizadosAplicados) {
           setAvisoIA(
             res?.demo && res?.mensaje
               ? res.mensaje
               : '✨ Datos leídos con IA — revisá y tocá Enviar'
           );
         } else {
-          setErrorIA('No se pudieron leer datos automáticamente. Podés enviar igual el archivo o completar los campos.');
+          setErrorIA(
+            'No se pudieron detectar datos automáticamente. Podés enviar igual solo con la foto o completar manualmente.'
+          );
         }
-      } catch {
-        setErrorIA('No se pudo analizar con IA en este momento. Igual podés enviar el comprobante y el estudio lo procesa.');
+      } catch (err) {
+        if (requestId !== ocrRequestIdRef.current) return;
+        if (err?.name === 'AbortError' && err?.code !== 'OCR_TIMEOUT') return;
+        const fueTimeout = err?.code === 'OCR_TIMEOUT' || err?.name === 'TimeoutError';
+        setErrorIA(
+          fueTimeout
+            ? 'La lectura IA demoró más de 15 s. Podés enviar igual solo con la foto o completar los campos manualmente.'
+            : 'No se pudo analizar con IA en este momento. Igual podés enviar el comprobante solo con la foto y el estudio lo procesa.'
+        );
       } finally {
-        setAnalizandoIA(false);
+        if (timeoutTimer) clearTimeout(timeoutTimer);
+        if (requestId === ocrRequestIdRef.current) {
+          ocrAbortRef.current = null;
+          setAnalizandoIA(false);
+        }
       }
     },
-    [onAnalizarComprobante, observacion, permiteLecturaIa]
+    [onAnalizarComprobante, permiteLecturaIa, modoDemo, cancelarOcrEnCurso, aplicarDatosIA]
   );
 
   // Handler unificado (input archivo + Web Share Target) declarado con useCallback antes del useEffect
   const procesarArchivoSeleccionado = useCallback(
     async (file) => {
       if (!file) return;
+      cancelarOcrEnCurso();
+      camposEditadosRef.current.clear();
+      setDatosFiscalesPrecargadosIA(false);
       setErrorForm('');
       setAvisoIA('');
       setErrorIA('');
@@ -302,7 +383,8 @@ export default function CargarComprobanteTab({
       setConfirmadoDistinto(false);
       setProcesandoArchivo(true);
       try {
-        const proc = await prepararArchivoComprobante(file);
+        // Compresión rápida en cliente (máx. 1280px lado mayor, JPEG 0.75; PDF intacto)
+        const proc = await comprimirImagenParaOcr(file);
         setArchivo(proc);
 
         // Autodetectar extractos bancarios o Mercado Pago por nombre o extensión .csv
@@ -312,17 +394,20 @@ export default function CargarComprobanteTab({
         }
 
         if (proc.comprimido) {
-          onToast?.(`Foto optimizada (${formatBytes(proc.tamanoOriginal)} → ${formatBytes(proc.tamanoFinal)}).`);
+          onToast?.(
+            `Foto optimizada para lectura rápida (${formatBytes(proc.tamanoOriginal)} → ${formatBytes(proc.tamanoFinal)}).`
+          );
         }
         setProcesandoArchivo(false);
-        // Si lecturaIaGastos es false, permite carga manual sin disparar IA
-        await ejecutarLecturaIA(proc);
+
+        // Disparar analyzeReceipt automáticamente en segundo plano sin bloquear edición manual
+        void ejecutarLecturaIA(proc, { respetarEditados: true });
       } catch (err) {
         setProcesandoArchivo(false);
         setErrorForm(err?.message || 'No se pudo cargar el archivo.');
       }
     },
-    [ejecutarLecturaIA, onToast]
+    [cancelarOcrEnCurso, ejecutarLecturaIA, onToast]
   );
 
   const handleSeleccionarArchivo = async (e) => {
@@ -358,12 +443,30 @@ export default function CargarComprobanteTab({
     setErrorForm('');
     setConfirmadoDistinto(false);
 
-    if (parsed.clasificacion) setClasificacion(parsed.clasificacion);
-    if (parsed.fecha) setFecha(parsed.fecha);
-    if (parsed.importe) setImporteStr(String(parsed.importe));
-    if (parsed.proveedor) setProveedor(parsed.proveedor);
-    if (parsed.numeroComprobante) setNumeroComprobante(parsed.numeroComprobante);
-    if (parsed.observacion) setObservacion(parsed.observacion);
+    if (parsed.clasificacion) {
+      marcarCampoEditado('clasificacion');
+      setClasificacion(parsed.clasificacion);
+    }
+    if (parsed.fecha) {
+      marcarCampoEditado('fecha');
+      setFecha(parsed.fecha);
+    }
+    if (parsed.importe) {
+      marcarCampoEditado('importe');
+      setImporteStr(String(parsed.importe));
+    }
+    if (parsed.proveedor) {
+      marcarCampoEditado('proveedor');
+      setProveedor(parsed.proveedor);
+    }
+    if (parsed.numeroComprobante) {
+      marcarCampoEditado('numeroComprobante');
+      setNumeroComprobante(parsed.numeroComprobante);
+    }
+    if (parsed.observacion) {
+      marcarCampoEditado('observacion');
+      setObservacion(parsed.observacion);
+    }
 
     const resumenCampos =
       parsed.camposDetectados.length > 0 ? ` (${parsed.camposDetectados.join(', ')})` : '';
@@ -395,6 +498,7 @@ export default function CargarComprobanteTab({
   };
 
   const ejecutarEnvioReal = async (fueConfirmadoDistinto = false) => {
+    cancelarOcrEnCurso();
     setEnviando(true);
     try {
       const res = await onSubirComprobante({
@@ -500,13 +604,12 @@ export default function CargarComprobanteTab({
     tipoComprobante || tipoOperacion || cuitEmisor || cae || netoGravadoStr || iva21Str || iva105Str || otrosTributosStr
   );
 
+  // Nunca mostrar overlay bloqueante durante la lectura IA en segundo plano
   const mensajeOverlayCarga = procesandoArchivo
     ? 'Optimizando imagen...'
-    : analizandoIA
-      ? 'Analizando comprobante con IA...'
-      : enviando
-        ? 'Enviando comprobante al Estudio...'
-        : '';
+    : enviando
+      ? 'Enviando comprobante al Estudio...'
+      : '';
 
   return (
     <div className="space-y-4">
@@ -783,7 +886,7 @@ export default function CargarComprobanteTab({
               <div className="grid grid-cols-2 gap-3">
                 <button
                   type="button"
-                  disabled={procesandoArchivo || analizandoIA || enviando}
+                  disabled={procesandoArchivo || enviando}
                   onClick={() => inputCamaraRef.current?.click()}
                   className="py-5 px-3 rounded-2xl border-2 border-dashed border-ladrillo/60 bg-ladrillo-50/70 hover:bg-ladrillo-50 disabled:opacity-50 text-ladrillo-dark flex flex-col items-center justify-center gap-2 transition active:scale-[0.98]"
                 >
@@ -796,7 +899,7 @@ export default function CargarComprobanteTab({
 
                 <button
                   type="button"
-                  disabled={procesandoArchivo || analizandoIA || enviando}
+                  disabled={procesandoArchivo || enviando}
                   onClick={() => inputGaleriaRef.current?.click()}
                   className="py-5 px-3 rounded-2xl border-2 border-dashed border-petroleo/40 bg-petroleo-50/60 hover:bg-petroleo-50 disabled:opacity-50 text-petroleo flex flex-col items-center justify-center gap-2 transition active:scale-[0.98]"
                 >
@@ -848,9 +951,12 @@ export default function CargarComprobanteTab({
                   <button
                     type="button"
                     onClick={() => {
+                      cancelarOcrEnCurso();
+                      camposEditadosRef.current.clear();
                       setArchivo(null);
                       setAvisoIA('');
                       setErrorIA('');
+                      setDatosFiscalesPrecargadosIA(false);
                       setConfirmadoDistinto(false);
                     }}
                     className="p-2 rounded-xl text-red-600 hover:bg-red-50 transition"
@@ -891,7 +997,7 @@ export default function CargarComprobanteTab({
                 {archivo?.base64 && (
                   <button
                     type="button"
-                    onClick={() => ejecutarLecturaIA(archivo)}
+                    onClick={() => ejecutarLecturaIA(archivo, { respetarEditados: false })}
                     className="inline-flex items-center gap-1 text-[11px] font-extrabold text-petroleo bg-white hover:bg-emerald-100 border border-emerald-300 px-2.5 py-1 rounded-xl shrink-0 transition"
                   >
                     <RefreshCw className="w-3 h-3" />
@@ -908,7 +1014,7 @@ export default function CargarComprobanteTab({
                 {archivo?.base64 && (
                   <button
                     type="button"
-                    onClick={() => ejecutarLecturaIA(archivo)}
+                    onClick={() => ejecutarLecturaIA(archivo, { respetarEditados: true })}
                     className="inline-flex items-center gap-1 text-[11px] font-extrabold text-petroleo bg-white hover:bg-amber-100 border border-amber-300 px-2.5 py-1 rounded-xl shrink-0 transition"
                   >
                     <Sparkles className="w-3 h-3 text-ladrillo" />
@@ -973,10 +1079,13 @@ export default function CargarComprobanteTab({
                     key={item}
                     type="button"
                     onClick={() => {
+                      marcarCampoEditado('clasificacion');
                       setClasificacion(item);
                       if (item === 'Resumen Bancario / Mercado Pago') {
+                        marcarCampoEditado('tipoOperacion');
                         setTipoOperacion('CONCILIACION');
                       } else if (tipoOperacion === 'CONCILIACION') {
+                        marcarCampoEditado('tipoOperacion');
                         setTipoOperacion('');
                       }
                     }}
@@ -1002,13 +1111,24 @@ export default function CargarComprobanteTab({
 
           {/* 4. DATOS DEL COMPROBANTE (SIMPLIFICADO EN MODO CONCILIACIÓN) */}
           <div className="space-y-3">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
               <label className="block text-xs font-extrabold uppercase tracking-wide text-petroleo">
                 {esModoConciliacion ? '3. Datos del extracto' : '3. Datos del comprobante'}
               </label>
-              <span className="text-[10px] font-semibold text-slate-400">
-                {esModoConciliacion ? 'Campos opcionales' : 'Podés enviar solo con la foto/PDF'}
-              </span>
+              {analizandoIA ? (
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold text-petroleo bg-petroleo-50 border border-petroleo/25 px-2.5 py-1 rounded-full">
+                  <Loader2 className="w-3 h-3 animate-spin text-ladrillo shrink-0" />
+                  <span>✨ Leyendo datos del comprobante con IA...</span>
+                </span>
+              ) : errorIA ? (
+                <span className="text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full">
+                  Lectura IA omitida · Podés enviar solo con la foto
+                </span>
+              ) : (
+                <span className="text-[10px] font-semibold text-slate-400">
+                  {esModoConciliacion ? 'Campos opcionales' : 'Podés enviar solo con la foto/PDF'}
+                </span>
+              )}
             </div>
 
             {esModoConciliacion ? (
@@ -1021,7 +1141,10 @@ export default function CargarComprobanteTab({
                     <input
                       type="text"
                       value={proveedor}
-                      onChange={(e) => setProveedor(e.target.value)}
+                      onChange={(e) => {
+                        marcarCampoEditado('proveedor');
+                        setProveedor(e.target.value);
+                      }}
                       placeholder="Ej: Mercado Pago, Banco Macro, Galicia..."
                       className="w-full px-3.5 py-2.5 rounded-xl border-2 border-slate-200 bg-slate-50 text-sm font-semibold focus:outline-none focus:border-petroleo"
                     />
@@ -1033,7 +1156,10 @@ export default function CargarComprobanteTab({
                     <input
                       type="date"
                       value={fecha}
-                      onChange={(e) => setFecha(e.target.value)}
+                      onChange={(e) => {
+                        marcarCampoEditado('fecha');
+                        setFecha(e.target.value);
+                      }}
                       className="w-full px-3 py-2.5 rounded-xl border-2 border-slate-200 bg-slate-50 text-sm font-semibold focus:outline-none focus:border-petroleo"
                     />
                   </div>
@@ -1046,7 +1172,10 @@ export default function CargarComprobanteTab({
                   <input
                     type="text"
                     value={observacion}
-                    onChange={(e) => setObservacion(e.target.value)}
+                    onChange={(e) => {
+                      marcarCampoEditado('observacion');
+                      setObservacion(e.target.value);
+                    }}
                     placeholder="Ej: Período 2026-11 — 34 movimientos detectados"
                     className="w-full px-3.5 py-2.5 rounded-xl border-2 border-slate-200 bg-slate-50 text-sm focus:outline-none focus:border-petroleo"
                   />
@@ -1061,6 +1190,7 @@ export default function CargarComprobanteTab({
                       type="date"
                       value={fecha}
                       onChange={(e) => {
+                        marcarCampoEditado('fecha');
                         setFecha(e.target.value);
                         setConfirmadoDistinto(false);
                       }}
@@ -1077,6 +1207,7 @@ export default function CargarComprobanteTab({
                         inputMode="decimal"
                         value={importeStr}
                         onChange={(e) => {
+                          marcarCampoEditado('importe');
                           setImporteStr(e.target.value);
                           setConfirmadoDistinto(false);
                         }}
@@ -1096,6 +1227,7 @@ export default function CargarComprobanteTab({
                       type="text"
                       value={proveedor}
                       onChange={(e) => {
+                        marcarCampoEditado('proveedor');
                         setProveedor(e.target.value);
                         setConfirmadoDistinto(false);
                       }}
@@ -1112,6 +1244,7 @@ export default function CargarComprobanteTab({
                       type="text"
                       value={numeroComprobante}
                       onChange={(e) => {
+                        marcarCampoEditado('numeroComprobante');
                         setNumeroComprobante(e.target.value);
                         setConfirmadoDistinto(false);
                       }}
@@ -1128,7 +1261,10 @@ export default function CargarComprobanteTab({
                   <input
                     type="text"
                     value={observacion}
-                    onChange={(e) => setObservacion(e.target.value)}
+                    onChange={(e) => {
+                      marcarCampoEditado('observacion');
+                      setObservacion(e.target.value);
+                    }}
                     placeholder="Ej: Servicio eléctrico estudio, compra de insumos..."
                     className="w-full px-3.5 py-2.5 rounded-xl border-2 border-slate-200 bg-slate-50 text-sm focus:outline-none focus:border-petroleo"
                   />
@@ -1201,13 +1337,16 @@ export default function CargarComprobanteTab({
                     onClick={() => setMostrarDetallesIA((prev) => !prev)}
                     className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs font-extrabold text-petroleo hover:bg-slate-100/70 transition"
                   >
-                    <span className="inline-flex items-center gap-1.5">
-                      <Sparkles className="w-3.5 h-3.5 text-ladrillo" />
-                      <span>
-                        Datos fiscales detallados (CUIT, CAE, IVA){tieneDatosFiscalesIA ? ' • Detectados' : ''}
-                      </span>
+                    <span className="inline-flex items-center gap-1.5 flex-wrap text-left">
+                      <Sparkles className="w-3.5 h-3.5 text-ladrillo shrink-0" />
+                      <span>Datos fiscales detallados (CUIT, CAE, IVA)</span>
+                      {(datosFiscalesPrecargadosIA || tieneDatosFiscalesIA) && (
+                        <span className="inline-flex items-center gap-1 text-[10px] font-black bg-emerald-100 text-emerald-800 border border-emerald-200 px-2 py-0.5 rounded-full">
+                          ✨ Datos fiscales precargados
+                        </span>
+                      )}
                     </span>
-                    {mostrarDetallesIA ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                    {mostrarDetallesIA ? <ChevronUp className="w-4 h-4 shrink-0" /> : <ChevronDown className="w-4 h-4 shrink-0" />}
                   </button>
 
                   {mostrarDetallesIA && (
@@ -1218,7 +1357,10 @@ export default function CargarComprobanteTab({
                           <input
                             type="text"
                             value={tipoComprobante}
-                            onChange={(e) => setTipoComprobante(e.target.value)}
+                            onChange={(e) => {
+                              marcarCampoEditado('tipoComprobante');
+                              setTipoComprobante(e.target.value);
+                            }}
                             placeholder="Ej: Factura A / B / C"
                             className="w-full px-2.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold focus:outline-none focus:border-petroleo"
                           />
@@ -1228,7 +1370,10 @@ export default function CargarComprobanteTab({
                           <input
                             type="text"
                             value={tipoOperacion}
-                            onChange={(e) => setTipoOperacion(e.target.value)}
+                            onChange={(e) => {
+                              marcarCampoEditado('tipoOperacion');
+                              setTipoOperacion(e.target.value);
+                            }}
                             placeholder="Compra / Gasto"
                             className="w-full px-2.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold focus:outline-none focus:border-petroleo"
                           />
@@ -1242,6 +1387,7 @@ export default function CargarComprobanteTab({
                             type="text"
                             value={cuitEmisor}
                             onChange={(e) => {
+                              marcarCampoEditado('cuitEmisor');
                               setCuitEmisor(e.target.value);
                               setConfirmadoDistinto(false);
                             }}
@@ -1254,7 +1400,10 @@ export default function CargarComprobanteTab({
                           <input
                             type="text"
                             value={cae}
-                            onChange={(e) => setCae(e.target.value)}
+                            onChange={(e) => {
+                              marcarCampoEditado('cae');
+                              setCae(e.target.value);
+                            }}
                             placeholder="14 dígitos"
                             className="w-full px-2.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-mono font-semibold focus:outline-none focus:border-petroleo"
                           />
@@ -1268,7 +1417,10 @@ export default function CargarComprobanteTab({
                             type="text"
                             inputMode="decimal"
                             value={netoGravadoStr}
-                            onChange={(e) => setNetoGravadoStr(e.target.value)}
+                            onChange={(e) => {
+                              marcarCampoEditado('netoGravado');
+                              setNetoGravadoStr(e.target.value);
+                            }}
                             placeholder="0"
                             className="w-full px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-bold focus:outline-none focus:border-petroleo"
                           />
@@ -1279,7 +1431,10 @@ export default function CargarComprobanteTab({
                             type="text"
                             inputMode="decimal"
                             value={iva21Str}
-                            onChange={(e) => setIva21Str(e.target.value)}
+                            onChange={(e) => {
+                              marcarCampoEditado('iva21');
+                              setIva21Str(e.target.value);
+                            }}
                             placeholder="0"
                             className="w-full px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-bold focus:outline-none focus:border-petroleo"
                           />
@@ -1290,7 +1445,10 @@ export default function CargarComprobanteTab({
                             type="text"
                             inputMode="decimal"
                             value={iva105Str}
-                            onChange={(e) => setIva105Str(e.target.value)}
+                            onChange={(e) => {
+                              marcarCampoEditado('iva105');
+                              setIva105Str(e.target.value);
+                            }}
                             placeholder="0"
                             className="w-full px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-bold focus:outline-none focus:border-petroleo"
                           />
@@ -1301,7 +1459,10 @@ export default function CargarComprobanteTab({
                             type="text"
                             inputMode="decimal"
                             value={otrosTributosStr}
-                            onChange={(e) => setOtrosTributosStr(e.target.value)}
+                            onChange={(e) => {
+                              marcarCampoEditado('otrosTributos');
+                              setOtrosTributosStr(e.target.value);
+                            }}
                             placeholder="0"
                             className="w-full px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-bold focus:outline-none focus:border-petroleo"
                           />
@@ -1323,20 +1484,18 @@ export default function CargarComprobanteTab({
 
           <button
             type="submit"
-            disabled={enviando || procesandoArchivo || analizandoIA}
+            disabled={enviando || procesandoArchivo}
             className="w-full py-4 rounded-2xl bg-ladrillo hover:bg-ladrillo-dark disabled:opacity-60 text-white font-extrabold text-sm shadow-md flex items-center justify-center gap-2 transition active:scale-[0.99]"
           >
             <UploadCloud className="w-5 h-5" />
             <span>
-              {analizandoIA
-                ? 'Esperando lectura con IA...'
-                : enviando
-                  ? esModoConciliacion
-                    ? 'Procesando extracto...'
-                    : 'Enviando al estudio...'
-                  : esModoConciliacion
-                    ? 'Enviar Extracto para Conciliación'
-                    : 'Enviar Comprobante al Estudio'}
+              {enviando
+                ? esModoConciliacion
+                  ? 'Procesando extracto...'
+                  : 'Enviando al estudio...'
+                : esModoConciliacion
+                  ? 'Enviar Extracto para Conciliación'
+                  : 'Enviar Comprobante al Estudio'}
             </span>
           </button>
         </form>

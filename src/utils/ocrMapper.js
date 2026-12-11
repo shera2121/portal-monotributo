@@ -1,0 +1,334 @@
+/**
+ * ============================================================================
+ * MAPEO Y NORMALIZACIÓN DE RESPUESTA OCR (analyzeReceipt)
+ * ============================================================================
+ * Tolera variantes de nombres de campos devueltos por IA / Apps Script y
+ * normaliza fechas (YYYY-MM-DD), N° de comprobante (0000-00000000), importes,
+ * clasificación y datos fiscales detallados.
+ */
+
+import { limpiarFechasLargasEnTexto, parseMontoSeguro } from './fiscalCalculations.js';
+
+export const CLASIFICACIONES_COMPROBANTE = [
+  'Compra / Proveedor',
+  'Gasto operativo',
+  'Resumen Bancario / Mercado Pago',
+  'Pago VEP / Monotributo',
+  'Pago Honorarios',
+  'Ticket / Otro'
+];
+
+export function normalizarClasificacionOcr(valor, contexto = {}) {
+  const combinado = [
+    valor,
+    contexto.categoria,
+    contexto.tipoComprobante,
+    contexto.tipoOperacion,
+    contexto.proveedor,
+    contexto.observacion
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+
+  if (!combinado.trim()) return '';
+
+  if (valor) {
+    const exacta = CLASIFICACIONES_COMPROBANTE.find(
+      (c) => c.toLowerCase() === String(valor).trim().toLowerCase()
+    );
+    if (exacta) return exacta;
+  }
+
+  if (/\bvep\b|monotributo|volante electr[oó]nico/i.test(combinado)) {
+    return 'Pago VEP / Monotributo';
+  }
+  if (/conciliaci[oó]n|extracto|resumen\s+bancar|mercado\s*pago|resumen\s+de\s+cuenta/i.test(combinado)) {
+    return 'Resumen Bancario / Mercado Pago';
+  }
+  if (/honorario/i.test(combinado)) {
+    return 'Pago Honorarios';
+  }
+  if (/ticket|consumo|recibo/i.test(String(valor || contexto.tipoComprobante || '').toLowerCase())) {
+    return 'Ticket / Otro';
+  }
+  if (/compra|proveedor|mercader/i.test(String(valor || contexto.tipoOperacion || '').toLowerCase())) {
+    return 'Compra / Proveedor';
+  }
+  if (/gasto|servicio|internet|luz|gas|agua|telefon|alquiler/i.test(combinado)) {
+    return 'Gasto operativo';
+  }
+  return valor ? 'Ticket / Otro' : '';
+}
+
+/**
+ * Normaliza fechas provenientes de OCR a formato YYYY-MM-DD (apto para <input type="date">).
+ */
+export function normalizarFechaOcr(raw) {
+  if (raw === null || raw === undefined || raw === '') return '';
+  const str = limpiarFechasLargasEnTexto(String(raw)).trim();
+  if (!str) return '';
+
+  // YYYY-MM-DD o YYYY/MM/DD (con o sin hora ISO)
+  const mIso = str.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+  if (mIso) {
+    const y = mIso[1];
+    const m = mIso[2].padStart(2, '0');
+    const d = mIso[3].padStart(2, '0');
+    if (Number(m) >= 1 && Number(m) <= 12 && Number(d) >= 1 && Number(d) <= 31) {
+      return `${y}-${m}-${d}`;
+    }
+  }
+
+  // DD/MM/YYYY o DD-MM-YYYY
+  const mAr = str.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})/);
+  if (mAr) {
+    const d = mAr[1].padStart(2, '0');
+    const m = mAr[2].padStart(2, '0');
+    const y = mAr[3];
+    if (Number(m) >= 1 && Number(m) <= 12 && Number(d) >= 1 && Number(d) <= 31) {
+      return `${y}-${m}-${d}`;
+    }
+  }
+
+  // DD/MM/YY o DD-MM-YY
+  const mAr2 = str.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{2})$/);
+  if (mAr2) {
+    const d = mAr2[1].padStart(2, '0');
+    const m = mAr2[2].padStart(2, '0');
+    const y = Number(mAr2[3]) >= 70 ? `19${mAr2[3]}` : `20${mAr2[3]}`;
+    if (Number(m) >= 1 && Number(m) <= 12 && Number(d) >= 1 && Number(d) <= 31) {
+      return `${y}-${m}-${d}`;
+    }
+  }
+
+  // YYYYMMDD compacto
+  const mCompact = str.match(/^(\d{4})(\d{2})(\d{2})$/);
+  if (mCompact) {
+    const [, y, m, d] = mCompact;
+    if (Number(m) >= 1 && Number(m) <= 12 && Number(d) >= 1 && Number(d) <= 31) {
+      return `${y}-${m}-${d}`;
+    }
+  }
+
+  return '';
+}
+
+function padPuntoVenta(pvRaw) {
+  const dig = String(pvRaw ?? '').replace(/\D/g, '');
+  if (!dig) return '';
+  return dig.length > 4 ? dig.slice(-5).padStart(5, '0') : dig.padStart(4, '0');
+}
+
+function padNumeroComp(numRaw) {
+  const dig = String(numRaw ?? '').replace(/\D/g, '');
+  if (!dig) return '';
+  return dig.length > 8 ? dig.slice(-8) : dig.padStart(8, '0');
+}
+
+/**
+ * Formatea el número de comprobante (ej. 0000-00000000 si vienen separados puntoVenta + numero).
+ */
+export function formatearNumeroComprobanteOcr(datos = {}) {
+  const pvSeparado =
+    datos.puntoVenta ?? datos.punto_venta ?? datos.ptoVta ?? datos.pto_vta ?? datos.pv;
+  const numSeparado =
+    datos.numero ?? datos.nro ?? datos.cbteNro ?? datos.nroCbte ?? datos.numeroSolo;
+
+  if (
+    pvSeparado !== undefined &&
+    pvSeparado !== null &&
+    String(pvSeparado).trim() !== '' &&
+    numSeparado !== undefined &&
+    numSeparado !== null &&
+    String(numSeparado).trim() !== ''
+  ) {
+    const pv = padPuntoVenta(pvSeparado);
+    const num = padNumeroComp(numSeparado);
+    if (pv && num) return `${pv}-${num}`;
+  }
+
+  const directo = String(
+    datos.numeroComprobante ??
+      datos.numero_comprobante ??
+      datos.comprobante ??
+      datos.nroComprobante ??
+      datos.nro_comprobante ??
+      datos.nroComp ??
+      ''
+  ).trim();
+
+  if (!directo) return '';
+
+  const mGuion = directo.match(/^(\d{1,5})\s*[-/]\s*(\d{1,8})$/);
+  if (mGuion) {
+    return `${padPuntoVenta(mGuion[1])}-${padNumeroComp(mGuion[2])}`;
+  }
+
+  return directo;
+}
+
+function valorNumericoTexto(candidatos = []) {
+  for (const cand of candidatos) {
+    if (cand === undefined || cand === null) continue;
+    const str = String(cand).trim();
+    if (!str) continue;
+    const num = parseMontoSeguro(cand, NaN);
+    if (!Number.isNaN(num)) {
+      return String(num);
+    }
+  }
+  return '';
+}
+
+function primerTexto(candidatos = []) {
+  for (const cand of candidatos) {
+    if (cand === undefined || cand === null) continue;
+    const str = String(cand).trim();
+    if (str) return str;
+  }
+  return '';
+}
+
+/**
+ * Extrae y normaliza la respuesta de analyzeReceipt tolerando variantes de nombres de campos.
+ */
+export function normalizarRespuestaOcr(respuesta = null) {
+  if (!respuesta || typeof respuesta !== 'object') return null;
+
+  const datos =
+    (respuesta.datos && typeof respuesta.datos === 'object' && respuesta.datos) ||
+    (respuesta.data && typeof respuesta.data === 'object' && respuesta.data) ||
+    (respuesta.resultado && typeof respuesta.resultado === 'object' && respuesta.resultado) ||
+    (respuesta.comprobante && typeof respuesta.comprobante === 'object' && respuesta.comprobante) ||
+    respuesta;
+
+  if (!datos || typeof datos !== 'object') return null;
+
+  const tipoOperacion = primerTexto([datos.tipoOperacion, datos.tipo_operacion]);
+  const tipoComprobante = primerTexto([
+    datos.tipoComprobante,
+    datos.tipo_comprobante,
+    datos.tipoComp,
+    datos.tipo_comp
+  ]);
+  const proveedor = primerTexto([
+    datos.proveedor,
+    datos.emisor,
+    datos.razonSocial,
+    datos.razon_social,
+    datos.nombreEmisor,
+    datos.entidad,
+    datos.comercio
+  ]);
+  const observacion = primerTexto([
+    datos.observacion,
+    datos.observaciones,
+    datos.descripcion,
+    datos.detalle,
+    datos.concepto
+  ]);
+  const fecha = normalizarFechaOcr(
+    datos.fecha ??
+      datos.fechaEmision ??
+      datos.fecha_emision ??
+      datos.fechaComprobante ??
+      datos.fechaComp
+  );
+  const importe = valorNumericoTexto([
+    datos.importe,
+    datos.total,
+    datos.monto,
+    datos.importeTotal,
+    datos.importe_total,
+    datos.montoTotal,
+    datos.totalComprobante
+  ]);
+  const numeroComprobante = formatearNumeroComprobanteOcr(datos);
+  const cuitEmisor = primerTexto([
+    datos.cuitEmisor,
+    datos.cuit_emisor,
+    datos.cuit,
+    datos.cuitProveedor,
+    datos.emisorCuit
+  ]);
+  const cae = primerTexto([datos.cae, datos.CAE, datos.codigoAutorizacion]);
+  const netoGravado = valorNumericoTexto([
+    datos.netoGravado,
+    datos.neto_gravado,
+    datos.neto,
+    datos.subtotal
+  ]);
+  const iva21 = valorNumericoTexto([
+    datos.iva21,
+    datos.iva_21,
+    datos.iva,
+    datos.importeIva,
+    datos.totalIva
+  ]);
+  const iva105 = valorNumericoTexto([datos.iva105, datos.iva_105, datos.iva10_5]);
+  const otrosTributos = valorNumericoTexto([
+    datos.otrosTributos,
+    datos.otros_tributos,
+    datos.percepciones,
+    datos.impuestosInternos
+  ]);
+
+  const clasificacion = normalizarClasificacionOcr(
+    primerTexto([datos.clasificacion, datos.categoria]),
+    { tipoComprobante, tipoOperacion, proveedor, observacion }
+  );
+
+  const esConciliacion =
+    String(tipoOperacion).toUpperCase() === 'CONCILIACION' ||
+    clasificacion === 'Resumen Bancario / Mercado Pago';
+
+  const cantidadMovimientos =
+    datos.cantidadMovimientos ?? datos.movimientosDetectados ?? datos.movimientos ?? null;
+  const periodo = primerTexto([datos.periodo]);
+
+  const tieneDatosFiscales = Boolean(
+    tipoComprobante ||
+      (tipoOperacion && !esConciliacion) ||
+      cuitEmisor ||
+      cae ||
+      (netoGravado && Number(netoGravado) > 0) ||
+      (iva21 && Number(iva21) > 0) ||
+      (iva105 && Number(iva105) > 0) ||
+      (otrosTributos && Number(otrosTributos) > 0)
+  );
+
+  const tieneAlgunDato = Boolean(
+    esConciliacion ||
+      clasificacion ||
+      fecha ||
+      (importe && Number(importe) > 0) ||
+      proveedor ||
+      numeroComprobante ||
+      observacion ||
+      tieneDatosFiscales
+  );
+
+  if (!tieneAlgunDato) return null;
+
+  return {
+    esConciliacion,
+    clasificacion,
+    tipoComprobante,
+    tipoOperacion: esConciliacion ? 'CONCILIACION' : tipoOperacion,
+    fecha,
+    importe,
+    proveedor,
+    numeroComprobante,
+    cuitEmisor,
+    cae,
+    netoGravado,
+    iva21,
+    iva105,
+    otrosTributos,
+    observacion,
+    periodo,
+    cantidadMovimientos,
+    tieneDatosFiscales
+  };
+}

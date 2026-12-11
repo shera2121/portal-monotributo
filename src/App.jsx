@@ -2,8 +2,10 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  Crown,
   Database,
   Fingerprint,
+  Lock,
   LogOut,
   MessageCircle,
   RefreshCw,
@@ -19,6 +21,7 @@ import {
   activarSesionDemoSessionStorage,
   analyzeReceipt,
   desactivarSesionDemoSessionStorage,
+  detectarPlanNoHabilitado,
   esCredencialDemoReservada,
   estaEnModoDemo,
   getAdminDirectory,
@@ -199,6 +202,7 @@ function ClientPortalApp() {
   const [accionGlobalMsg, setAccionGlobalMsg] = useState('');
   const [errorLogin, setErrorLogin] = useState('');
   const [suspensionInfo, setSuspensionInfo] = useState(null);
+  const [planBloqueadoInfo, setPlanBloqueadoInfo] = useState(null);
   const [notificacion, setNotificacion] = useState(null);
   const peticionPortalEnCursoRef = useRef(null);
   const peticionCuitEnCursoRef = useRef('');
@@ -288,6 +292,31 @@ function ClientPortalApp() {
     });
   };
 
+  const expulsarPorSinPlan = (infoPlan, cuitIntentado = '') => {
+    sesionEpochRef.current += 1;
+    peticionPortalEnCursoRef.current = null;
+    peticionCuitEnCursoRef.current = '';
+    verificacionInicialPromesa = null;
+    eliminarStorageSeguro(SESSION_KEY);
+    setSesion(null);
+    setPortalData(null);
+    setTabActiva('inicio');
+    setSolapaHistorial('compras');
+    setErrorLogin('');
+    setSuspensionInfo(null);
+    setPlanBloqueadoInfo({
+      sinPlanHabilitado: true,
+      estadoPlan: infoPlan?.estadoPlan || 'SIN_PLAN',
+      planRaw: infoPlan?.planRaw || 'SIN_PLAN',
+      clienteNombre: String(infoPlan?.clienteNombre || '').trim(),
+      cuit: cleanCUIT(infoPlan?.cuit || cuitIntentado || sesion?.cuit || ''),
+      titulo: infoPlan?.titulo || 'Portal de Autogestión pendiente de activación',
+      mensaje:
+        infoPlan?.mensaje ||
+        'Tu cuenta está registrada, pero aún no tenés un plan del Portal de Autogestión habilitado. Escribinos por WhatsApp para activar tu plan Básico o Plus.'
+    });
+  };
+
   const cargarDatosCliente = async (
     credenciales,
     { silencioso = false, esVerificacionInicial = false } = {}
@@ -343,6 +372,7 @@ function ClientPortalApp() {
     if (!silencioso) {
       setCargando(true);
       setSuspensionInfo(null);
+      setPlanBloqueadoInfo(null);
     }
     setErrorLogin('');
     const ejecutarCarga = (async () => {
@@ -364,6 +394,12 @@ function ClientPortalApp() {
         return 'suspendido';
       }
 
+      // Bloqueo inmediato en modo real si no tiene plan del Portal habilitado (vacío, null, SIN_PLAN o INACTIVO)
+      if (data && data.sinPlanHabilitado === true) {
+        expulsarPorSinPlan(data, cuitNormalizado);
+        return 'sin_plan';
+      }
+
       const cuitRespuesta = cleanCUIT(data?.cliente?.CUIT);
       const pinRespuesta = String(
         pinNormalizado || data?.cliente?.PIN || data?.cliente?.Chat_ID || ''
@@ -379,7 +415,17 @@ function ClientPortalApp() {
           modoDemo
       );
 
+      // Doble verificación de seguridad en modo real (isDemo === false)
+      if (!esDemoSesion) {
+        const bloqueoPlan = detectarPlanNoHabilitado(data, data?.cliente || null);
+        if (bloqueoPlan) {
+          expulsarPorSinPlan(bloqueoPlan, cuitRespuesta);
+          return 'sin_plan';
+        }
+      }
+
       setSuspensionInfo(null);
+      setPlanBloqueadoInfo(null);
       setPortalData(data);
       const nuevaSesion = {
         cuit: cuitRespuesta,
@@ -718,6 +764,7 @@ function ClientPortalApp() {
     setSesion(null);
     setPortalData(null);
     setSuspensionInfo(null);
+    setPlanBloqueadoInfo(null);
     setCargando(false);
     setTabActiva('inicio');
     setSolapaHistorial('compras');
@@ -999,6 +1046,11 @@ function ClientPortalApp() {
           suspensionInfo={suspensionInfo}
           onLimpiarSuspension={() => {
             setSuspensionInfo(null);
+            setErrorLogin('');
+          }}
+          planBloqueadoInfo={planBloqueadoInfo}
+          onLimpiarPlanBloqueado={() => {
+            setPlanBloqueadoInfo(null);
             setErrorLogin('');
           }}
           modoDemo={modoDemo}
@@ -1315,9 +1367,37 @@ function ClientPortalApp() {
               />
             )}
 
-            {tabActiva === 'simulador' && (
-              <SimuladorTab key={clienteActual.CUIT} cliente={clienteActual} />
-            )}
+            {tabActiva === 'simulador' &&
+              (!esSesionDemo && clienteActual?.planInfo?.features?.simulador === false ? (
+                <section className="bg-white rounded-3xl shadow-sm border border-slate-200/80 p-6 text-center space-y-4">
+                  <div className="w-12 h-12 rounded-2xl bg-amber-50 border border-amber-200 text-amber-700 flex items-center justify-center mx-auto">
+                    <Lock className="w-6 h-6" />
+                  </div>
+                  <div className="space-y-1">
+                    <h3 className="text-base font-black text-petroleo">
+                      Simulador disponible desde Plan Plus
+                    </h3>
+                    <p className="text-xs text-slate-600 leading-relaxed max-w-sm mx-auto">
+                      Tu {clienteActual?.planInfo?.nombre || 'Plan Básico'} no incluye el Simulador de Recategorización. Mejorá a Plan Plus o Elite para proyectar tus próximas facturas.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      abrirUpgradePlan({
+                        motivo: 'El Simulador de Recategorización está disponible desde Plan Plus.',
+                        recursoBloqueado: 'Simulador de Monotributo'
+                      })
+                    }
+                    className="inline-flex items-center gap-2 px-5 py-3 rounded-2xl bg-petroleo hover:bg-petroleo-dark text-white font-extrabold text-xs shadow-sm transition"
+                  >
+                    <Crown className="w-4 h-4 text-hueso" />
+                    <span>Ver planes disponibles</span>
+                  </button>
+                </section>
+              ) : (
+                <SimuladorTab key={clienteActual.CUIT} cliente={clienteActual} />
+              ))}
             </ErrorBoundary>
 
             {/* PIE LEGAL, CONSULTA AL ESTUDIO Y ACCESO BIOMÉTRICO EN APP LOGUEADA */}
