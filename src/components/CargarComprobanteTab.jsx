@@ -40,7 +40,7 @@ import LoadingOverlay from './LoadingOverlay.jsx';
 import VoiceInputButton from './VoiceInputButton.jsx';
 
 const CLASIFICACIONES = CLASIFICACIONES_COMPROBANTE;
-const OCR_TIMEOUT_MS = 15000;
+const OCR_TIMEOUT_MS = 25000;
 
 const PATRON_ARCHIVO_EXTRACTO =
   /\.csv$|extracto|resumen|movimientos|mercadopago|mercado.?pago|galicia|santander|macro|bbva/i;
@@ -310,7 +310,7 @@ export default function CargarComprobanteTab({
           } catch {
             // Ignorar
           }
-          const err = new Error('La lectura IA excedió los 15 segundos.');
+          const err = new Error('La lectura IA excedió los 25 segundos.');
           err.code = 'OCR_TIMEOUT';
           reject(err);
         }, OCR_TIMEOUT_MS);
@@ -355,7 +355,7 @@ export default function CargarComprobanteTab({
         const fueTimeout = err?.code === 'OCR_TIMEOUT' || err?.name === 'TimeoutError';
         setErrorIA(
           fueTimeout
-            ? 'La lectura IA demoró más de 15 s. Podés enviar igual solo con la foto o completar los campos manualmente.'
+            ? 'La lectura IA demoró más de 25 s. Podés enviar igual solo con la foto o completar los campos manualmente.'
             : 'No se pudo analizar con IA en este momento. Igual podés enviar el comprobante solo con la foto y el estudio lo procesa.'
         );
       } finally {
@@ -383,7 +383,7 @@ export default function CargarComprobanteTab({
       setConfirmadoDistinto(false);
       setProcesandoArchivo(true);
       try {
-        // Compresión rápida en cliente (máx. 1280px lado mayor, JPEG 0.75; PDF intacto)
+        // Compresión rápida en cliente (máx. 1024px lado mayor, JPEG 0.70; PDF intacto)
         const proc = await comprimirImagenParaOcr(file);
         setArchivo(proc);
 

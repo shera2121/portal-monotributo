@@ -1,12 +1,12 @@
 /**
  * Procesa y comprime automáticamente imágenes de comprobantes/facturas en el cliente
- * usando HTML5 Canvas en memoria (lado mayor máximo 1280px manteniendo proporción,
- * calidad JPEG 0.75), manteniendo archivos PDF y extractos CSV sin modificar.
+ * usando HTML5 Canvas en memoria (lado mayor máximo 1024px manteniendo proporción,
+ * calidad JPEG 0.70), manteniendo archivos PDF y extractos CSV sin modificar.
  */
 
-export const DEFAULT_MAX_DIMENSION_PX = 1280;
+export const DEFAULT_MAX_DIMENSION_PX = 1024;
 export const DEFAULT_MAX_WIDTH_PX = DEFAULT_MAX_DIMENSION_PX;
-export const DEFAULT_JPEG_QUALITY = 0.75;
+export const DEFAULT_JPEG_QUALITY = 0.7;
 
 export function formatBytes(bytes = 0) {
   const b = Number(bytes) || 0;
@@ -133,8 +133,10 @@ export async function comprimirImagenCanvas(
 
 /**
  * Utilidad rápida para OCR en el cliente:
- * - Redimensiona imágenes (JPEG/PNG/WebP) en <canvas> en memoria a un máximo de 1280px
- *   en su lado mayor y calidad JPEG 0.75.
+ * - Trata todo archivo que NO sea PDF (ni extracto CSV) como imagen (incluyendo fotos de
+ *   cámara Android que llegan con file.type vacío o application/octet-stream).
+ * - Redimensiona en <canvas> en memoria a un máximo de 1024px en su lado mayor
+ *   y calidad JPEG 0.70 (~100-140 KB).
  * - Deja archivos PDF (y CSV) intactos sin recomprimir.
  */
 export async function comprimirImagenParaOcr(
@@ -147,19 +149,13 @@ export async function comprimirImagenParaOcr(
   if (!file) throw new Error('No se seleccionó ningún archivo.');
 
   const originalSize = Number(file.size) || 0;
+  const tipoLower = String(file.type || '').toLowerCase();
   const nombreLower = String(file.name || '').toLowerCase();
-  const esPdf = file.type === 'application/pdf' || nombreLower.endsWith('.pdf');
+  const esPdf = tipoLower === 'application/pdf' || nombreLower.endsWith('.pdf');
   const esCsv =
-    file.type === 'text/csv' ||
-    file.type === 'application/csv' ||
+    tipoLower === 'text/csv' ||
+    tipoLower === 'application/csv' ||
     nombreLower.endsWith('.csv');
-  const esImagen =
-    String(file.type || '').startsWith('image/') ||
-    /\.(jpe?g|png|webp|bmp|gif)$/i.test(nombreLower);
-
-  if (!esImagen && !esPdf && !esCsv) {
-    throw new Error('Formato no soportado. Subí una foto (JPG, PNG, WEBP), un PDF o un extracto CSV.');
-  }
 
   // Los PDF y CSV se devuelven sin modificar
   if (esPdf || esCsv) {
@@ -178,10 +174,18 @@ export async function comprimirImagenParaOcr(
     };
   }
 
-  const resultado = await comprimirImagenCanvas(file, {
-    maxDimension,
-    quality
-  });
+  // Todo archivo no-PDF/no-CSV se procesa como imagen (soporta fotos de cámara Android con MIME vacío)
+  let resultado;
+  try {
+    resultado = await comprimirImagenCanvas(file, {
+      maxDimension,
+      quality
+    });
+  } catch {
+    throw new Error(
+      'No se pudo procesar el archivo como imagen. Subí una foto (JPG, PNG, WEBP), un PDF o un extracto CSV.'
+    );
+  }
 
   const nombreJpg = /\.jpe?g$/i.test(String(file.name || ''))
     ? file.name

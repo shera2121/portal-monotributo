@@ -1104,7 +1104,7 @@ async function postAppsScript(action, cuit, pin, payload, extraRoot = null, opti
  */
 export async function analyzeReceipt({ cuit, pin, payload }) {
   const signal = payload?.signal || null;
-  const timeoutMs = Number(payload?.timeoutMs) > 0 ? Number(payload.timeoutMs) : 15000;
+  const timeoutMs = Number(payload?.timeoutMs) > 0 ? Number(payload.timeoutMs) : 25000;
 
   if (estaEnModoDemo() || payload?.isDemo === true) {
     await esperar(450);
