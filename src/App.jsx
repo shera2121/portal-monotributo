@@ -20,6 +20,7 @@ import {
   DEMO_SIMULATED_ACTION_MESSAGE,
   activarSesionDemoSessionStorage,
   analyzeReceipt,
+  cerrarCajaDiaria,
   desactivarSesionDemoSessionStorage,
   detectarPlanNoHabilitado,
   esCredencialDemoReservada,
@@ -28,10 +29,13 @@ import {
   getPortalData,
   guardarAppsScriptUrl,
   guardarPdfFacturaEstilizada,
+  guardarUnidadesExplotacionBackend,
   limpiarCacheDemoResidual,
+  notificarAlertaEstudio,
   obtenerAppsScriptUrl,
   obtenerPendientesCliente,
   registrarConsentimiento,
+  registrarMovimientoCuaderno,
   requestConstancia,
   requestInvoice,
   requestVep,
@@ -42,7 +46,20 @@ import {
 } from './services/api.js';
 import { leerSesionDemoSessionStorage } from './lib/demoMockData.ts';
 import { normalizarConsentimientoBackend } from './utils/consentimiento.js';
-import { calcularEstadoMonotributo, cleanCUIT, formatCUIT } from './utils/fiscalCalculations.js';
+import { calcularEstadoMonotributo, cleanCUIT, formatARS, formatCUIT } from './utils/fiscalCalculations.js';
+import {
+  agregarMovimientoCuaderno,
+  calcularTableroDia,
+  cobrarFiadoCuaderno,
+  leerMovimientosCuaderno,
+  marcarCajaCerrada,
+  marcarMovimientosFacturados
+} from './utils/cuadernoVentas.js';
+import {
+  calcularReglasCruzadasMixtas,
+  guardarUnidadesCliente,
+  leerUnidadesCliente
+} from './utils/unidadesExplotacion.js';
 import {
   eliminarStorageSeguro,
   guardarJsonSeguro,
@@ -50,19 +67,16 @@ import {
 } from './utils/storage.js';
 import BottomNav from './components/BottomNav.jsx';
 import AdminPanel from './components/AdminPanel.jsx';
-import CargarComprobanteTab from './components/CargarComprobanteTab.jsx';
-import ClientesTab from './components/ClientesTab.jsx';
 import ConsentimientoGate from './components/ConsentimientoGate.jsx';
 import ErrorBoundary from './components/ErrorBoundary.jsx';
-import FacturarTab from './components/FacturarTab.jsx';
-import HistorialTab from './components/HistorialTab.jsx';
+import GastosTab from './components/GastosTab.jsx';
 import InicioTab from './components/InicioTab.jsx';
 import LegalPrivacidadCard from './components/LegalPrivacidadCard.jsx';
 import LoadingOverlay from './components/LoadingOverlay.jsx';
 import LoginScreen from './components/LoginScreen.jsx';
-import PendientesTab from './components/PendientesTab.jsx';
-import SimuladorTab from './components/SimuladorTab.jsx';
+import MiMonotributoTab from './components/MiMonotributoTab.jsx';
 import UpgradePlanModal from './components/UpgradePlanModal.jsx';
+import VentasTab from './components/VentasTab.jsx';
 import { normalizarTelefonoWhatsAppAR } from './utils/agendaClientes.js';
 import { hayArchivoCompartidoPendiente } from './utils/shareTargetStore.js';
 import PrivacyPolicyModal, {
@@ -182,22 +196,34 @@ function ClientPortalApp() {
   });
   const [tabActiva, setTabActiva] = useState(() => {
     if (parametrosUrl.sharedParam === '1' || parametrosUrl.seccionParam === 'cargar') {
-      return 'cargar';
+      return 'gastos';
     }
-    if (parametrosUrl.seccionParam === 'pendientes') return 'pendientes';
-    if (parametrosUrl.seccionParam === 'clientes') return 'clientes';
-    if (parametrosUrl.seccionParam === 'documentos') return 'historial';
+    if (parametrosUrl.seccionParam === 'pendientes' || parametrosUrl.seccionParam === 'clientes') {
+      return 'ventas';
+    }
+    if (parametrosUrl.seccionParam === 'documentos') return 'monotributo';
     return 'inicio';
   });
+  const [ventasSubTabExterna, setVentasSubTabExterna] = useState(() =>
+    parametrosUrl.seccionParam === 'pendientes'
+      ? 'pendientes'
+      : parametrosUrl.seccionParam === 'clientes'
+        ? 'clientes'
+        : ''
+  );
+  const [ventasSubTabNonce, setVentasSubTabNonce] = useState(0);
+  const [gastosSubTabExterna, setGastosSubTabExterna] = useState(() =>
+    parametrosUrl.sharedParam === '1' || parametrosUrl.seccionParam === 'cargar' ? 'cargar' : ''
+  );
+  const [gastosSubTabNonce, setGastosSubTabNonce] = useState(0);
+  const [unidades, setUnidades] = useState([]);
+  const [unidadActivaId, setUnidadActivaId] = useState('');
+  const [movimientosCuaderno, setMovimientosCuaderno] = useState([]);
+  const alertaRadarEnviadaRef = useRef('');
   const [cantidadPendientes, setCantidadPendientes] = useState(0);
-  const [clienteParaFacturar, setClienteParaFacturar] = useState(null);
   const [sharedFileNonce, setSharedFileNonce] = useState(() =>
     parametrosUrl.sharedParam === '1' ? 1 : 0
   );
-  const [solapaHistorial, setSolapaHistorial] = useState(() =>
-    parametrosUrl.seccionParam === 'documentos' ? 'documentos' : 'compras'
-  );
-  const [solapaHistorialNonce, setSolapaHistorialNonce] = useState(0);
   const [cargando, setCargando] = useState(false);
   const [accionGlobalMsg, setAccionGlobalMsg] = useState('');
   const [errorLogin, setErrorLogin] = useState('');
@@ -282,7 +308,6 @@ function ClientPortalApp() {
     setCargando(false);
     setVerificandoSesionInicial(false);
     setTabActiva('inicio');
-    setSolapaHistorial('compras');
     setErrorLogin('');
     setPlanBloqueadoInfo(null);
     setSuspensionInfo({
@@ -307,7 +332,6 @@ function ClientPortalApp() {
     setCargando(false);
     setVerificandoSesionInicial(false);
     setTabActiva('inicio');
-    setSolapaHistorial('compras');
     setErrorLogin('');
     setSuspensionInfo(null);
     setPlanBloqueadoInfo({
@@ -369,7 +393,6 @@ function ClientPortalApp() {
       setSesion(null);
       eliminarStorageSeguro(SESSION_KEY);
       setTabActiva('inicio');
-      setSolapaHistorial('compras');
       setBannerBiometriaOculto(false);
     }
 
@@ -649,7 +672,9 @@ function ClientPortalApp() {
     const verificarArchivoCompartido = async () => {
       const pendiente = await hayArchivoCompartidoPendiente();
       if (pendiente) {
-        setTabActiva('cargar');
+        setGastosSubTabExterna('cargar');
+        setGastosSubTabNonce((n) => n + 1);
+        setTabActiva('gastos');
         setSharedFileNonce((n) => n + 1);
       }
       try {
@@ -754,15 +779,156 @@ function ClientPortalApp() {
     }
   };
 
+  // Sincronizar unidades de explotación y movimientos del Cuaderno de Caja Rápida
+  useEffect(() => {
+    if (!clienteActual) {
+      setUnidades([]);
+      setUnidadActivaId('');
+      setMovimientosCuaderno([]);
+      return;
+    }
+    const listaU = leerUnidadesCliente(clienteActual, { isDemo: esSesionDemo });
+    setUnidades(listaU);
+    setUnidadActivaId((prev) =>
+      listaU.some((u) => u.id === prev)
+        ? prev
+        : listaU.find((u) => u.esPrincipal)?.id || listaU[0]?.id || 'U-1'
+    );
+    setMovimientosCuaderno(
+      leerMovimientosCuaderno(clienteActual.CUIT, { isDemo: esSesionDemo })
+    );
+  }, [clienteActual, esSesionDemo]);
+
+  const unidadActiva = useMemo(
+    () => unidades.find((u) => u.id === unidadActivaId) || unidades[0] || null,
+    [unidades, unidadActivaId]
+  );
+
   // Cálculos 100% REALES (nunca reciben ni mezclan montos del Simulador)
   const calculosReales = useMemo(() => {
     return calcularEstadoMonotributo(clienteActual, 0, 0);
   }, [clienteActual]);
 
+  const reglasMixtas = useMemo(() => {
+    if (!clienteActual) return null;
+    return calcularReglasCruzadasMixtas({
+      cliente: clienteActual,
+      unidades,
+      ventas: portalData?.ventas || [],
+      comprasGastos: portalData?.comprasGastos || [],
+      movimientosCuaderno
+    });
+  }, [clienteActual, unidades, portalData?.ventas, portalData?.comprasGastos, movimientosCuaderno]);
+
+  const tableroDiaGlobal = useMemo(
+    () => calcularTableroDia(movimientosCuaderno),
+    [movimientosCuaderno]
+  );
+
   const alertasNoLeidas = useMemo(
     () => (portalData?.alertasArca || []).filter((a) => !a.leida).length,
     [portalData]
   );
+
+  const alertasAccionables = useMemo(() => {
+    const lista = [];
+    if (tableroDiaGlobal.sinFacturarDigitalesCount > 0) {
+      const n = tableroDiaGlobal.sinFacturarDigitalesCount;
+      lista.push({
+        id: 'digitales',
+        tipo: 'digitales',
+        severidad: 'media',
+        titulo: `${n} ${n === 1 ? 'cobro digital sin facturar' : 'cobros digitales sin facturar'}`,
+        subtitulo: 'Transferencias o tarjetas anotadas en Caja Rápida — conviene emitir Factura C',
+        tab: 'ventas',
+        subTab: 'caja'
+      });
+    }
+    if (tableroDiaGlobal.fiadosPendientesCount > 0) {
+      const n = tableroDiaGlobal.fiadosPendientesCount;
+      lista.push({
+        id: 'fiados',
+        tipo: 'fiados',
+        severidad: 'media',
+        titulo: `${n} ${n === 1 ? 'fiado por cobrar' : 'fiados por cobrar'} (${formatARS(tableroDiaGlobal.fiadosTotalMonto)})`,
+        subtitulo: 'Registrá el cobro apenas te paguen',
+        tab: 'ventas',
+        subTab: 'fiados'
+      });
+    }
+    if (reglasMixtas?.radar?.alertaActividadSecundariaSupera) {
+      lista.push({
+        id: 'radar-secundaria',
+        tipo: 'radar',
+        severidad: 'alta',
+        titulo: 'Tu actividad secundaria está superando a la principal',
+        subtitulo: `Comercio ${reglasMixtas.radar.porcentajeComercio}% vs Servicios ${reglasMixtas.radar.porcentajeServicios}%`,
+        tab: 'monotributo'
+      });
+    }
+    if (reglasMixtas?.art20?.alertaExclusion) {
+      lista.push({
+        id: 'art20-excl',
+        tipo: 'critica',
+        severidad: 'alta',
+        titulo: `Tus gastos superan el tope Art. 20 (${reglasMixtas.art20.porcentajeLimiteTexto} Cat. K)`,
+        subtitulo: 'Revisá urgente tu situación con GR Estudio',
+        tab: 'monotributo'
+      });
+    } else if (reglasMixtas?.art20?.alertaPreventiva) {
+      lista.push({
+        id: 'art20-prev',
+        tipo: 'preventiva',
+        severidad: 'media',
+        titulo: `Compras al ${reglasMixtas.art20.porcentajeConsumido.toFixed(0)}% del límite Art. 20`,
+        subtitulo: 'Acercándote al tope sobre Categoría K',
+        tab: 'monotributo'
+      });
+    }
+    if (reglasMixtas?.parametrosFisicos?.alertaParametrosFisicos) {
+      lista.push({
+        id: 'fisicos',
+        tipo: 'critica',
+        severidad: 'alta',
+        titulo: `Parámetros físicos superan Cat. ${reglasMixtas.categoriaActual}`,
+        subtitulo: `Requiere al menos ${reglasMixtas.parametrosFisicos.categoriaMinimaFisicos}`,
+        tab: 'monotributo'
+      });
+    }
+    if (alertasNoLeidas > 0) {
+      lista.push({
+        id: 'arca-buzon',
+        tipo: 'arca',
+        severidad: 'media',
+        titulo: `${alertasNoLeidas} ${alertasNoLeidas === 1 ? 'aviso nuevo' : 'avisos nuevos'} de ARCA / Estudio`,
+        subtitulo: 'Revisá tu buzón en Mi Monotributo',
+        tab: 'monotributo',
+        subTab: 'tramites'
+      });
+    }
+    return lista;
+  }, [tableroDiaGlobal, reglasMixtas, alertasNoLeidas]);
+
+  // Notificar al estudio cuando la actividad secundaria supera a la principal
+  useEffect(() => {
+    if (!clienteActual || esSesionDemo) return;
+    if (!reglasMixtas?.radar?.alertaActividadSecundariaSupera) return;
+    const clave = `${cleanCUIT(clienteActual.CUIT)}-${reglasMixtas.radar.actividadDominanteReal}`;
+    if (alertaRadarEnviadaRef.current === clave) return;
+    alertaRadarEnviadaRef.current = clave;
+    void notificarAlertaEstudio({
+      cuit: sesion?.cuit || clienteActual.CUIT,
+      pin: sesion?.pin || '',
+      payload: {
+        tipoAlerta: 'ACTIVIDAD_SECUNDARIA_SUPERA_PRINCIPAL',
+        unidadExplotacion: unidadActiva?.nombreComercial || '',
+        tipoUnidad: reglasMixtas.radar.actividadDominanteReal,
+        porcentajeComercio: reglasMixtas.radar.porcentajeComercio,
+        porcentajeServicios: reglasMixtas.radar.porcentajeServicios,
+        detalle: reglasMixtas.radar.mensajeAlertaRadar
+      }
+    }).catch(() => {});
+  }, [clienteActual, esSesionDemo, reglasMixtas, sesion?.cuit, sesion?.pin, unidadActiva?.nombreComercial]);
 
   const handleCerrarSesion = () => {
     sesionEpochRef.current += 1;
@@ -778,7 +944,6 @@ function ClientPortalApp() {
     setPlanBloqueadoInfo(null);
     setCargando(false);
     setTabActiva('inicio');
-    setSolapaHistorial('compras');
     setBannerBiometriaOculto(false);
     setErrorLogin('');
     mostrarToast('Sesión cerrada correctamente.');
@@ -786,13 +951,119 @@ function ClientPortalApp() {
 
   const handleRefrescar = async () => {
     if (!sesion) return;
-    setAccionGlobalMsg(tabActiva === 'historial' ? 'Actualizando historial...' : 'Actualizando datos...');
+    setAccionGlobalMsg('Actualizando datos...');
     try {
       const estadoLogin = await cargarDatosCliente(sesion);
       if (estadoLogin === true) mostrarToast('Datos actualizados.');
     } finally {
       setAccionGlobalMsg('');
     }
+  };
+
+  const handleAgregarMovimientoCuaderno = async (data) => {
+    if (!clienteActual) return null;
+    const { nuevo, movimientos } = agregarMovimientoCuaderno(clienteActual.CUIT, data, {
+      isDemo: esSesionDemo
+    });
+    setMovimientosCuaderno(movimientos);
+    mostrarToast(
+      nuevo.estadoFiscal === 'FIADO_PENDIENTE'
+        ? `Fiado anotado (${formatARS(nuevo.importe)}) en Pendientes.`
+        : `Venta anotada: ${formatARS(nuevo.importe)} (${nuevo.medioCobro}).`
+    );
+    void registrarMovimientoCuaderno({
+      cuit: sesion?.cuit || clienteActual.CUIT,
+      pin: sesion?.pin || '',
+      payload: nuevo,
+      isDemo: esSesionDemo
+    }).catch(() => {});
+    return nuevo;
+  };
+
+  const handleCobrarFiadoCuaderno = async (movId, medioCobroReal) => {
+    if (!clienteActual) return null;
+    const res = cobrarFiadoCuaderno(clienteActual.CUIT, movId, medioCobroReal, {
+      isDemo: esSesionDemo
+    });
+    setMovimientosCuaderno(res.movimientos);
+    mostrarToast(
+      `Cobro registrado en Caja de Hoy (${medioCobroReal}).`
+    );
+    if (res.movimiento) {
+      void registrarMovimientoCuaderno({
+        cuit: sesion?.cuit || clienteActual.CUIT,
+        pin: sesion?.pin || '',
+        payload: { ...res.movimiento, accionCuaderno: 'COBRO_FIADO' },
+        isDemo: esSesionDemo
+      }).catch(() => {});
+    }
+    return res;
+  };
+
+  const handleMarcarMovimientosFacturados = (ids = [], facturaInfo = {}) => {
+    if (!clienteActual || !Array.isArray(ids) || ids.length === 0) return;
+    const actualizados = marcarMovimientosFacturados(clienteActual.CUIT, ids, facturaInfo, {
+      isDemo: esSesionDemo
+    });
+    setMovimientosCuaderno(actualizados);
+  };
+
+  const handleCerrarCajaDiaria = async (resumen) => {
+    if (!clienteActual) return;
+    await cerrarCajaDiaria({
+      cuit: sesion?.cuit || clienteActual.CUIT,
+      pin: sesion?.pin || '',
+      payload: resumen,
+      isDemo: esSesionDemo
+    });
+    const actualizados = marcarCajaCerrada(
+      clienteActual.CUIT,
+      resumen?.fecha,
+      resumen?.unidadId || '',
+      { isDemo: esSesionDemo }
+    );
+    setMovimientosCuaderno(actualizados);
+    mostrarToast(
+      esSesionDemo
+        ? DEMO_SIMULATED_ACTION_MESSAGE
+        : `Cierre diario enviado (${resumen.unidadExplotacion} · ${formatARS(resumen.totalVendidoHoy)}).`
+    );
+  };
+
+  const handleNotificarAlertaEstudio = async (alertaPayload) => {
+    if (!clienteActual) return;
+    void notificarAlertaEstudio({
+      cuit: sesion?.cuit || clienteActual.CUIT,
+      pin: sesion?.pin || '',
+      payload: alertaPayload,
+      isDemo: esSesionDemo
+    }).catch(() => {});
+  };
+
+  const handleGuardarUnidades = async (nuevaLista) => {
+    if (!clienteActual) return;
+    const guardadas = guardarUnidadesCliente(clienteActual.CUIT, nuevaLista, {
+      isDemo: esSesionDemo
+    });
+    setUnidades(guardadas);
+    if (!guardadas.some((u) => u.id === unidadActivaId)) {
+      setUnidadActivaId(guardadas.find((u) => u.esPrincipal)?.id || guardadas[0]?.id || 'U-1');
+    }
+    try {
+      await guardarUnidadesExplotacionBackend({
+        cuit: sesion?.cuit || clienteActual.CUIT,
+        pin: sesion?.pin || '',
+        unidades: guardadas,
+        isDemo: esSesionDemo
+      });
+    } catch {
+      // Conservar guardado local si el endpoint Apps Script aún no implementa guardarUnidadesExplotacion
+    }
+    mostrarToast(
+      esSesionDemo
+        ? DEMO_SIMULATED_ACTION_MESSAGE
+        : 'Unidades de explotación actualizadas.'
+    );
   };
 
   const actualizarPortalDataPreservandoConsentimiento = (nuevoPortalData) => {
@@ -990,7 +1261,11 @@ function ClientPortalApp() {
 
       if (esSesionDemo) {
         mostrarToast(DEMO_SIMULATED_ACTION_MESSAGE);
-        if (!res?.resumenConciliacion) setTabActiva('historial');
+        if (!res?.resumenConciliacion) {
+          setGastosSubTabExterna('mensual');
+          setGastosSubTabNonce((n) => n + 1);
+          setTabActiva('gastos');
+        }
       } else if (res?.resumenConciliacion) {
         mostrarToast(
           `${res.mensaje || 'Extracto procesado y conciliado con éxito.'}${sufijoRetPerc}${sufijoViaRegistro}`,
@@ -1005,7 +1280,9 @@ function ClientPortalApp() {
           null,
           7500
         );
-        setTabActiva('historial');
+        setGastosSubTabExterna('mensual');
+        setGastosSubTabNonce((n) => n + 1);
+        setTabActiva('gastos');
       }
       if (payloadLimpio?.estadoPago && payloadLimpio.estadoPago !== 'Pagado') {
         obtenerPendientesCliente({ cuit: sesion.cuit, pin: sesion.pin })
@@ -1309,16 +1586,118 @@ function ClientPortalApp() {
               <InicioTab
                 key={clienteActual.CUIT}
                 cliente={clienteActual}
-                planInfo={clienteActual?.planInfo || null}
-                consentimiento={consentimientoActual}
                 calculos={calculosReales}
+                reglasMixtas={reglasMixtas}
+                alertasAccionables={alertasAccionables}
+                onIrAVentas={() => {
+                  setVentasSubTabExterna('');
+                  setTabActiva('ventas');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                onIrAGastos={() => {
+                  setGastosSubTabExterna('cargar');
+                  setGastosSubTabNonce((n) => n + 1);
+                  setTabActiva('gastos');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                onIrAMiMonotributo={() => {
+                  setTabActiva('monotributo');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                onEjecutarAccionAlerta={(alerta) => {
+                  if (alerta?.tab === 'ventas') {
+                    setVentasSubTabExterna(alerta.subTab || 'caja');
+                    setVentasSubTabNonce((n) => n + 1);
+                    setTabActiva('ventas');
+                  } else {
+                    setTabActiva(alerta?.tab || 'monotributo');
+                  }
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+              />
+            )}
+
+            {tabActiva === 'ventas' && (
+              <VentasTab
+                key={clienteActual.CUIT}
+                cliente={clienteActual}
+                planInfo={clienteActual?.planInfo || null}
+                ventas={portalData?.ventas || []}
+                comprasGastos={portalData?.comprasGastos || []}
+                solicitudesDocumentos={portalData?.solicitudesTramites || []}
+                sesionPin={sesion?.pin || ''}
+                unidades={unidades}
+                unidadActiva={unidadActiva}
+                onSeleccionarUnidad={(u) => u?.id && setUnidadActivaId(u.id)}
+                movimientosCuaderno={movimientosCuaderno}
+                subTabExterna={ventasSubTabExterna}
+                subTabNonce={ventasSubTabNonce}
+                onAgregarMovimientoCuaderno={handleAgregarMovimientoCuaderno}
+                onCobrarFiadoCuaderno={handleCobrarFiadoCuaderno}
+                onMarcarMovimientosFacturados={handleMarcarMovimientosFacturados}
+                onCerrarCajaDiaria={handleCerrarCajaDiaria}
+                onNotificarAlertaEstudio={handleNotificarAlertaEstudio}
+                onSolicitarFactura={handleSolicitarFactura}
+                onGuardarPdfEstilizado={(pdfPayload) =>
+                  guardarPdfFacturaEstilizada({
+                    cuit: sesion?.cuit || clienteActual.CUIT,
+                    pin: sesion?.pin || '',
+                    ...pdfPayload
+                  })
+                }
+                onPendientesActualizados={(res) => {
+                  if (Array.isArray(res?.pendientes)) {
+                    setCantidadPendientes(res.pendientes.length);
+                  }
+                }}
+                onRefrescar={handleRefrescar}
+                actualizando={cargando}
+                onAbrirUpgradePlan={abrirUpgradePlan}
+                onToast={mostrarToast}
+              />
+            )}
+
+            {tabActiva === 'gastos' && (
+              <GastosTab
+                key={clienteActual.CUIT}
+                cliente={clienteActual}
+                planInfo={clienteActual?.planInfo || null}
+                ventas={portalData?.ventas || []}
+                comprasGastos={portalData?.comprasGastos || []}
+                solicitudesDocumentos={portalData?.solicitudesTramites || []}
+                unidades={unidades}
+                unidadActiva={unidadActiva}
+                onSeleccionarUnidad={(u) => u?.id && setUnidadActivaId(u.id)}
+                modoDemo={esSesionDemo}
+                sharedFileNonce={sharedFileNonce}
+                subTabExterna={gastosSubTabExterna}
+                subTabNonce={gastosSubTabNonce}
+                onAnalizarComprobante={(payload) =>
+                  analyzeReceipt({ cuit: sesion?.cuit || clienteActual.CUIT, pin: sesion?.pin || '', payload })
+                }
+                onSubirComprobante={handleSubirComprobante}
+                onRefrescar={handleRefrescar}
+                actualizando={cargando}
+                onAbrirUpgradePlan={abrirUpgradePlan}
+                onToast={mostrarToast}
+              />
+            )}
+
+            {tabActiva === 'monotributo' && (
+              <MiMonotributoTab
+                key={clienteActual.CUIT}
+                cliente={clienteActual}
+                planInfo={clienteActual?.planInfo || null}
+                calculos={calculosReales}
+                reglasMixtas={reglasMixtas}
+                unidades={unidades}
                 alertasArca={portalData?.alertasArca || []}
                 novedades={portalData?.novedades || []}
                 cantidadDocumentos={(portalData?.solicitudesTramites || []).length}
                 actualizando={cargando}
+                esSesionDemo={esSesionDemo}
                 onActualizarInforme={handleRefrescar}
-                onRevocarConsentimiento={handleRevocarConsentimiento}
-                onVerPoliticaPrivacidad={() => setModalPrivacidad(true)}
+                onGuardarUnidades={handleGuardarUnidades}
                 onGuardarSuscripcionPush={(subData) =>
                   savePushSubscription({
                     cuit: sesion?.cuit || clienteActual.CUIT,
@@ -1329,161 +1708,15 @@ function ClientPortalApp() {
                 onSolicitarVep={handleSolicitarVep}
                 onSolicitarConstancia={handleSolicitarConstancia}
                 onIrADocumentos={() => {
-                  setSolapaHistorial('documentos');
-                  setSolapaHistorialNonce((n) => n + 1);
-                  setTabActiva('historial');
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
-                }}
-                onIrAHistorial={() => {
-                  setSolapaHistorial('ventas');
-                  setSolapaHistorialNonce((n) => n + 1);
-                  setTabActiva('historial');
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
-                }}
-                onIrASimulador={() => {
-                  if (clienteActual?.planInfo?.features?.simulador === false) {
-                    abrirUpgradePlan({
-                      motivo: 'El Simulador de Recategorización está disponible desde Plan Plus.',
-                      recursoBloqueado: 'Simulador de Monotributo'
-                    });
-                    return;
-                  }
-                  setTabActiva('simulador');
+                  setVentasSubTabExterna('historial');
+                  setVentasSubTabNonce((n) => n + 1);
+                  setTabActiva('ventas');
                   window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
                 onAbrirUpgradePlan={abrirUpgradePlan}
                 onToast={mostrarToast}
               />
             )}
-
-            {tabActiva === 'facturar' && (
-              <FacturarTab
-                key={clienteActual.CUIT}
-                cliente={clienteActual}
-                planInfo={clienteActual?.planInfo || null}
-                ventas={portalData?.ventas || []}
-                sesionPin={sesion?.pin || ''}
-                clientePreseleccionado={clienteParaFacturar}
-                onLimpiarClientePreseleccionado={() => setClienteParaFacturar(null)}
-                onIrAHistorial={() => {
-                  setSolapaHistorial('ventas');
-                  setSolapaHistorialNonce((n) => n + 1);
-                  setTabActiva('historial');
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
-                }}
-                onSolicitarFactura={handleSolicitarFactura}
-                onGuardarPdfEstilizado={(pdfPayload) =>
-                  guardarPdfFacturaEstilizada({
-                    cuit: sesion?.cuit || clienteActual.CUIT,
-                    pin: sesion?.pin || '',
-                    ...pdfPayload
-                  })
-                }
-                onAbrirUpgradePlan={abrirUpgradePlan}
-                onToast={mostrarToast}
-              />
-            )}
-
-            {tabActiva === 'cargar' && (
-              <CargarComprobanteTab
-                key={clienteActual.CUIT}
-                cliente={clienteActual}
-                planInfo={clienteActual?.planInfo || null}
-                comprasGastos={portalData?.comprasGastos || []}
-                modoDemo={esSesionDemo}
-                sharedFileNonce={sharedFileNonce}
-                onAnalizarComprobante={(payload) =>
-                  analyzeReceipt({ cuit: sesion?.cuit || clienteActual.CUIT, pin: sesion?.pin || '', payload })
-                }
-                onSubirComprobante={handleSubirComprobante}
-                onIrAHistorial={() => {
-                  setSolapaHistorial('compras');
-                  setSolapaHistorialNonce((n) => n + 1);
-                  setTabActiva('historial');
-                }}
-                onAbrirUpgradePlan={abrirUpgradePlan}
-                onToast={mostrarToast}
-              />
-            )}
-
-            {tabActiva === 'pendientes' && (
-              <PendientesTab
-                key={clienteActual.CUIT}
-                cliente={clienteActual}
-                planInfo={clienteActual?.planInfo || null}
-                sesionPin={sesion?.pin || ''}
-                onPendientesActualizados={(res) => {
-                  if (Array.isArray(res?.pendientes)) {
-                    setCantidadPendientes(res.pendientes.length);
-                  }
-                }}
-                onAbrirUpgradePlan={abrirUpgradePlan}
-                onToast={mostrarToast}
-              />
-            )}
-
-            {tabActiva === 'clientes' && (
-              <ClientesTab
-                key={clienteActual.CUIT}
-                cliente={clienteActual}
-                planInfo={clienteActual?.planInfo || null}
-                sesionPin={sesion?.pin || ''}
-                onFacturarCliente={(contacto) => {
-                  setClienteParaFacturar(contacto);
-                  setTabActiva('facturar');
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
-                }}
-                onAbrirUpgradePlan={abrirUpgradePlan}
-                onToast={mostrarToast}
-              />
-            )}
-
-            {tabActiva === 'historial' && (
-              <HistorialTab
-                key={clienteActual.CUIT}
-                cliente={clienteActual}
-                ventas={portalData?.ventas || []}
-                comprasGastos={portalData?.comprasGastos || []}
-                solicitudesDocumentos={portalData?.solicitudesTramites || []}
-                solapaInicial={solapaHistorial}
-                solapaNonce={solapaHistorialNonce}
-                actualizando={cargando}
-                onRefrescar={handleRefrescar}
-                onToast={mostrarToast}
-              />
-            )}
-
-            {tabActiva === 'simulador' &&
-              (!esSesionDemo && clienteActual?.planInfo?.features?.simulador === false ? (
-                <section className="bg-white rounded-3xl shadow-sm border border-slate-200/80 p-6 text-center space-y-4">
-                  <div className="w-12 h-12 rounded-2xl bg-amber-50 border border-amber-200 text-amber-700 flex items-center justify-center mx-auto">
-                    <Lock className="w-6 h-6" />
-                  </div>
-                  <div className="space-y-1">
-                    <h3 className="text-base font-black text-petroleo">
-                      Simulador disponible desde Plan Plus
-                    </h3>
-                    <p className="text-xs text-slate-600 leading-relaxed max-w-sm mx-auto">
-                      Tu {clienteActual?.planInfo?.nombre || 'Plan Básico'} no incluye el Simulador de Recategorización. Mejorá a Plan Plus o Elite para proyectar tus próximas facturas.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      abrirUpgradePlan({
-                        motivo: 'El Simulador de Recategorización está disponible desde Plan Plus.',
-                        recursoBloqueado: 'Simulador de Monotributo'
-                      })
-                    }
-                    className="inline-flex items-center gap-2 px-5 py-3 rounded-2xl bg-petroleo hover:bg-petroleo-dark text-white font-extrabold text-xs shadow-sm transition"
-                  >
-                    <Crown className="w-4 h-4 text-hueso" />
-                    <span>Ver planes disponibles</span>
-                  </button>
-                </section>
-              ) : (
-                <SimuladorTab key={clienteActual.CUIT} cliente={clienteActual} />
-              ))}
             </ErrorBoundary>
 
             {/* PIE LEGAL, CONSULTA AL ESTUDIO Y ACCESO BIOMÉTRICO EN APP LOGUEADA */}
@@ -1535,15 +1768,19 @@ function ClientPortalApp() {
             </footer>
           </main>
 
-          {/* BARRA INFERIOR FIJA */}
+          {/* BARRA INFERIOR FIJA (4 PESTAÑAS) */}
           <BottomNav
             tabActiva={tabActiva}
             onChangeTab={(nueva) => {
               setTabActiva(nueva);
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
-            badgeAlertas={alertasNoLeidas}
-            badgePendientes={cantidadPendientes}
+            badgeAlertas={alertasAccionables.length}
+            badgeVentas={
+              tableroDiaGlobal.sinFacturarDigitalesCount +
+              tableroDiaGlobal.fiadosPendientesCount +
+              cantidadPendientes
+            }
           />
         </div>
       )}

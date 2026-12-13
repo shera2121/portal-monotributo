@@ -69,12 +69,17 @@ export const FAST_ANALYZE_URL = String(
 export const ARCA_DIRECT_MODE = false;
 
 /**
- * 4. TOPE NORMATIVO PARA CONSUMIDOR FINAL (ARCA)
+ * 4. TOPE NORMATIVO PARA CONSUMIDOR FINAL (ARCA — RG 5866/2026)
  * Cuando el importe de una Factura C a "Consumidor Final" iguala o supera
- * este valor en pesos argentinos, la app solicita obligatoriamente DNI o CUIT.
- * Actualizalo cuando ARCA modifique la resolución vigente (RG 5700).
+ * este valor en pesos argentinos ($10.000.000,00), la app solicita obligatoriamente
+ * DNI o CUIT y valida la Condición frente al IVA del Receptor (RG 5616).
  */
 export const TOPE_CONSUMIDOR_FINAL = 10000000;
+
+/**
+ * 4B. PRECIO UNITARIO MÁXIMO PARA VENTA DE COSAS MUEBLES (ARCA — Agosto 2026)
+ */
+export const PRECIO_UNITARIO_MAXIMO_BIENES = 716840.77;
 
 /**
  * 5. CLAVE PÚBLICA VAPID PARA NOTIFICACIONES PUSH NATIVAS (ANDROID / PWA)

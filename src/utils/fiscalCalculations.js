@@ -758,7 +758,18 @@ export const normalizarCliente = (raw = {}, index = 0) => {
     Actividad: actividadStr,
     Tipo_Actividad_Monotributo: tipoActividadMonotributo,
     esVentaBienes: esBienes,
-    aplicaLimitePrecioUnitario: !esBienes,
+    aplicaLimitePrecioUnitario: esBienes,
+    Punto_Venta: Math.max(
+      1,
+      Math.round(
+        parseMontoSeguro(
+          raw.Punto_Venta ?? raw.puntoVenta ?? raw.Punto_Venta_WS ?? raw.puntoVentaWs,
+          1
+        )
+      )
+    ),
+    unidadesExplotacion:
+      raw.unidadesExplotacion ?? raw.Unidades_Explotacion ?? raw.unidades ?? null,
     Categoria_Actual: cat,
     Importe_Cuota: importeCuotaFinal,
     condicionPrevisionalFiscal,

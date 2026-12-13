@@ -50,6 +50,8 @@ export default function CargarComprobanteTab({
   cliente = null,
   planInfo = null,
   comprasGastos = [],
+  unidades = [],
+  unidadActiva = null,
   modoDemo = false,
   sharedFileNonce = 0,
   onAnalizarComprobante,
@@ -75,6 +77,26 @@ export default function CargarComprobanteTab({
 
   // Campos principales del comprobante
   const [clasificacion, setClasificacion] = useState('');
+  const [unidadImputadaId, setUnidadImputadaId] = useState(
+    () => unidadActiva?.id || 'U-1'
+  );
+  const [medioCobroGasto, setMedioCobroGasto] = useState('Transferencia / QR');
+
+  useEffect(() => {
+    if (unidadActiva?.id && unidadImputadaId !== 'COMPARTIDO') {
+      setUnidadImputadaId(unidadActiva.id);
+    }
+  }, [unidadActiva?.id, unidadImputadaId]);
+
+  const unidadImputadaObj = useMemo(() => {
+    if (unidadImputadaId === 'COMPARTIDO') return null;
+    return (
+      (Array.isArray(unidades) ? unidades : []).find((u) => u.id === unidadImputadaId) ||
+      unidadActiva ||
+      null
+    );
+  }, [unidadImputadaId, unidades, unidadActiva]);
+
   const [fecha, setFecha] = useState(getHoyISO());
   const [importeStr, setImporteStr] = useState('');
   const [estadoPago, setEstadoPago] = useState('Pagado'); // 'Pagado' | 'Pendiente de Pago' | 'Pago Parcial'
@@ -595,8 +617,29 @@ export default function CargarComprobanteTab({
     cancelarOcrEnCurso();
     setEnviando(true);
     try {
+      const esCompartido = unidadImputadaId === 'COMPARTIDO';
+      const unidadExplotacionFinal = esCompartido
+        ? 'Compartido'
+        : unidadImputadaObj?.nombreComercial || '';
+      const tipoUnidadFinal = esCompartido
+        ? 'COMPARTIDO'
+        : unidadImputadaObj?.tipo || (clasificacion === 'Compra / Proveedor' ? 'COMERCIO' : 'SERVICIOS');
+      const categoriaGastoFinal =
+        clasificacion === 'Compra / Proveedor'
+          ? 'Compra de mercadería'
+          : clasificacion === 'Gasto operativo'
+            ? 'Gastos operativos'
+            : clasificacion || 'Gastos operativos';
+
       const res = await onSubirComprobante({
         clasificacion: clasificacion || '',
+        categoriaGasto: categoriaGastoFinal,
+        unidadId: esCompartido ? 'COMPARTIDO' : unidadImputadaObj?.id || 'U-1',
+        unidadExplotacion: unidadExplotacionFinal,
+        tipoUnidad: tipoUnidadFinal,
+        medioCobro:
+          estadoPago === 'Pendiente de Pago' ? 'Cuenta Corriente' : medioCobroGasto,
+        estadoFiscal: 'COMPROBANTE_GASTO',
         tipoComprobante: tipoComprobante.trim(),
         tipoOperacion: esModoConciliacion ? 'CONCILIACION' : tipoOperacion.trim(),
         fecha: fecha || '',
@@ -1197,6 +1240,12 @@ export default function CargarComprobanteTab({
             <div className="grid grid-cols-2 gap-2">
               {CLASIFICACIONES.map((item) => {
                 const seleccionada = clasificacion === item;
+                const etiquetaVisible =
+                  item === 'Compra / Proveedor'
+                    ? 'Compra de mercadería'
+                    : item === 'Gasto operativo'
+                      ? 'Gastos operativos'
+                      : item;
                 return (
                   <button
                     key={item}
@@ -1218,11 +1267,50 @@ export default function CargarComprobanteTab({
                         : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-petroleo/40'
                     }`}
                   >
-                    {item}
+                    {etiquetaVisible}
                   </button>
                 );
               })}
             </div>
+
+            {/* Imputación a Unidad de Explotación o Compartido (solo si el cliente tiene 2-3 unidades) */}
+            {Array.isArray(unidades) && unidades.length >= 2 && (
+              <div className="pt-2 space-y-1.5">
+                <span className="text-[11px] font-extrabold text-slate-600 block">
+                  ¿A qué unidad corresponde este gasto?
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {unidades.map((u) => {
+                    const activo = unidadImputadaId === u.id;
+                    return (
+                      <button
+                        key={u.id}
+                        type="button"
+                        onClick={() => setUnidadImputadaId(u.id)}
+                        className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold border-2 transition ${
+                          activo
+                            ? 'bg-petroleo text-white border-petroleo'
+                            : 'bg-[#F8FAFC] text-slate-700 border-slate-200'
+                        }`}
+                      >
+                        {u.tipo === 'COMERCIO' ? '🛍️' : '🔧'} {u.nombreComercial}
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    onClick={() => setUnidadImputadaId('COMPARTIDO')}
+                    className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold border-2 transition ${
+                      unidadImputadaId === 'COMPARTIDO'
+                        ? 'bg-ladrillo text-white border-ladrillo'
+                        : 'bg-[#F8FAFC] text-slate-700 border-slate-200'
+                    }`}
+                  >
+                    ⚖️ Compartido
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* AVISO CLARO DE MODO CONCILIACIÓN */}

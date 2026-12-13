@@ -720,6 +720,16 @@ export function normalizarRespuestaPortal(data, cuitBuscado = '', pinBuscado = '
         data.cliente.aplicaLimitePrecioUnitario ?? data.aplicaLimitePrecioUnitario,
       tablaCategoriasDesglose:
         data.cliente.tablaCategoriasDesglose ?? data.tablaCategoriasDesglose,
+      Punto_Venta:
+        data.cliente.Punto_Venta ??
+        data.cliente.puntoVenta ??
+        data.cliente.Punto_Venta_WS ??
+        data.puntoVenta,
+      unidadesExplotacion:
+        data.cliente.unidadesExplotacion ??
+        data.cliente.Unidades_Explotacion ??
+        data.unidadesExplotacion ??
+        null,
       vepDisponible:
         data.cliente.vepDisponible !== undefined ? data.cliente.vepDisponible : data.vepDisponible,
       vepSolicitadoPendiente:
@@ -1399,6 +1409,12 @@ export async function uploadReceipt({
       jurisdiccionIIBB: jurisdiccionIIBBFinal,
       retencionesDetectadas: retencionesDetectadasFinal,
       observacion: payload.observacion || '',
+      categoriaGasto: payload.categoriaGasto || payload.clasificacion || '',
+      unidadExplotacion: payload.unidadExplotacion || '',
+      unidadId: payload.unidadId || '',
+      tipoUnidad: payload.tipoUnidad || '',
+      medioCobro: payload.medioCobro || '',
+      estadoFiscal: payload.estadoFiscal || 'COMPROBANTE_GASTO',
       estadoPago: payload.estadoPago || 'Pagado',
       montoCancelado:
         payload.montoCancelado !== undefined
@@ -1483,6 +1499,11 @@ export async function uploadReceipt({
     percepcionIVA: percepcionIVANum,
     jurisdiccionIIBB: jurisdiccionIIBBFinal,
     retencionesDetectadas: retencionesDetectadasFinal,
+    unidadExplotacion: String(payload?.unidadExplotacion || '').trim(),
+    tipoUnidad: String(payload?.tipoUnidad || '').trim(),
+    medioCobro: String(payload?.medioCobro || '').trim(),
+    estadoFiscal: String(payload?.estadoFiscal || 'COMPROBANTE_GASTO').trim(),
+    ...(payload?.categoriaGasto ? { categoriaGasto: String(payload.categoriaGasto).trim() } : {}),
     ...(estadoPagoNorm ? { estadoPago: estadoPagoNorm } : {}),
     ...(montoCanceladoNorm !== undefined ? { montoCancelado: montoCanceladoNorm } : {})
   };
@@ -1491,6 +1512,10 @@ export async function uploadReceipt({
     percepcionIIBB: percepcionIIBBNum,
     percepcionIVA: percepcionIVANum,
     jurisdiccionIIBB: jurisdiccionIIBBFinal,
+    unidadExplotacion: String(payload?.unidadExplotacion || '').trim(),
+    tipoUnidad: String(payload?.tipoUnidad || '').trim(),
+    medioCobro: String(payload?.medioCobro || '').trim(),
+    estadoFiscal: String(payload?.estadoFiscal || 'COMPROBANTE_GASTO').trim(),
     ...(estadoPagoNorm ? { estadoPago: estadoPagoNorm } : {}),
     ...(montoCanceladoNorm !== undefined ? { montoCancelado: montoCanceladoNorm } : {})
   };
@@ -1770,11 +1795,17 @@ export async function requestInvoice({ cuit, pin, payload }) {
       receptorDocumento: payload.receptorDocumento || '',
       receptorNombre: payload.receptorNombre || (payload.receptorTipo === 'Consumidor Final' ? 'Consumidor Final' : payload.receptorDocumento),
       receptorDomicilio: payload.receptorDomicilio || '',
-      condicionIvaReceptorId: payload.condicionIvaReceptorId || 5,
+      condicionIvaReceptorId:
+        Number(payload.CondicionIVAReceptorId ?? payload.condicionIvaReceptorId) || 5,
       condicionIva: payload.condicionIva || payload.condicionIvaDescripcion || 'Consumidor Final',
       docTipo: payload.docTipo ?? 99,
       docNro: payload.docNro ?? 0,
       condicionVenta: payload.condicionVenta,
+      medioCobro: payload.medioCobro || payload.condicionVenta || '',
+      unidadExplotacion: payload.unidadExplotacion || '',
+      tipoUnidad: payload.tipoUnidad || '',
+      estadoFiscal: 'FACTURADO_ARCA',
+      puntoVenta: Number(payload.puntoVenta) || db.cliente?.Punto_Venta || 1,
       descripcion: payload.descripcion,
       importe: Number(payload.importe) || 0,
       estadoPago: payload.estadoPago || 'Cobrada',
@@ -1814,7 +1845,20 @@ export async function requestInvoice({ cuit, pin, payload }) {
           ? 96
           : 99;
   const docNroFinal = docTipoFinal === 99 ? 0 : Number(docDigitos || payload.docNro || 0);
-  const condIvaIdFinal = Number(payload.condicionIvaReceptorId) || 5;
+  const condIvaSolicitada = Number(
+    payload.CondicionIVAReceptorId ?? payload.condicionIvaReceptorId ?? payload.cond_iva_id
+  );
+  const condIvaIdFinal =
+    Number.isInteger(condIvaSolicitada) && condIvaSolicitada > 0
+      ? condIvaSolicitada
+      : docTipoFinal === 80
+        ? null
+        : 5;
+  if (docTipoFinal === 80 && !condIvaIdFinal) {
+    throw new Error(
+      'Falta validar CondicionIVAReceptorId (RG 5616) para el CUIT de 11 dígitos del receptor.'
+    );
+  }
   const condIvaTextoFinal = String(
     payload.condicionIvaTexto ||
       payload.condicionIvaDescripcion ||
@@ -1830,6 +1874,10 @@ export async function requestInvoice({ cuit, pin, payload }) {
     payload.montoCancelado !== undefined && payload.montoCancelado !== null
       ? Number(payload.montoCancelado) || 0
       : undefined;
+  const unidadExplotacionInv = String(payload.unidadExplotacion || '').trim();
+  const tipoUnidadInv = String(payload.tipoUnidad || '').trim();
+  const medioCobroInv = String(payload.medioCobro || payload.condicionVenta || '').trim();
+  const estadoFiscalInv = String(payload.estadoFiscal || 'FACTURADO_ARCA').trim();
 
   return postAppsScript(
     'requestInvoice',
@@ -1839,6 +1887,7 @@ export async function requestInvoice({ cuit, pin, payload }) {
       ...payload,
       cbteTipo: cbteTipoFinal,
       cbte_tipo: cbteTipoFinal,
+      puntoVenta: Number(payload.puntoVenta) || 1,
       conceptoCodigo:
         Number(payload.conceptoCodigo) || (payload.concepto === 'Productos' ? 1 : 2),
       docTipo: docTipoFinal,
@@ -1847,16 +1896,28 @@ export async function requestInvoice({ cuit, pin, payload }) {
       doc_nro: docNroFinal,
       receptorDocumento: docNroFinal > 0 ? String(docNroFinal) : '',
       receptorNombre: String(payload.receptorNombre || '').trim(),
+      CondicionIVAReceptorId: condIvaIdFinal,
       condicionIvaReceptorId: condIvaIdFinal,
       cond_iva_id: condIvaIdFinal,
       condicionIvaTexto: condIvaTextoFinal,
       condicionIva: condIvaTextoFinal,
       condicionIvaDescripcion: condIvaTextoFinal,
+      unidadExplotacion: unidadExplotacionInv,
+      tipoUnidad: tipoUnidadInv,
+      medioCobro: medioCobroInv,
+      estadoFiscal: estadoFiscalInv,
+      ...(Array.isArray(payload.movimientosAgrupados)
+        ? { movimientosAgrupados: payload.movimientosAgrupados }
+        : {}),
       ...(estadoPagoInv ? { estadoPago: estadoPagoInv } : {}),
       ...(montoCanceladoInv !== undefined ? { montoCancelado: montoCanceladoInv } : {}),
       estado: 'Solicitada'
     },
     {
+      unidadExplotacion: unidadExplotacionInv,
+      tipoUnidad: tipoUnidadInv,
+      medioCobro: medioCobroInv,
+      estadoFiscal: estadoFiscalInv,
       ...(estadoPagoInv ? { estadoPago: estadoPagoInv } : {}),
       ...(montoCanceladoInv !== undefined ? { montoCancelado: montoCanceladoInv } : {})
     }
@@ -2848,4 +2909,137 @@ export async function getAdminDirectory({ adminKey, urlManual }) {
 
 function esperar(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * 8A. Registrar movimiento del Cuaderno de Caja Rápida en Google Apps Script
+ * (con compatibilidad de campos unidadExplotacion, tipoUnidad, medioCobro y estadoFiscal).
+ */
+export async function registrarMovimientoCuaderno({
+  cuit,
+  pin = '',
+  payload = {},
+  isDemo = false
+}) {
+  if (estaEnModoDemo() || isDemo === true || payload?.isDemo === true) {
+    await esperar(180);
+    return {
+      ok: true,
+      demo: true,
+      isDemo: true,
+      mensaje: DEMO_SIMULATED_ACTION_MESSAGE
+    };
+  }
+
+  const cuerpo = {
+    ...payload,
+    unidadExplotacion: String(payload?.unidadExplotacion || '').trim(),
+    tipoUnidad: String(payload?.tipoUnidad || 'COMERCIO').trim().toUpperCase(),
+    medioCobro: String(payload?.medioCobro || 'Efectivo').trim(),
+    estadoFiscal: String(payload?.estadoFiscal || 'ANOTADO_CUADERNO').trim()
+  };
+
+  return postAppsScript('registrarMovimientoCuaderno', cleanCUIT(cuit), pin, cuerpo, {
+    unidadExplotacion: cuerpo.unidadExplotacion,
+    tipoUnidad: cuerpo.tipoUnidad,
+    medioCobro: cuerpo.medioCobro,
+    estadoFiscal: cuerpo.estadoFiscal
+  });
+}
+
+/**
+ * 8B. Enviar Cierre Diario de Caja Rápida al estudio
+ */
+export async function cerrarCajaDiaria({
+  cuit,
+  pin = '',
+  payload = {},
+  isDemo = false
+}) {
+  if (estaEnModoDemo() || isDemo === true || payload?.isDemo === true) {
+    await esperar(220);
+    return {
+      ok: true,
+      demo: true,
+      isDemo: true,
+      mensaje: DEMO_SIMULATED_ACTION_MESSAGE
+    };
+  }
+
+  const cuerpo = {
+    ...payload,
+    unidadExplotacion: String(payload?.unidadExplotacion || '').trim(),
+    tipoUnidad: String(payload?.tipoUnidad || 'COMERCIO').trim().toUpperCase(),
+    medioCobro: String(payload?.medioCobro || 'MIXTO').trim(),
+    estadoFiscal: 'CIERRE_CAJA'
+  };
+
+  return postAppsScript('cerrarCajaDiaria', cleanCUIT(cuit), pin, cuerpo, {
+    unidadExplotacion: cuerpo.unidadExplotacion,
+    tipoUnidad: cuerpo.tipoUnidad,
+    medioCobro: cuerpo.medioCobro,
+    estadoFiscal: cuerpo.estadoFiscal
+  });
+}
+
+/**
+ * 8C. Notificar alerta fiscal al estudio (tope precio unitario o actividad secundaria dominante)
+ */
+export async function notificarAlertaEstudio({
+  cuit,
+  pin = '',
+  payload = {},
+  isDemo = false
+}) {
+  if (estaEnModoDemo() || isDemo === true || payload?.isDemo === true) {
+    return {
+      ok: true,
+      demo: true,
+      isDemo: true,
+      mensaje: DEMO_SIMULATED_ACTION_MESSAGE
+    };
+  }
+
+  const cuerpo = {
+    ...payload,
+    unidadExplotacion: String(payload?.unidadExplotacion || '').trim(),
+    tipoUnidad: String(payload?.tipoUnidad || '').trim(),
+    medioCobro: String(payload?.medioCobro || '').trim(),
+    estadoFiscal: String(payload?.estadoFiscal || 'ALERTA_ESTUDIO').trim()
+  };
+
+  return postAppsScript('notificarAlertaEstudio', cleanCUIT(cuit), pin, cuerpo, {
+    unidadExplotacion: cuerpo.unidadExplotacion,
+    tipoUnidad: cuerpo.tipoUnidad,
+    estadoFiscal: cuerpo.estadoFiscal
+  });
+}
+
+/**
+ * 8D. Guardar Unidades de Explotación (1..3) en el perfil del contribuyente
+ */
+export async function guardarUnidadesExplotacionBackend({
+  cuit,
+  pin = '',
+  unidades = [],
+  isDemo = false
+}) {
+  if (estaEnModoDemo() || isDemo === true) {
+    return {
+      ok: true,
+      demo: true,
+      isDemo: true,
+      unidades,
+      mensaje: DEMO_SIMULATED_ACTION_MESSAGE
+    };
+  }
+
+  const cuerpo = {
+    cuit: cleanCUIT(cuit),
+    unidadesExplotacion: Array.isArray(unidades) ? unidades : []
+  };
+
+  return postAppsScript('guardarUnidadesExplotacion', cleanCUIT(cuit), pin, cuerpo, {
+    unidadesExplotacion: cuerpo.unidadesExplotacion
+  });
 }

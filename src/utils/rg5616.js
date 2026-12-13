@@ -164,8 +164,8 @@ export function validarCoherenciaRG5616({
     };
   }
 
-  // Caso 1: Consumidor Final -> condicionIvaReceptorId = 5 fijo
-  if (esConsumidorFinal) {
+  // Caso 1: Consumidor Final (< $10.000.000 sin DNI, o con DNI 7-8 dígitos; nunca sobreescribe CUIT 11 dígitos)
+  if (esConsumidorFinal && docDigitos.length !== 11) {
     const condCF = CONDICION_CONSUMIDOR_FINAL;
     const superaTope = importeNum >= TOPE_CONSUMIDOR_FINAL;
 
@@ -173,7 +173,7 @@ export function validarCoherenciaRG5616({
       if (superaTope) {
         return {
           ok: false,
-          error: `Para operaciones de ${formatARS(TOPE_CONSUMIDOR_FINAL)} o más a Consumidor Final, ARCA exige identificar al comprador con DNI (7-8 dígitos) o CUIT (11 dígitos).`
+          error: `Para operaciones de ${formatARS(TOPE_CONSUMIDOR_FINAL)} o más a Consumidor Final (RG 5866/2026), ARCA exige identificar al comprador con DNI (7-8 dígitos) o CUIT (11 dígitos) y validar CondicionIVAReceptorId.`
         };
       }
       return {
@@ -183,34 +183,25 @@ export function validarCoherenciaRG5616({
         docTipo: 99,
         docNro: 0,
         condicionIvaReceptorId: condCF.id,
-        condicionIvaDescripcion: condCF.descripcion,
-        etiquetaPrevia: `Comprobante automático: ${cbte.etiqueta} — Receptor: ${condCF.descripcion}`
-      };
-    }
-
-    if (docDigitos.length === 11) {
-      return {
-        ok: true,
-        cbteTipo: cbte.cbteTipo,
-        tipoComprobante: cbte.etiqueta,
-        docTipo: 80,
-        docNro: Number(docDigitos),
-        condicionIvaReceptorId: condCF.id,
+        CondicionIVAReceptorId: condCF.id,
         condicionIvaDescripcion: condCF.descripcion,
         etiquetaPrevia: `Comprobante automático: ${cbte.etiqueta} — Receptor: ${condCF.descripcion}`
       };
     }
 
     if (docDigitos.length >= 7 && docDigitos.length <= 8) {
+      const condDni =
+        resolverCondicionIvaRG5616(condicionIvaReceptorId, condicionIvaDescripcion) || condCF;
       return {
         ok: true,
         cbteTipo: cbte.cbteTipo,
         tipoComprobante: cbte.etiqueta,
         docTipo: 96,
         docNro: Number(docDigitos),
-        condicionIvaReceptorId: condCF.id,
-        condicionIvaDescripcion: condCF.descripcion,
-        etiquetaPrevia: `Comprobante automático: ${cbte.etiqueta} — Receptor: ${condCF.descripcion}`
+        condicionIvaReceptorId: condDni.id,
+        CondicionIVAReceptorId: condDni.id,
+        condicionIvaDescripcion: condDni.descripcion,
+        etiquetaPrevia: `Comprobante automático: ${cbte.etiqueta} — Receptor: ${condDni.descripcion}`
       };
     }
 
@@ -220,7 +211,7 @@ export function validarCoherenciaRG5616({
     };
   }
 
-  // Caso 2: Receptor identificado con CUIT / DNI específico
+  // Caso 2: Receptor identificado con CUIT (11 dígitos) / DNI específico o monto >= TOPE_CONSUMIDOR_FINAL
   if (!docDigitos) {
     return {
       ok: false,
@@ -238,7 +229,7 @@ export function validarCoherenciaRG5616({
   const docTipo = docDigitos.length === 11 ? 80 : 96;
   const docNro = Number(docDigitos);
 
-  // Resolver condición frente al IVA del receptor (RG 5616 obligatoria)
+  // Resolver condición frente al IVA del receptor (RG 5616 obligatoria, sin sobreescribir con CF si viene CUIT)
   const condResuelta = resolverCondicionIvaRG5616(
     condicionIvaReceptorId,
     condicionIvaDescripcion
@@ -247,7 +238,7 @@ export function validarCoherenciaRG5616({
   if (!condResuelta) {
     return {
       ok: false,
-      error: 'Falta definir la condición frente al IVA del receptor. Esperá la consulta automática del padrón o seleccionala manualmente de la lista.'
+      error: 'Falta definir la condición frente al IVA del receptor (CondicionIVAReceptorId RG 5616). Esperá la consulta automática del padrón o seleccionala manualmente de la lista.'
     };
   }
 
@@ -265,6 +256,7 @@ export function validarCoherenciaRG5616({
     docTipo,
     docNro,
     condicionIvaReceptorId: condResuelta.id,
+    CondicionIVAReceptorId: condResuelta.id,
     condicionIvaDescripcion: condResuelta.descripcion,
     etiquetaPrevia: `Comprobante automático: ${cbte.etiqueta} — Receptor: ${condResuelta.descripcion}`
   };

@@ -27,6 +27,10 @@ import {
 } from 'lucide-react';
 import { ARCA_DIRECT_MODE, TOPE_CONSUMIDOR_FINAL } from '../config.js';
 import {
+  PRECIO_UNITARIO_MAXIMO_BIENES,
+  validarPrecioUnitarioComercio
+} from '../utils/unidadesExplotacion.js';
+import {
   consultarReceptorArca,
   leerAgendaCacheLocal,
   obtenerAgendaYUltimasFacturas
@@ -85,6 +89,13 @@ export default function FacturarTab({
   planInfo = null,
   ventas = [],
   sesionPin = '',
+  unidadActiva = null,
+  prefillVenta = null,
+  onLimpiarPrefillVenta,
+  onFacturaEmitida,
+  onNotificarAlertaEstudio,
+  modoSeccionInicial = 'factura',
+  ocultarSelectorModo = false,
   clientePreseleccionado = null,
   onLimpiarClientePreseleccionado,
   onIrAHistorial,
@@ -120,34 +131,54 @@ export default function FacturarTab({
         ))
   );
 
-  const [modoSeccion, setModoSeccion] = useState('factura'); // 'factura' | 'presupuesto'
+  const [modoSeccion, setModoSeccion] = useState(
+    modoSeccionInicial === 'presupuesto' ? 'presupuesto' : 'factura'
+  ); // 'factura' | 'presupuesto'
   const [disenoMarca, setDisenoMarca] = useState(() =>
     leerDisenoCliente(cliente?.CUIT, cliente)
   );
   const [modalDisenoAbierto, setModalDisenoAbierto] = useState(false);
 
   useEffect(() => {
+    if (modoSeccionInicial === 'factura' || modoSeccionInicial === 'presupuesto') {
+      setModoSeccion(modoSeccionInicial);
+    }
+  }, [modoSeccionInicial]);
+
+  const unidadEsComercio = useMemo(() => {
+    if (unidadActiva?.tipo) return unidadActiva.tipo === 'COMERCIO';
+    return Boolean(cliente?.esVentaBienes || esActividadVentaCosasMuebles(cliente?.Actividad));
+  }, [unidadActiva?.tipo, cliente?.esVentaBienes, cliente?.Actividad]);
+
+  const puntoVentaActivo = useMemo(
+    () => Number(unidadActiva?.puntoVentaArca || cliente?.Punto_Venta || 1) || 1,
+    [unidadActiva?.puntoVentaArca, cliente?.Punto_Venta]
+  );
+
+  useEffect(() => {
     setDisenoMarca(leerDisenoCliente(cliente?.CUIT, cliente));
-    setConcepto(
-      cliente?.esVentaBienes || esActividadVentaCosasMuebles(cliente?.Actividad)
-        ? 'Productos'
-        : 'Servicios'
-    );
-  }, [cliente?.CUIT, cliente?.Actividad, cliente?.esVentaBienes]);
+    setConcepto(unidadEsComercio ? 'Productos' : 'Servicios');
+  }, [cliente?.CUIT, unidadEsComercio, unidadActiva?.id]);
 
   const forzarServiciosArca = useMemo(
-    () => esActividadForzarServiciosArca(cliente?.Actividad),
-    [cliente?.Actividad]
+    () =>
+      unidadActiva?.tipo === 'SERVICIOS' ||
+      (!unidadActiva && esActividadForzarServiciosArca(cliente?.Actividad)),
+    [unidadActiva, cliente?.Actividad]
   );
 
   const [tipoComprobante, setTipoComprobante] = useState('Factura C');
   const [facturaAsociada, setFacturaAsociada] = useState('');
   const [concepto, setConcepto] = useState(() =>
-    esActividadForzarServiciosArca(cliente?.Actividad)
-      ? 'Servicios'
-      : cliente?.esVentaBienes || esActividadVentaCosasMuebles(cliente?.Actividad)
-        ? 'Productos'
-        : 'Servicios'
+    unidadActiva?.tipo === 'COMERCIO'
+      ? 'Productos'
+      : unidadActiva?.tipo === 'SERVICIOS'
+        ? 'Servicios'
+        : esActividadForzarServiciosArca(cliente?.Actividad)
+          ? 'Servicios'
+          : cliente?.esVentaBienes || esActividadVentaCosasMuebles(cliente?.Actividad)
+            ? 'Productos'
+            : 'Servicios'
   );
   const [fecha, setFecha] = useState(getHoyISO());
   const [fechaDesde, setFechaDesde] = useState(rangoMes.inicio);
@@ -204,8 +235,11 @@ export default function FacturarTab({
       cancelado = true;
     };
   }, [cliente?.CUIT, sesionPin]);
+  const [pideFacturaConCuit, setPideFacturaConCuit] = useState(false);
   const [receptorTipo, setReceptorTipo] = useState('Consumidor Final');
   const [receptorDocumento, setReceptorDocumento] = useState('');
+  const [movimientosVinculadosIds, setMovimientosVinculadosIds] = useState([]);
+  const [prefillMedioCobro, setPrefillMedioCobro] = useState('');
   const [receptorNombre, setReceptorNombre] = useState('');
   const [receptorDomicilio, setReceptorDomicilio] = useState('');
   const [condicionIvaReceptorId, setCondicionIvaReceptorId] = useState(
@@ -325,6 +359,7 @@ export default function FacturarTab({
 
   const handleSeleccionarReceptorTipo = (opt) => {
     setReceptorTipo(opt);
+    setPideFacturaConCuit(opt !== 'Consumidor Final');
     setErrorForm('');
     if (opt === 'Consumidor Final') {
       setCondicionIvaReceptorId(CONDICION_CONSUMIDOR_FINAL.id);
@@ -442,11 +477,46 @@ export default function FacturarTab({
     setModoSeccion('factura');
     setTipoComprobante('Factura C');
     setFacturaAsociada('');
+    setPideFacturaConCuit(
+      Boolean(String(clientePreseleccionado.cuit || '').replace(/\D/g, '').length === 11)
+    );
     aplicarReceptorRef.current?.(clientePreseleccionado);
     onToast?.(`Cliente cargado: ${clientePreseleccionado.razonSocial}`);
     onLimpiarClientePreseleccionado?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [clientePreseleccionado]);
+
+  // Precargar automáticamente desde Caja Rápida (1-toque, Fiado cobrado o Facturación Agrupada)
+  useEffect(() => {
+    if (!prefillVenta) return;
+    setModoSeccion('factura');
+    setTipoComprobante('Factura C');
+    setFacturaAsociada('');
+    setFecha(getHoyISO());
+    setConcepto(unidadEsComercio ? 'Productos' : 'Servicios');
+    setReceptorTipo('Consumidor Final');
+    setPideFacturaConCuit(false);
+    setReceptorDocumento('');
+    setReceptorNombre(String(prefillVenta.receptorNombre || '').trim());
+    setReceptorDomicilio('');
+    setCondicionIvaReceptorId(CONDICION_CONSUMIDOR_FINAL.id);
+    setCondicionIvaDescripcion(CONDICION_CONSUMIDOR_FINAL.descripcion);
+    setEstadoPadron(null);
+    setMostrarFallbackCondicion(false);
+    setCondicionVenta(prefillVenta.condicionVenta || 'Contado');
+    setEstadoPago('Cobrada');
+    setMontoParcialStr('');
+    setDescripcion(String(prefillVenta.descripcion || 'Ventas varias - Caja diaria'));
+    setImporteStr(prefillVenta.importe ? String(prefillVenta.importe) : '');
+    setItemsFactura(Array.isArray(prefillVenta.items) ? prefillVenta.items : []);
+    setMovimientosVinculadosIds(
+      Array.isArray(prefillVenta.movimientosIds) ? prefillVenta.movimientosIds : []
+    );
+    setPrefillMedioCobro(String(prefillVenta.medioCobro || ''));
+    setErrorForm('');
+    onLimpiarPrefillVenta?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prefillVenta]);
 
   const handleRepetirFactura = (fac) => {
     if (!fac) return;
@@ -592,11 +662,35 @@ export default function FacturarTab({
     condicionIvaEfectivaDesc || 'Seleccionar condición frente al IVA'
   }`;
 
+  const validacionPrecioUnitario = useMemo(
+    () =>
+      validarPrecioUnitarioComercio({
+        tipoUnidad: unidadEsComercio ? 'COMERCIO' : 'SERVICIOS',
+        concepto,
+        importe: importeNum,
+        items: itemsFactura
+      }),
+    [unidadEsComercio, concepto, importeNum, itemsFactura]
+  );
+
   const ultimas3 = useMemo(() => ventas.slice(0, 3), [ventas]);
 
   const validarYConfirmar = (e) => {
     e.preventDefault();
     setErrorForm('');
+
+    if (!validacionPrecioUnitario.ok) {
+      setErrorForm(validacionPrecioUnitario.mensaje);
+      onNotificarAlertaEstudio?.({
+        tipoAlerta: 'PRECIO_UNITARIO_EXCEDIDO',
+        importe: validacionPrecioUnitario.precioDetectado,
+        limite: validacionPrecioUnitario.limite,
+        unidadExplotacion: unidadActiva?.nombreComercial || '',
+        tipoUnidad: unidadActiva?.tipo || 'COMERCIO',
+        detalle: descripcion.trim()
+      });
+      return;
+    }
 
     if (consultandoPadron) {
       setErrorForm('Aguardá un instante mientras completamos los datos del receptor desde el padrón ARCA.');
@@ -815,6 +909,20 @@ export default function FacturarTab({
   const handleConfirmarEnvio = async () => {
     setErrorModal('');
 
+    // Validación de Precio Unitario Máximo ($716.840,77) en Comercio
+    if (!validacionPrecioUnitario.ok) {
+      setErrorModal(validacionPrecioUnitario.mensaje);
+      onNotificarAlertaEstudio?.({
+        tipoAlerta: 'PRECIO_UNITARIO_EXCEDIDO',
+        importe: validacionPrecioUnitario.precioDetectado,
+        limite: validacionPrecioUnitario.limite,
+        unidadExplotacion: unidadActiva?.nombreComercial || '',
+        tipoUnidad: unidadActiva?.tipo || 'COMERCIO',
+        detalle: descripcion.trim()
+      });
+      return;
+    }
+
     // Pre-validación RG 5616 antes de biometría y solicitud de CAE
     const preVal = validarCoherenciaRG5616({
       tipoComprobante: cbteInfo.etiqueta,
@@ -905,6 +1013,7 @@ export default function FacturarTab({
       const res = await onSolicitarFactura({
         tipoComprobante: preVal.tipoComprobante,
         cbteTipo: preVal.cbteTipo,
+        puntoVenta: puntoVentaActivo,
         facturaAsociada: preVal.cbteTipo === 13 ? facturaAsociada.trim() : '',
         concepto: conceptoFinal,
         conceptoCodigo: conceptoCodigoFinal,
@@ -921,9 +1030,18 @@ export default function FacturarTab({
         condicionIvaTexto: preVal.condicionIvaDescripcion,
         condicionIvaDescripcion: preVal.condicionIvaDescripcion,
         condicionIvaReceptorId: preVal.condicionIvaReceptorId,
+        CondicionIVAReceptorId: preVal.CondicionIVAReceptorId || preVal.condicionIvaReceptorId,
         docTipo: preVal.docTipo,
         docNro: preVal.docNro,
         condicionVenta,
+        medioCobro: prefillMedioCobro || condicionVenta,
+        unidadId: unidadActiva?.id || '',
+        unidadExplotacion: unidadActiva?.nombreComercial || '',
+        tipoUnidad:
+          unidadActiva?.tipo || (conceptoCodigoFinal === 1 ? 'COMERCIO' : 'SERVICIOS'),
+        estadoFiscal: 'FACTURADO_ARCA',
+        movimientosAgrupados:
+          movimientosVinculadosIds.length > 0 ? movimientosVinculadosIds : undefined,
         descripcion: descripcion.trim(),
         items: itemsParaEmitir,
         importe: importeNum,
@@ -961,8 +1079,17 @@ export default function FacturarTab({
           ''
       ).trim();
       const ptoVtaEmitido = Number(
-        res?.puntoVenta || (nroEmitido.match(/^(\d{1,5})-/) || [])[1] || cliente?.Punto_Venta || 1
+        res?.puntoVenta || (nroEmitido.match(/^(\d{1,5})-/) || [])[1] || puntoVentaActivo
       );
+
+      if (movimientosVinculadosIds.length > 0 && onFacturaEmitida) {
+        onFacturaEmitida({
+          movimientosIds: movimientosVinculadosIds,
+          numeroComprobante: nroEmitido || res?.item?.numeroComprobante || 'Solicitada',
+          cae: caeEmitido,
+          vtoCae: vtoCaeEmitido ? formatFechaAR(vtoCaeEmitido) : ''
+        });
+      }
 
       const clavesFactura = [caeEmitido, nroEmitido, res?.item?.id];
       if (itemsFactura.length > 0) {
@@ -1064,6 +1191,9 @@ export default function FacturarTab({
       setClienteFrecuenteSel('');
       setFacturaRecienteSel('');
       setItemsFactura([]);
+      setMovimientosVinculadosIds([]);
+      setPrefillMedioCobro('');
+      setPideFacturaConCuit(false);
       setAvisoPresupuestoConvertido('');
       setFacturaAsociada('');
       setReceptorDocumento('');
@@ -1112,6 +1242,7 @@ export default function FacturarTab({
       <LoadingOverlay visible={Boolean(overlayMsg)} message={overlayMsg} />
 
       {/* Selector superior: Nueva Factura ARCA | Nuevo Presupuesto + Mi Marca y Diseño */}
+      {!ocultarSelectorModo && (
       <section className="bg-white rounded-3xl shadow-sm border border-slate-200/80 p-3.5 space-y-3">
         <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 rounded-2xl">
           <button
@@ -1198,6 +1329,7 @@ export default function FacturarTab({
           </button>
         )}
       </section>
+      )}
 
       {modoSeccion === 'presupuesto' ? (
         <PresupuestosPanel
@@ -1656,11 +1788,23 @@ export default function FacturarTab({
               </div>
             )}
 
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
               <label className="text-xs font-extrabold text-slate-700">Receptor</label>
-              <span className="text-[10px] font-semibold text-slate-500">
-                Tope sin DNI: {formatARS(TOPE_CONSUMIDOR_FINAL)}
-              </span>
+              <label className="inline-flex items-center gap-2 text-[11px] font-extrabold text-petroleo bg-petroleo-50 border border-petroleo/20 px-2.5 py-1 rounded-xl cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={pideFacturaConCuit}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setPideFacturaConCuit(checked);
+                    handleSeleccionarReceptorTipo(
+                      checked ? 'CUIT / DNI específico' : 'Consumidor Final'
+                    );
+                  }}
+                  className="accent-ladrillo w-3.5 h-3.5"
+                />
+                <span>El comprador pide factura con CUIT</span>
+              </label>
             </div>
             <div className="grid grid-cols-2 gap-2">
               {['Consumidor Final', 'CUIT / DNI específico'].map((opt) => (
@@ -1684,41 +1828,48 @@ export default function FacturarTab({
                 <div className="rounded-2xl bg-[#F8FAFC] border border-slate-200 p-3 space-y-2">
                   <div className="flex items-center justify-between gap-2 text-[11px]">
                     <span className="font-extrabold text-petroleo">
-                      Condición frente al IVA: Consumidor Final
+                      Consumidor Final — {superaTopeCF ? 'Requiere identificación' : '1 toque sin DNI ni CUIT'}
                     </span>
                     <span className="text-[10px] font-bold text-slate-500">
-                      {superaTopeCF ? 'Requiere DNI o CUIT' : 'Sin identificar o con DNI/CUIT'}
+                      Tope RG 5866: {formatARS(TOPE_CONSUMIDOR_FINAL)}
                     </span>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      required={superaTopeCF}
-                      value={receptorDocumento}
-                      onChange={(e) => {
-                        setReceptorDocumento(e.target.value);
-                        if (errorForm) setErrorForm('');
-                      }}
-                      placeholder={
-                        superaTopeCF
-                          ? 'DNI (7-8 díg.) o CUIT (11 díg.) obligatorio *'
-                          : 'DNI o CUIT (opcional debajo del tope)'
-                      }
-                      className={`w-full px-3 py-2.5 rounded-xl border-2 text-xs font-bold focus:outline-none ${
-                        faltaDocTopeCF
-                          ? 'border-amber-400 bg-amber-50/70 focus:border-amber-600'
-                          : 'border-slate-200 bg-white focus:border-petroleo'
-                      }`}
-                    />
-                    <input
-                      type="text"
-                      value={receptorNombre}
-                      onChange={(e) => setReceptorNombre(e.target.value)}
-                      placeholder="Nombre del comprador (opcional)"
-                      className="w-full px-3 py-2.5 rounded-xl border-2 border-slate-200 bg-white text-xs font-medium focus:outline-none focus:border-petroleo"
-                    />
-                  </div>
+                  {(superaTopeCF || receptorDocumento) && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        required={superaTopeCF}
+                        value={receptorDocumento}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          const dig = val.replace(/\D/g, '');
+                          setReceptorDocumento(val);
+                          if (dig.length === 11) {
+                            handleSeleccionarReceptorTipo('CUIT / DNI específico');
+                          }
+                          if (errorForm) setErrorForm('');
+                        }}
+                        placeholder={
+                          superaTopeCF
+                            ? 'DNI (7-8 díg.) o CUIT (11 díg.) obligatorio *'
+                            : 'DNI o CUIT (opcional)'
+                        }
+                        className={`w-full px-3 py-2.5 rounded-xl border-2 text-xs font-bold focus:outline-none ${
+                          faltaDocTopeCF
+                            ? 'border-amber-400 bg-amber-50/70 focus:border-amber-600'
+                            : 'border-slate-200 bg-white focus:border-petroleo'
+                        }`}
+                      />
+                      <input
+                        type="text"
+                        value={receptorNombre}
+                        onChange={(e) => setReceptorNombre(e.target.value)}
+                        placeholder="Nombre del comprador (opcional)"
+                        className="w-full px-3 py-2.5 rounded-xl border-2 border-slate-200 bg-white text-xs font-medium focus:outline-none focus:border-petroleo"
+                      />
+                    </div>
+                  )}
                 </div>
 
                 {faltaDocTopeCF && (
@@ -1729,7 +1880,7 @@ export default function FacturarTab({
                         Supera el tope sin identificar ({formatARS(TOPE_CONSUMIDOR_FINAL)}).
                       </p>
                       <p className="text-[11px]">
-                        Por normativa ARCA debés ingresar el DNI o CUIT del Consumidor Final en el campo de arriba antes de emitir.
+                        Por normativa ARCA (RG 5866/2026) debés ingresar el DNI o CUIT y validar la condición frente al IVA (RG 5616) antes de emitir.
                       </p>
                     </div>
                   </div>
@@ -1986,6 +2137,15 @@ export default function FacturarTab({
             <span className="leading-snug">{etiquetaComprobanteAuto}</span>
           </div>
 
+          {!validacionPrecioUnitario.ok && (
+            <div className="p-3 rounded-2xl bg-red-50 border-2 border-red-300 text-xs font-bold text-red-900 flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+              <span>
+                {validacionPrecioUnitario.mensaje} (Límite vigente: {formatARS(PRECIO_UNITARIO_MAXIMO_BIENES)})
+              </span>
+            </div>
+          )}
+
           {errorForm && (
             <div className="p-3 rounded-2xl bg-red-50 border border-red-200 text-xs font-bold text-red-700 flex items-start gap-2">
               <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -1997,6 +2157,7 @@ export default function FacturarTab({
             type="submit"
             disabled={
               consultandoPadron ||
+              !validacionPrecioUnitario.ok ||
               !condicionIvaEfectivaId ||
               (receptorTipo === 'CUIT / DNI específico' && !docDigitosActual)
             }
@@ -2088,6 +2249,7 @@ export default function FacturarTab({
                     <span>
                       {formatFechaAR(v.fecha)}
                       {v.cae ? ` • CAE: ${v.cae}` : ''}
+                      {extraerVtoCae(v) ? ` (Vto. ${formatFechaAR(extraerVtoCae(v))})` : ''}
                     </span>
                     <strong className="text-sm font-black text-slate-900">{formatARS(v.importe)}</strong>
                   </div>
