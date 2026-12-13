@@ -52,6 +52,15 @@ export const FAST_UPLOAD_URL = String(
 ).trim();
 
 /**
+ * 2D. URL DE LECTURA OCR RÁPIDA DE COMPROBANTES (Centro de Control Vercel)
+ */
+export const DEFAULT_FAST_ANALYZE_URL =
+  'https://centro-contro-lgr.vercel.app/api/portal/analyze-receipt';
+export const FAST_ANALYZE_URL = String(
+  metaEnv.VITE_FAST_ANALYZE_URL || DEFAULT_FAST_ANALYZE_URL
+).trim();
+
+/**
  * 3. MODO DE FACTURACIÓN DIRECTA CON ARCA (SEGURIDAD)
  * MANTENER EN false: Por seguridad contable, todas las solicitudes de
  * Facturas C y Notas de Crédito C ingresan con estado "Solicitada"

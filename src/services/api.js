@@ -25,6 +25,8 @@ import {
   PUENTE_ARCA_URL,
   FAST_UPLOAD_URL,
   DEFAULT_FAST_UPLOAD_URL,
+  FAST_ANALYZE_URL,
+  DEFAULT_FAST_ANALYZE_URL,
   USE_MOCK_DATA,
   DEMO_CREDENTIALS
 } from '../config.js';
@@ -184,7 +186,8 @@ export function detectarSuspensionAcceso(data = null, registro = null) {
   };
 }
 
-export const FAST_UPLOAD_TIMEOUT_MS = 15000;
+export const FAST_UPLOAD_TIMEOUT_MS = 25000;
+export const FAST_ANALYZE_TIMEOUT_MS = 15000;
 
 export function obtenerFastUploadUrl() {
   const metaEnv = (typeof import.meta !== 'undefined' && import.meta.env) || {};
@@ -194,6 +197,17 @@ export function obtenerFastUploadUrl() {
     FAST_UPLOAD_URL ||
     DEFAULT_FAST_UPLOAD_URL ||
     'https://centro-contro-lgr.vercel.app/api/portal/upload-receipt'
+  ).trim();
+}
+
+export function obtenerFastAnalyzeUrl() {
+  const metaEnv = (typeof import.meta !== 'undefined' && import.meta.env) || {};
+  const envUrl = String(metaEnv.VITE_FAST_ANALYZE_URL || '').trim();
+  return (
+    envUrl ||
+    FAST_ANALYZE_URL ||
+    DEFAULT_FAST_ANALYZE_URL ||
+    'https://centro-contro-lgr.vercel.app/api/portal/analyze-receipt'
   ).trim();
 }
 
@@ -1122,14 +1136,22 @@ async function postAppsScript(action, cuit, pin, payload, extraRoot = null, opti
 }
 
 /**
- * 0. Analizar foto o PDF de comprobante con IA en el servidor (Google Apps Script)
+ * 0. Analizar foto o PDF de comprobante con IA:
+ * Prioriza el endpoint rápido en Vercel (VITE_FAST_ANALYZE_URL) con timeout de 15s
+ * y hace fallback automático a Google Apps Script (postAppsScript('analyzeReceipt', ...)).
  * Sin ninguna API key en el frontend.
  */
-export async function analyzeReceipt({ cuit, pin, payload }) {
+export async function analyzeReceipt({
+  cuit,
+  pin,
+  payload,
+  isDemo = false,
+  fastAnalyzeTimeoutMs = FAST_ANALYZE_TIMEOUT_MS
+}) {
   const signal = payload?.signal || null;
   const timeoutMs = Number(payload?.timeoutMs) > 0 ? Number(payload.timeoutMs) : 25000;
 
-  if (estaEnModoDemo() || payload?.isDemo === true) {
+  if (estaEnModoDemo() || isDemo === true || payload?.isDemo === true) {
     await esperar(450);
     if (signal?.aborted) {
       const abortErr = new Error('Solicitud cancelada.');
@@ -1146,6 +1168,15 @@ export async function analyzeReceipt({ cuit, pin, payload }) {
     };
   }
 
+  if (signal?.aborted) {
+    const abortErr = new Error('Solicitud cancelada.');
+    abortErr.name = 'AbortError';
+    throw abortErr;
+  }
+
+  const cuitLimpio = cleanCUIT(cuit);
+  const pinLimpio = String(pin || '').trim();
+
   // Limpiar prefijo data:...;base64, y saltos de línea del Base64 antes de enviar
   const base64Limpio = String(payload?.archivoBase64 || payload?.base64 || '')
     .replace(/^data:[^;]+;base64,/i, '')
@@ -1161,19 +1192,118 @@ export async function analyzeReceipt({ cuit, pin, payload }) {
     nombreRaw.toLowerCase().endsWith('.csv');
   const mimeTypeFinal = esPdf ? 'application/pdf' : esCsv ? 'text/csv' : 'image/jpeg';
 
+  const payloadAnalyze = {
+    archivoBase64: base64Limpio,
+    mimeType: mimeTypeFinal,
+    archivoTipo: mimeTypeFinal,
+    archivoNombre:
+      nombreRaw || (esPdf ? 'comprobante.pdf' : esCsv ? 'extracto.csv' : 'comprobante.jpg'),
+    observacion: payload?.observacion || ''
+  };
+
+  const fastUrl = obtenerFastAnalyzeUrl();
+  const fastTimeoutMs =
+    Number(payload?.fastAnalyzeTimeoutMs) > 0
+      ? Number(payload.fastAnalyzeTimeoutMs)
+      : Number(fastAnalyzeTimeoutMs) > 0
+        ? Number(fastAnalyzeTimeoutMs)
+        : FAST_ANALYZE_TIMEOUT_MS;
+
+  const fastController = new AbortController();
+  let fastTimedOut = false;
+  const onExternalAbort = () => fastController.abort();
+  if (signal) {
+    signal.addEventListener('abort', onExternalAbort, { once: true });
+  }
+  const fastTimerId = setTimeout(() => {
+    fastTimedOut = true;
+    fastController.abort();
+  }, fastTimeoutMs);
+
+  const fastBody = {
+    action: 'analyzeReceipt',
+    cuit: cuitLimpio,
+    pin: pinLimpio,
+    ...payloadAnalyze,
+    payload: payloadAnalyze
+  };
+
+  let motivoFallback = '';
+
+  try {
+    const resFast = await fetch(fastUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json'
+      },
+      signal: fastController.signal,
+      body: JSON.stringify(fastBody)
+    });
+
+    const rawText =
+      typeof resFast.text === 'function'
+        ? await resFast.text()
+        : JSON.stringify(typeof resFast.json === 'function' ? await resFast.json() : {});
+
+    let jsonFast = null;
+    try {
+      jsonFast = rawText ? JSON.parse(rawText) : null;
+    } catch {
+      jsonFast = null;
+    }
+
+    if (jsonFast && typeof jsonFast === 'object') {
+      const suspFast = detectarSuspensionAcceso(jsonFast, jsonFast?.cliente || null);
+      if (suspFast) {
+        const suspErr = new Error(suspFast.titulo);
+        suspErr.code = 'CLIENTE_SUSPENDIDO';
+        suspErr.suspension = suspFast;
+        throw suspErr;
+      }
+    }
+
+    if (resFast.ok && jsonFast && typeof jsonFast === 'object' && jsonFast.ok === true) {
+      return {
+        ...jsonFast,
+        ok: true,
+        fastAnalyze: true,
+        datosNormalizados: normalizarRespuestaOcr(jsonFast)
+      };
+    }
+
+    motivoFallback = !resFast.ok
+      ? `HTTP ${resFast.status}`
+      : jsonFast && typeof jsonFast === 'object'
+        ? String(jsonFast.error || jsonFast.mensaje || 'Respuesta ok !== true')
+        : 'Respuesta no JSON del endpoint rápido';
+  } catch (errFast) {
+    if (errFast?.code === 'CLIENTE_SUSPENDIDO') {
+      throw errFast;
+    }
+    if (!fastTimedOut && signal?.aborted) {
+      const abortErr = new Error('Solicitud cancelada.');
+      abortErr.name = 'AbortError';
+      throw abortErr;
+    }
+    motivoFallback =
+      fastTimedOut || errFast?.name === 'AbortError'
+        ? `Timeout superado (${fastTimeoutMs} ms)`
+        : errFast?.message || 'Error de red';
+  } finally {
+    clearTimeout(fastTimerId);
+    if (signal) {
+      signal.removeEventListener('abort', onExternalAbort);
+    }
+  }
+
+  console.warn('[analyzeReceipt] Falló endpoint rápido, ejecutando fallback a Apps Script:', motivoFallback);
+
   try {
     const res = await postAppsScript(
       'analyzeReceipt',
-      cuit,
-      pin,
-      {
-        archivoBase64: base64Limpio,
-        mimeType: mimeTypeFinal,
-        archivoTipo: mimeTypeFinal,
-        archivoNombre:
-          nombreRaw || (esPdf ? 'comprobante.pdf' : esCsv ? 'extracto.csv' : 'comprobante.jpg'),
-        observacion: payload?.observacion || ''
-      },
+      cuitLimpio,
+      pinLimpio,
+      payloadAnalyze,
       null,
       { timeoutMs, signal }
     );
@@ -1190,6 +1320,7 @@ export async function analyzeReceipt({ cuit, pin, payload }) {
     return {
       ...res,
       ok: res?.ok !== false,
+      fallbackAppsScript: true,
       datosNormalizados: normalizarRespuestaOcr(res)
     };
   } catch (err) {

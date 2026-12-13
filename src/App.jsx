@@ -963,16 +963,22 @@ function ClientPortalApp() {
             ? ' Se registraron percepciones/retenciones en 3_Ret_Perc_SIRCREB.'
             : '';
 
+      const sufijoViaRegistro = res?.fastUpload
+        ? ' (⚡ Registro rápido)'
+        : res?.fallbackAppsScript
+          ? ' (Respaldo Apps Script)'
+          : '';
+
       if (esSesionDemo) {
         mostrarToast(DEMO_SIMULATED_ACTION_MESSAGE);
         if (!res?.resumenConciliacion) setTabActiva('historial');
       } else if (res?.resumenConciliacion) {
         mostrarToast(
-          `${res.mensaje || 'Extracto procesado y conciliado con éxito.'}${sufijoRetPerc}`
+          `${res.mensaje || 'Extracto procesado y conciliado con éxito.'}${sufijoRetPerc}${sufijoViaRegistro}`
         );
       } else {
         mostrarToast(
-          `${res?.mensaje || 'Comprobante enviado al estudio. Quedó “En revisión”.'}${sufijoRetPerc}`
+          `${res?.mensaje || 'Comprobante enviado al estudio. Quedó “En revisión”.'}${sufijoRetPerc}${sufijoViaRegistro}`
         );
         setTabActiva('historial');
       }

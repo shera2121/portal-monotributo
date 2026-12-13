@@ -5,7 +5,14 @@ import {
   normalizarFechaOcr,
   normalizarRespuestaOcr
 } from '../src/utils/ocrMapper.js';
-import { analyzeReceipt, obtenerFastUploadUrl, uploadReceipt } from '../src/services/api.js';
+import {
+  FAST_ANALYZE_TIMEOUT_MS,
+  FAST_UPLOAD_TIMEOUT_MS,
+  analyzeReceipt,
+  obtenerFastAnalyzeUrl,
+  obtenerFastUploadUrl,
+  uploadReceipt
+} from '../src/services/api.js';
 import {
   desactivarSesionDemoSessionStorage,
   simularLecturaOcrDemo
@@ -523,6 +530,246 @@ test('uploadReceipt prioriza VITE_FAST_UPLOAD_URL, limpia Base64 y hace fallback
         clasificacion: 'Gasto operativo',
         importe: 3000,
         archivoBase64: 'QUJD'
+      }
+    });
+    assert.equal(fetchEnDemo, 0);
+    assert.equal(resDemo.ok, true);
+    assert.equal(resDemo.demo, true);
+  } finally {
+    desactivarSesionDemoSessionStorage();
+    globalThis.window = prevWindow;
+    globalThis.fetch = prevFetch;
+  }
+});
+
+test('analyzeReceipt prioriza VITE_FAST_ANALYZE_URL, valida timeouts y hace fallback automático a Apps Script', async () => {
+  const prevWindow = globalThis.window;
+  const prevFetch = globalThis.fetch;
+
+  const store = new Map();
+  globalThis.window = {
+    sessionStorage: {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k)
+    },
+    localStorage: {
+      getItem: () => null,
+      setItem: () => {},
+      removeItem: () => {}
+    }
+  };
+
+  try {
+    desactivarSesionDemoSessionStorage();
+
+    // 1. Validar URL y constantes de timeout
+    assert.equal(
+      obtenerFastAnalyzeUrl(),
+      'https://centro-contro-lgr.vercel.app/api/portal/analyze-receipt'
+    );
+    assert.equal(FAST_ANALYZE_TIMEOUT_MS, 15000);
+    assert.equal(FAST_UPLOAD_TIMEOUT_MS, 25000);
+
+    // 2. Éxito en endpoint rápido: hace 1 sola llamada, limpia Base64 y devuelve fastAnalyze: true
+    const llamadasExito = [];
+    globalThis.fetch = async (url, opts) => {
+      llamadasExito.push({ url, body: JSON.parse(opts.body) });
+      return {
+        ok: true,
+        text: async () =>
+          JSON.stringify({
+            ok: true,
+            datos: {
+              fecha: '12/12/2026',
+              importe: 19500,
+              proveedor: 'ESTACION NORTE S.R.L.',
+              numeroComprobante: '0003-00004421'
+            }
+          })
+      };
+    };
+
+    const resFast = await analyzeReceipt({
+      cuit: '27-30111222-3',
+      pin: '7788',
+      payload: {
+        archivoBase64: 'data:image/jpeg;base64,QUJDREVGRw==\n',
+        archivoTipo: 'image/jpeg',
+        archivoNombre: 'ticket.jpg'
+      }
+    });
+
+    assert.equal(llamadasExito.length, 1);
+    assert.equal(
+      llamadasExito[0].url,
+      'https://centro-contro-lgr.vercel.app/api/portal/analyze-receipt'
+    );
+    assert.equal(llamadasExito[0].body.archivoBase64, 'QUJDREVGRw==');
+    assert.equal(llamadasExito[0].body.mimeType, 'image/jpeg');
+    assert.equal(resFast.ok, true);
+    assert.equal(resFast.fastAnalyze, true);
+    assert.equal(resFast.datosNormalizados.fecha, '2026-12-12');
+    assert.equal(resFast.datosNormalizados.importe, '19500');
+    assert.equal(resFast.datosNormalizados.proveedor, 'ESTACION NORTE S.R.L.');
+
+    // 3. Fallback automático ante error de red en el endpoint rápido
+    const llamadasRed = [];
+    globalThis.fetch = async (url, opts) => {
+      llamadasRed.push({ url, body: JSON.parse(opts.body) });
+      if (url.includes('/api/portal/analyze-receipt')) {
+        throw new Error('Failed to fetch');
+      }
+      return {
+        ok: true,
+        text: async () =>
+          JSON.stringify({
+            ok: true,
+            fecha: '12/12/2026',
+            importe: 10000,
+            proveedor: 'RESPALDO GAS S.A.'
+          })
+      };
+    };
+
+    const resRed = await analyzeReceipt({
+      cuit: '27301112223',
+      pin: '7788',
+      payload: { archivoBase64: 'QUJD', archivoTipo: 'image/jpeg', archivoNombre: 't1.jpg' }
+    });
+    assert.equal(llamadasRed.length, 2);
+    assert.ok(llamadasRed[1].url.startsWith('https://script.google.com/'));
+    assert.equal(llamadasRed[1].body.action, 'analyzeReceipt');
+    assert.equal(resRed.ok, true);
+    assert.equal(resRed.fallbackAppsScript, true);
+    assert.equal(resRed.datosNormalizados.proveedor, 'RESPALDO GAS S.A.');
+
+    // 4. Fallback automático ante timeout del endpoint rápido (40ms)
+    const llamadasTimeout = [];
+    globalThis.fetch = async (url, opts) => {
+      llamadasTimeout.push(url);
+      if (url.includes('/api/portal/analyze-receipt')) {
+        return new Promise((_resolve, reject) => {
+          opts.signal.addEventListener('abort', () => {
+            const err = new Error('Aborted');
+            err.name = 'AbortError';
+            reject(err);
+          });
+        });
+      }
+      return {
+        ok: true,
+        text: async () =>
+          JSON.stringify({ ok: true, fecha: '12/12/2026', importe: 4200, proveedor: 'TIMEOUT OK' })
+      };
+    };
+
+    const resTimeout = await analyzeReceipt({
+      cuit: '27301112223',
+      pin: '7788',
+      fastAnalyzeTimeoutMs: 40,
+      payload: { archivoBase64: 'QUJD', archivoTipo: 'image/jpeg', archivoNombre: 't2.jpg' }
+    });
+    assert.equal(llamadasTimeout.length, 2);
+    assert.ok(llamadasTimeout[1].startsWith('https://script.google.com/'));
+    assert.equal(resTimeout.ok, true);
+    assert.equal(resTimeout.fallbackAppsScript, true);
+
+    // 5. Fallback automático ante HTTP 500 y { ok: false }
+    const llamadasHttp500 = [];
+    globalThis.fetch = async (url) => {
+      llamadasHttp500.push(url);
+      if (url.includes('/api/portal/analyze-receipt')) {
+        return {
+          ok: false,
+          status: 500,
+          text: async () => JSON.stringify({ ok: false, error: 'Error 500 OCR' })
+        };
+      }
+      return {
+        ok: true,
+        text: async () =>
+          JSON.stringify({ ok: true, fecha: '12/12/2026', importe: 3100, proveedor: 'FALLBACK 500' })
+      };
+    };
+
+    const resHttp500 = await analyzeReceipt({
+      cuit: '27301112223',
+      pin: '7788',
+      payload: { archivoBase64: 'QUJD', archivoTipo: 'image/jpeg', archivoNombre: 't3.jpg' }
+    });
+    assert.equal(llamadasHttp500.length, 2);
+    assert.equal(resHttp500.fallbackAppsScript, true);
+
+    const llamadasOkFalse = [];
+    globalThis.fetch = async (url) => {
+      llamadasOkFalse.push(url);
+      if (url.includes('/api/portal/analyze-receipt')) {
+        return {
+          ok: true,
+          text: async () => JSON.stringify({ ok: false, error: 'No legible rápido' })
+        };
+      }
+      return {
+        ok: true,
+        text: async () =>
+          JSON.stringify({ ok: true, fecha: '12/12/2026', importe: 2900, proveedor: 'FALLBACK OKF' })
+      };
+    };
+
+    const resOkFalse = await analyzeReceipt({
+      cuit: '27301112223',
+      pin: '7788',
+      payload: { archivoBase64: 'QUJD', archivoTipo: 'image/jpeg', archivoNombre: 't4.jpg' }
+    });
+    assert.equal(llamadasOkFalse.length, 2);
+    assert.equal(resOkFalse.fallbackAppsScript, true);
+
+    // 6. Si el signal externo es abortado, NO ejecuta fallback y relanza AbortError
+    const extController = new AbortController();
+    const llamadasAbort = [];
+    globalThis.fetch = async (url, opts) => {
+      llamadasAbort.push(url);
+      return new Promise((_resolve, reject) => {
+        opts.signal.addEventListener('abort', () => {
+          const err = new Error('Aborted');
+          err.name = 'AbortError';
+          reject(err);
+        });
+        setTimeout(() => extController.abort(), 15);
+      });
+    };
+
+    await assert.rejects(
+      () =>
+        analyzeReceipt({
+          cuit: '27301112223',
+          pin: '7788',
+          payload: {
+            archivoBase64: 'QUJD',
+            archivoTipo: 'image/jpeg',
+            archivoNombre: 't5.jpg',
+            signal: extController.signal
+          }
+        }),
+      (err) => err?.name === 'AbortError'
+    );
+    assert.equal(llamadasAbort.length, 1);
+
+    // 7. Modo Demo (isDemo: true) no realiza ningún fetch
+    let fetchEnDemo = 0;
+    globalThis.fetch = async () => {
+      fetchEnDemo += 1;
+      throw new Error('No debe llamar fetch en Modo Demo');
+    };
+    const resDemo = await analyzeReceipt({
+      cuit: '20000000000',
+      pin: '0000',
+      isDemo: true,
+      payload: {
+        archivoBase64: 'QUJD',
+        archivoTipo: 'image/jpeg',
+        archivoNombre: 'factura_a.jpg'
       }
     });
     assert.equal(fetchEnDemo, 0);
