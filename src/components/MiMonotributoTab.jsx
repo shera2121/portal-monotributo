@@ -12,23 +12,20 @@ import {
   ChevronUp,
   Crown,
   Download,
-  Edit3,
   FileBadge2,
   FileDown,
   Lock,
-  Plus,
+  MessageCircle,
   Receipt,
   RefreshCw,
   Send,
   Share2,
   ShieldAlert,
   ShieldCheck,
-  ShoppingBag,
-  Trash2,
-  Wrench,
   X,
   Zap
 } from 'lucide-react';
+import { ESTUDIO_INFO } from '../config.js';
 import { TOPE_CATEGORIA_K_VIGENTE } from '../data/escalasMonotributo.js';
 import {
   compartirDocumento,
@@ -39,8 +36,7 @@ import {
   formatARS,
   formatCUIT,
   formatFechaAR,
-  getPeriodoActual,
-  parseMontoSeguro
+  getPeriodoActual
 } from '../utils/fiscalCalculations.js';
 import {
   guardarEstadoPushLocal,
@@ -72,7 +68,7 @@ export default function MiMonotributoTab({
   actualizando = false,
   esSesionDemo = false,
   onActualizarInforme,
-  onGuardarUnidades,
+  onNotificarAlertaEstudio,
   onGuardarSuscripcionPush,
   onSolicitarVep,
   onSolicitarConstancia,
@@ -96,20 +92,6 @@ export default function MiMonotributoTab({
   // Push notifications
   const [estadoPush, setEstadoPush] = useState(() => obtenerEstadoPush(cliente?.CUIT));
   const [activandoPush, setActivandoPush] = useState(false);
-
-  // Editor de unidades de explotación (1 a 3)
-  const [editandoUnidadIdx, setEditandoUnidadIdx] = useState(null);
-  const [formUnidad, setFormUnidad] = useState({
-    id: '',
-    nombreComercial: '',
-    tipo: 'COMERCIO',
-    puntoVentaArca: 1,
-    esPrincipal: false,
-    superficieM2: '',
-    energiaKwh: '',
-    alquilerAnual: ''
-  });
-  const [guardandoUnidades, setGuardandoUnidades] = useState(false);
 
   useEffect(() => {
     setEstadoPush(obtenerEstadoPush(cliente?.CUIT));
@@ -252,97 +234,44 @@ export default function MiMonotributoTab({
     }
   };
 
-  // Gestión Unidades de Explotación
-  const abrirNuevaUnidad = () => {
-    if (unidades.length >= MAX_UNIDADES_EXPLOTACION) {
-      onToast?.(`Podés configurar hasta ${MAX_UNIDADES_EXPLOTACION} unidades de explotación.`, 'error');
-      return;
-    }
-    setEditandoUnidadIdx(-1);
-    setFormUnidad({
-      id: `U-${Date.now().toString().slice(-4)}`,
-      nombreComercial: '',
-      tipo: 'COMERCIO',
-      puntoVentaArca: unidades.length + 1,
-      esPrincipal: false,
-      superficieM2: '',
-      energiaKwh: '',
-      alquilerAnual: ''
+  const handleSolicitarActualizacionEstudio = () => {
+    const detalleSolicitud = `Solicitud de actualización de unidades / parámetros físicos (${unidades
+      .map((u) => `${u.nombreComercial} [${u.tipo} PV ${u.puntoVentaArca}]`)
+      .join(', ')})`;
+
+    onNotificarAlertaEstudio?.({
+      tipoAlerta: 'SOLICITUD_ACTUALIZACION_UNIDADES',
+      unidadExplotacion: rm?.unidadPrincipal?.nombreComercial || '',
+      tipoUnidad: rm?.unidadPrincipal?.tipo || '',
+      detalle: detalleSolicitud
     });
-  };
 
-  const abrirEditarUnidad = (u, idx) => {
-    setEditandoUnidadIdx(idx);
-    setFormUnidad({
-      id: u.id,
-      nombreComercial: u.nombreComercial,
-      tipo: u.tipo,
-      puntoVentaArca: u.puntoVentaArca,
-      esPrincipal: u.esPrincipal,
-      superficieM2: u.superficieM2 ? String(u.superficieM2) : '',
-      energiaKwh: u.energiaKwh ? String(u.energiaKwh) : '',
-      alquilerAnual: u.alquilerAnual ? String(u.alquilerAnual) : ''
-    });
-  };
-
-  const handleGuardarFormUnidad = async (e) => {
-    e.preventDefault();
-    if (!formUnidad.nombreComercial.trim()) {
-      onToast?.('Ingresá un nombre comercial para la unidad.', 'error');
-      return;
-    }
-
-    const nuevaU = {
-      id: formUnidad.id || `U-${Date.now()}`,
-      nombreComercial: formUnidad.nombreComercial.trim(),
-      tipo: formUnidad.tipo === 'COMERCIO' ? 'COMERCIO' : 'SERVICIOS',
-      puntoVentaArca: Math.max(1, parseInt(formUnidad.puntoVentaArca, 10) || 1),
-      esPrincipal: Boolean(formUnidad.esPrincipal),
-      superficieM2: Math.max(0, parseMontoSeguro(formUnidad.superficieM2, 0)),
-      energiaKwh: Math.max(0, parseMontoSeguro(formUnidad.energiaKwh, 0)),
-      alquilerAnual: Math.max(0, parseMontoSeguro(formUnidad.alquilerAnual, 0))
-    };
-
-    let lista = [...unidades];
-    if (editandoUnidadIdx === -1) {
-      lista.push(nuevaU);
-    } else if (editandoUnidadIdx !== null && lista[editandoUnidadIdx]) {
-      lista[editandoUnidadIdx] = nuevaU;
-    }
-
-    if (nuevaU.esPrincipal) {
-      lista = lista.map((u) => ({ ...u, esPrincipal: u.id === nuevaU.id }));
-    } else if (!lista.some((u) => u.esPrincipal) && lista.length > 0) {
-      lista[0].esPrincipal = true;
-    }
-
-    setGuardandoUnidades(true);
-    try {
-      await onGuardarUnidades?.(lista);
-      setEditandoUnidadIdx(null);
-    } finally {
-      setGuardandoUnidades(false);
-    }
-  };
-
-  const handleEliminarUnidad = async (idx) => {
-    if (unidades.length <= 1) {
-      onToast?.('Debés conservar al menos 1 unidad de explotación.', 'error');
-      return;
-    }
-    const lista = unidades.filter((_, i) => i !== idx);
-    await onGuardarUnidades?.(lista);
+    const msgWhatsapp = `Hola GR Estudio! Soy ${cliente?.Cliente || 'contribuyente'} (CUIT ${formatCUIT(
+      cliente?.CUIT
+    )}). Necesito solicitar una actualización en mis unidades de explotación o parámetros físicos (m² / kWh / alquiler / punto de venta).`;
+    const telEstudio = String(ESTUDIO_INFO.whatsappContacto || '').replace(/\D/g, '');
+    const waUrl = telEstudio
+      ? `https://wa.me/${telEstudio}?text=${encodeURIComponent(msgWhatsapp)}`
+      : `https://wa.me/?text=${encodeURIComponent(msgWhatsapp)}`;
+    window.open(waUrl, '_blank', 'noopener,noreferrer');
+    onToast?.('Solicitud registrada y derivada a GR Estudio por WhatsApp.');
   };
 
   const overlayMsg = activandoPush
     ? 'Activando notificaciones...'
-    : enviandoVep || enviandoConstancia || guardandoUnidades
+    : enviandoVep || enviandoConstancia
       ? 'Guardando cambios...'
       : actualizando
         ? 'Actualizando informe...'
         : '';
 
   const rm = reglasMixtas;
+  const facturacion12mUnificada =
+    rm?.facturacion12mOficial ?? rm?.totalIngresosUnificado ?? calculos?.ventasTotales ?? 0;
+  const clienteParaSimulador = {
+    ...cliente,
+    Total_Ventas_Facturadas: facturacion12mUnificada
+  };
 
   return (
     <div className="space-y-4">
@@ -408,234 +337,70 @@ export default function MiMonotributoTab({
       </div>
 
       {subVista === 'simulador' && (
-        <SimuladorTab key={cliente?.CUIT || 'sim'} cliente={cliente} />
+        <SimuladorTab key={cliente?.CUIT || 'sim'} cliente={clienteParaSimulador} />
       )}
 
       {subVista === 'unidades' && (
         <section className="space-y-3">
           <div className="bg-white rounded-3xl shadow-sm border border-slate-200/80 p-4 space-y-3">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex items-start justify-between gap-2">
               <div>
                 <h3 className="text-sm font-black text-petroleo">
                   Unidades de Explotación ({unidades.length}/{MAX_UNIDADES_EXPLOTACION})
                 </h3>
                 <p className="text-[11px] text-slate-500">
-                  Comercio, Servicios o Mixto con punto de venta ARCA y parámetros físicos
+                  Configuración supervisada de puntos de venta y parámetros físicos
                 </p>
               </div>
-              {unidades.length < MAX_UNIDADES_EXPLOTACION && (
-                <button
-                  type="button"
-                  onClick={abrirNuevaUnidad}
-                  className="px-3 py-2 rounded-xl bg-ladrillo hover:bg-ladrillo-dark text-white font-extrabold text-xs inline-flex items-center gap-1 shadow-sm"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>Agregar</span>
-                </button>
-              )}
+              <span className="text-[10px] font-extrabold bg-slate-100 text-slate-600 border border-slate-200 px-2.5 py-1 rounded-full inline-flex items-center gap-1 shrink-0">
+                <Lock className="w-3 h-3" />
+                Solo lectura
+              </span>
+            </div>
+
+            <div className="p-3 rounded-2xl bg-petroleo-50/70 border border-petroleo/20 text-[11px] font-semibold text-petroleo flex items-start gap-2">
+              <ShieldCheck className="w-4 h-4 text-petroleo shrink-0 mt-0.5" />
+              <span>
+                Datos supervisados por GR Estudio. Si trabajás sin local ni alquiler afectado, permanecen en 0.
+              </span>
             </div>
 
             <div className="space-y-2.5">
-              {unidades.map((u, idx) => (
+              {unidades.map((u) => (
                 <div
                   key={u.id}
-                  className="p-3.5 rounded-2xl bg-[#F8FAFC] border border-slate-200 space-y-2"
+                  className="p-3.5 rounded-2xl bg-[#F8FAFC] border border-slate-200 space-y-1.5"
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="text-xs font-black text-petroleo">
-                          {u.tipo === 'COMERCIO' ? '🛍️' : '🔧'} {u.nombreComercial}
-                        </span>
-                        {u.esPrincipal && (
-                          <span className="text-[9px] font-black uppercase bg-emerald-100 text-emerald-800 border border-emerald-200 px-2 py-0.5 rounded-full">
-                            Principal
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-[11px] font-semibold text-slate-600 mt-0.5">
-                        {u.tipo === 'COMERCIO' ? 'Comercio (Productos)' : 'Servicios'} · PV ARCA{' '}
-                        {String(u.puntoVentaArca || 1).padStart(4, '0')}
-                      </p>
-                      <p className="text-[10px] text-slate-500 mt-0.5">
-                        {u.superficieM2} m² · {u.energiaKwh} kWh/año · Alquiler {formatARS(u.alquilerAnual)}/año
-                      </p>
-                    </div>
-
-                    <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => abrirEditarUnidad(u, idx)}
-                        className="p-2 rounded-xl bg-white border border-slate-200 text-petroleo hover:bg-petroleo-50"
-                        aria-label="Editar unidad"
-                      >
-                        <Edit3 className="w-3.5 h-3.5" />
-                      </button>
-                      {unidades.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() => handleEliminarUnidad(idx)}
-                          className="p-2 rounded-xl bg-white border border-red-200 text-red-600 hover:bg-red-50"
-                          aria-label="Eliminar unidad"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </div>
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="text-xs font-black text-petroleo">
+                      {u.tipo === 'COMERCIO' ? '🛍️' : '🔧'} {u.nombreComercial}
+                    </span>
+                    {u.esPrincipal && (
+                      <span className="text-[9px] font-black uppercase bg-emerald-100 text-emerald-800 border border-emerald-200 px-2 py-0.5 rounded-full">
+                        Principal
+                      </span>
+                    )}
                   </div>
+                  <p className="text-[11px] font-semibold text-slate-600">
+                    {u.tipo === 'COMERCIO' ? 'Comercio (Productos)' : 'Servicios'} · PV ARCA{' '}
+                    {String(u.puntoVentaArca || 1).padStart(4, '0')}
+                  </p>
+                  <p className="text-[10px] text-slate-500">
+                    {u.superficieM2} m² · {u.energiaKwh} kWh/año · Alquiler {formatARS(u.alquilerAnual)}/año
+                  </p>
                 </div>
               ))}
             </div>
-          </div>
 
-          {editandoUnidadIdx !== null && (
-            <form
-              onSubmit={handleGuardarFormUnidad}
-              className="bg-white rounded-3xl shadow-md border-2 border-petroleo/30 p-4 space-y-3"
+            <button
+              type="button"
+              onClick={handleSolicitarActualizacionEstudio}
+              className="w-full py-2.5 px-3 rounded-xl border border-petroleo/30 bg-white hover:bg-petroleo-50/50 text-petroleo font-extrabold text-xs inline-flex items-center justify-center gap-1.5 transition"
             >
-              <div className="flex items-center justify-between">
-                <h4 className="text-sm font-black text-petroleo">
-                  {editandoUnidadIdx === -1 ? 'Nueva Unidad de Explotación' : 'Editar Unidad'}
-                </h4>
-                <button
-                  type="button"
-                  onClick={() => setEditandoUnidadIdx(null)}
-                  className="p-1 text-slate-400 hover:text-slate-700"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                  Nombre comercial *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={formUnidad.nombreComercial}
-                  onChange={(e) =>
-                    setFormUnidad((prev) => ({ ...prev, nombreComercial: e.target.value }))
-                  }
-                  placeholder="Ej: Local Centro / Taller"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setFormUnidad((prev) => ({ ...prev, tipo: 'COMERCIO' }))}
-                  className={`py-2.5 px-3 rounded-xl border-2 text-xs font-extrabold flex items-center justify-center gap-1.5 ${
-                    formUnidad.tipo === 'COMERCIO'
-                      ? 'bg-ladrillo text-white border-ladrillo'
-                      : 'bg-slate-50 border-slate-200 text-slate-700'
-                  }`}
-                >
-                  <ShoppingBag className="w-4 h-4" />
-                  <span>Comercio</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setFormUnidad((prev) => ({ ...prev, tipo: 'SERVICIOS' }))}
-                  className={`py-2.5 px-3 rounded-xl border-2 text-xs font-extrabold flex items-center justify-center gap-1.5 ${
-                    formUnidad.tipo === 'SERVICIOS'
-                      ? 'bg-petroleo text-white border-petroleo'
-                      : 'bg-slate-50 border-slate-200 text-slate-700'
-                  }`}
-                >
-                  <Wrench className="w-4 h-4" />
-                  <span>Servicios</span>
-                </button>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2.5">
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                    Punto de Venta ARCA
-                  </label>
-                  <input
-                    type="number"
-                    min="1"
-                    max="99999"
-                    value={formUnidad.puntoVentaArca}
-                    onChange={(e) =>
-                      setFormUnidad((prev) => ({ ...prev, puntoVentaArca: e.target.value }))
-                    }
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold"
-                  />
-                </div>
-                <label className="flex items-center gap-2 pt-5 text-xs font-extrabold text-petroleo cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={formUnidad.esPrincipal}
-                    onChange={(e) =>
-                      setFormUnidad((prev) => ({ ...prev, esPrincipal: e.target.checked }))
-                    }
-                    className="accent-ladrillo w-4 h-4"
-                  />
-                  <span>Actividad principal</span>
-                </label>
-              </div>
-
-              <div className="grid grid-cols-3 gap-2">
-                <div>
-                  <label className="block text-[10px] font-bold text-slate-500 mb-1">
-                    Superficie (m²)
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.5"
-                    value={formUnidad.superficieM2}
-                    onChange={(e) =>
-                      setFormUnidad((prev) => ({ ...prev, superficieM2: e.target.value }))
-                    }
-                    placeholder="0"
-                    className="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs font-bold"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[10px] font-bold text-slate-500 mb-1">
-                    Energía (kWh/año)
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    value={formUnidad.energiaKwh}
-                    onChange={(e) =>
-                      setFormUnidad((prev) => ({ ...prev, energiaKwh: e.target.value }))
-                    }
-                    placeholder="0"
-                    className="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs font-bold"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[10px] font-bold text-slate-500 mb-1">
-                    Alquiler anual ($)
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    value={formUnidad.alquilerAnual}
-                    onChange={(e) =>
-                      setFormUnidad((prev) => ({ ...prev, alquilerAnual: e.target.value }))
-                    }
-                    placeholder="0"
-                    className="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs font-bold"
-                  />
-                </div>
-              </div>
-
-              <button
-                type="submit"
-                disabled={guardandoUnidades}
-                className="w-full py-3 rounded-2xl bg-petroleo hover:bg-petroleo-dark text-white font-black text-xs"
-              >
-                {guardandoUnidades ? 'Guardando...' : 'Guardar Unidad'}
-              </button>
-            </form>
-          )}
+              <MessageCircle className="w-4 h-4 text-ladrillo" />
+              <span>Solicitar actualización al Estudio</span>
+            </button>
+          </div>
         </section>
       )}
 
@@ -668,7 +433,7 @@ export default function MiMonotributoTab({
             <div className="space-y-1.5 text-xs">
               <div className="flex justify-between font-bold">
                 <span className="text-slate-600">Facturación unificada 12m:</span>
-                <strong className="text-petroleo tabular-nums">{formatARS(rm.totalIngresosUnificado)}</strong>
+                <strong className="text-petroleo tabular-nums">{formatARS(facturacion12mUnificada)}</strong>
               </div>
               <div className="w-full h-3 bg-slate-100 rounded-full overflow-hidden border border-slate-200">
                 <div
@@ -803,9 +568,9 @@ export default function MiMonotributoTab({
             </div>
           </section>
 
-          {/* 4. CONSOLIDACIÓN DE PARÁMETROS FÍSICOS */}
+          {/* 4. CONSOLIDACIÓN DE PARÁMETROS FÍSICOS (SOLO LECTURA) */}
           <section className="bg-white rounded-3xl shadow-sm border border-slate-200/80 p-4 space-y-3">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex items-start justify-between gap-2">
               <div>
                 <span className="text-[10px] font-extrabold uppercase tracking-wider text-ladrillo">
                   Regla 4 · Parámetros Físicos Consolidados
@@ -814,14 +579,15 @@ export default function MiMonotributoTab({
                   Suma de todas las unidades vs. Cat. {rm.categoriaActual}
                 </h3>
               </div>
-              <button
-                type="button"
-                onClick={() => setSubVista('unidades')}
-                className="text-[11px] font-extrabold text-petroleo underline shrink-0"
-              >
-                Editar unidades
-              </button>
+              <span className="text-[10px] font-extrabold bg-slate-100 text-slate-600 border border-slate-200 px-2 py-0.5 rounded-full inline-flex items-center gap-1 shrink-0">
+                <Lock className="w-3 h-3" />
+                Solo lectura
+              </span>
             </div>
+
+            <p className="text-[11px] font-semibold text-slate-600 bg-slate-50 border border-slate-200/80 rounded-xl px-3 py-2">
+              Datos supervisados por GR Estudio. Si trabajás sin local ni alquiler afectado, permanecen en 0.
+            </p>
 
             <div className="grid grid-cols-3 gap-2 text-xs">
               <div
@@ -885,6 +651,15 @@ export default function MiMonotributoTab({
                 </span>
               </div>
             )}
+
+            <button
+              type="button"
+              onClick={handleSolicitarActualizacionEstudio}
+              className="w-full py-2.5 px-3 rounded-xl border border-petroleo/30 bg-white hover:bg-petroleo-50/50 text-petroleo font-extrabold text-xs inline-flex items-center justify-center gap-1.5 transition"
+            >
+              <MessageCircle className="w-4 h-4 text-ladrillo" />
+              <span>Solicitar actualización al Estudio</span>
+            </button>
           </section>
 
           <button

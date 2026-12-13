@@ -1,12 +1,16 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowDownCircle,
+  ArrowUpCircle,
   Banknote,
   BookOpen,
   CheckCircle2,
   CheckSquare,
   CreditCard,
   Delete,
+  Download,
+  Edit3,
   FileText,
   Layers,
   Lock,
@@ -14,6 +18,7 @@ import {
   QrCode,
   ShieldAlert,
   Square,
+  Trash2,
   Wallet,
   X
 } from 'lucide-react';
@@ -21,11 +26,15 @@ import {
   ESTADOS_FISCALES,
   MEDIOS_COBRO_CUADERNO,
   MEDIOS_COBRO_EFECTIVOS,
+  MENSAJE_BLOQUEO_FACTURADO_ARCA,
+  SUBTIPOS_AJUSTE_EFECTIVO,
   calcularTableroDia,
   construirResumenCierreDiario,
+  esAjusteEfectivo,
   esCobroDigital,
   mapearMedioCobroACondicionVenta
 } from '../utils/cuadernoVentas.js';
+import { descargarBlob, generarPdfMovimientosCaja } from '../utils/documentHelpers.js';
 import {
   formatARS,
   formatFechaAR,
@@ -49,10 +58,14 @@ function ClockIconFallback(props) {
 }
 
 export default function CajaRapidaPanel({
+  cliente = null,
   unidadActiva = null,
   movimientos = [],
   subTabInicial = 'caja',
   onAgregarMovimiento,
+  onAgregarAjusteEfectivo,
+  onEditarMovimiento,
+  onEliminarMovimiento,
   onCobrarFiado,
   onFacturarMovimiento,
   onFacturarAgrupados,
@@ -79,6 +92,22 @@ export default function CajaRapidaPanel({
   const [modalCierreAbierto, setModalCierreAbierto] = useState(false);
   const [cerrandoCaja, setCerrandoCaja] = useState(false);
 
+  // Modal ajuste de efectivo (± cambio / retiro)
+  const [modalAjusteAbierto, setModalAjusteAbierto] = useState(false);
+  const [subtipoAjuste, setSubtipoAjuste] = useState(SUBTIPOS_AJUSTE_EFECTIVO.INGRESO_CAMBIO);
+  const [importeAjusteStr, setImporteAjusteStr] = useState('');
+  const [detalleAjuste, setDetalleAjuste] = useState('');
+  const [guardandoAjuste, setGuardandoAjuste] = useState(false);
+
+  // Modales editar / eliminar movimiento
+  const [movAEditar, setMovAEditar] = useState(null);
+  const [editImporteStr, setEditImporteStr] = useState('');
+  const [editDetalle, setEditDetalle] = useState('');
+  const [editMedioCobro, setEditMedioCobro] = useState('Efectivo');
+  const [editSubtipoAjuste, setEditSubtipoAjuste] = useState(SUBTIPOS_AJUSTE_EFECTIVO.INGRESO_CAMBIO);
+  const [guardandoEdit, setGuardandoEdit] = useState(false);
+  const [movAEliminar, setMovAEliminar] = useState(null);
+
   const hoyISO = getHoyISO();
   const esComercio = (unidadActiva?.tipo || 'COMERCIO') === 'COMERCIO';
 
@@ -87,11 +116,12 @@ export default function CajaRapidaPanel({
     [movimientos, hoyISO, unidadActiva?.id]
   );
 
-  // Movimientos del cuaderno sin facturar elegibles para agrupar (efectivo y digitales de esta unidad)
+  // Movimientos del cuaderno sin facturar elegibles para agrupar (solo ventas, nunca ajustes de efectivo)
   const movimientosSinFacturar = useMemo(
     () =>
       (Array.isArray(movimientos) ? movimientos : []).filter((m) => {
         if (!m || typeof m !== 'object') return false;
+        if (esAjusteEfectivo(m)) return false;
         if (unidadActiva?.id && m.unidadId && m.unidadId !== unidadActiva.id) return false;
         return m.estadoFiscal === ESTADOS_FISCALES.ANOTADO_CUADERNO;
       }),
@@ -251,6 +281,111 @@ export default function CajaRapidaPanel({
     }
   };
 
+  const handleGuardarAjusteEfectivo = async (e) => {
+    e.preventDefault();
+    const imp = Math.abs(parseMontoSeguro(importeAjusteStr, 0));
+    if (!(imp > 0)) {
+      onToast?.('Ingresá un importe mayor a $ 0 para el ajuste.', 'error');
+      return;
+    }
+    setGuardandoAjuste(true);
+    try {
+      await onAgregarAjusteEfectivo?.({
+        subtipoAjuste,
+        importe: imp,
+        detalle: detalleAjuste.trim(),
+        unidadId: unidadActiva?.id || 'U-1',
+        unidadExplotacion: unidadActiva?.nombreComercial || 'Local / Comercio',
+        tipoUnidad: unidadActiva?.tipo || 'COMERCIO',
+        puntoVentaArca: unidadActiva?.puntoVentaArca || 1
+      });
+      setImporteAjusteStr('');
+      setDetalleAjuste('');
+      setModalAjusteAbierto(false);
+    } finally {
+      setGuardandoAjuste(false);
+    }
+  };
+
+  const intentarAbrirEdicion = (mov) => {
+    if (!mov) return;
+    if (mov.estadoFiscal === ESTADOS_FISCALES.FACTURADO_ARCA) {
+      onToast?.(MENSAJE_BLOQUEO_FACTURADO_ARCA, 'error');
+      return;
+    }
+    setMovAEditar(mov);
+    setEditImporteStr(String(mov.importe || ''));
+    setEditDetalle(mov.detalle || '');
+    setEditMedioCobro(mov.medioCobro || 'Efectivo');
+    setEditSubtipoAjuste(mov.subtipoAjuste || SUBTIPOS_AJUSTE_EFECTIVO.INGRESO_CAMBIO);
+  };
+
+  const intentarConfirmarEliminacion = (mov) => {
+    if (!mov) return;
+    if (mov.estadoFiscal === ESTADOS_FISCALES.FACTURADO_ARCA) {
+      onToast?.(MENSAJE_BLOQUEO_FACTURADO_ARCA, 'error');
+      return;
+    }
+    setMovAEliminar(mov);
+  };
+
+  const handleGuardarEdicion = async (e) => {
+    e.preventDefault();
+    if (!movAEditar) return;
+    const imp = Math.abs(parseMontoSeguro(editImporteStr, 0));
+    if (!(imp > 0)) {
+      onToast?.('Ingresá un importe mayor a $ 0.', 'error');
+      return;
+    }
+    if (!esAjusteEfectivo(movAEditar) && esComercio) {
+      const checkPu = validarPrecioUnitarioComercio({
+        tipoUnidad: 'COMERCIO',
+        concepto: 'Productos',
+        importe: imp
+      });
+      if (!checkPu.ok) {
+        onToast?.(checkPu.mensaje, 'error');
+        return;
+      }
+    }
+    setGuardandoEdit(true);
+    try {
+      const cambios = esAjusteEfectivo(movAEditar)
+        ? { importe: imp, detalle: editDetalle.trim(), subtipoAjuste: editSubtipoAjuste }
+        : { importe: imp, detalle: editDetalle.trim(), medioCobro: editMedioCobro };
+      const res = await onEditarMovimiento?.(movAEditar.id, cambios);
+      if (res?.ok !== false) {
+        setMovAEditar(null);
+      }
+    } finally {
+      setGuardandoEdit(false);
+    }
+  };
+
+  const handleEliminarDefinitivo = async () => {
+    if (!movAEliminar) return;
+    const res = await onEliminarMovimiento?.(movAEliminar.id);
+    if (res?.ok !== false) {
+      setSeleccionadosIds((prev) => prev.filter((x) => x !== movAEliminar.id));
+      setMovAEliminar(null);
+    }
+  };
+
+  const handleDescargarPdfCaja = () => {
+    const blob = generarPdfMovimientosCaja({
+      cliente,
+      unidadActiva,
+      fechaISO: hoyISO,
+      tablero,
+      movimientos: movimientosListaDia
+    });
+    const unidadSlug = String(unidadActiva?.nombreComercial || 'Comercio')
+      .replace(/[^A-Za-z0-9_-]+/g, '_')
+      .slice(0, 28);
+    descargarBlob(blob, `Caja_Rapida_${unidadSlug}_${hoyISO}.pdf`);
+    onToast?.('Reporte PDF de Caja Rápida descargado.');
+  };
+
   return (
     <div className="space-y-4">
       {/* 1. TABLERO DEL DÍA EN VIVO */}
@@ -291,7 +426,36 @@ export default function CajaRapidaPanel({
             <strong className="text-sm sm:text-base font-black text-hueso tabular-nums block mt-0.5 truncate">
               {formatARS(tablero.efectivoEnCaja)}
             </strong>
+            {(tablero.ingresosCambioHoy > 0 || tablero.retirosEfectivoHoy > 0) && (
+              <span className="text-[9px] font-bold text-hueso/80 block truncate">
+                +{Math.round(tablero.ingresosCambioHoy)} / -{Math.round(tablero.retirosEfectivoHoy)}
+              </span>
+            )}
           </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2 pt-1">
+          <button
+            type="button"
+            onClick={() => {
+              setSubtipoAjuste(SUBTIPOS_AJUSTE_EFECTIVO.INGRESO_CAMBIO);
+              setImporteAjusteStr('');
+              setDetalleAjuste('');
+              setModalAjusteAbierto(true);
+            }}
+            className="py-2 px-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white font-extrabold text-[11px] flex items-center justify-center gap-1.5 border border-white/20 transition"
+          >
+            <Banknote className="w-3.5 h-3.5 text-hueso shrink-0" />
+            <span className="truncate">± Cambio / Retiro de efectivo</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleDescargarPdfCaja}
+            className="py-2 px-2.5 rounded-xl bg-ladrillo hover:bg-ladrillo-dark text-white font-extrabold text-[11px] flex items-center justify-center gap-1.5 shadow-sm transition"
+          >
+            <Download className="w-3.5 h-3.5 shrink-0" />
+            <span>Descargar PDF</span>
+          </button>
         </div>
       </section>
 
@@ -560,7 +724,9 @@ export default function CajaRapidaPanel({
               <div className="space-y-2.5">
                 {movimientosListaDia.map((mov) => {
                   const yaFacturado = mov.estadoFiscal === ESTADOS_FISCALES.FACTURADO_ARCA;
-                  const digital = esCobroDigital(mov.medioCobro);
+                  const esAjuste = esAjusteEfectivo(mov);
+                  const esRetiro = mov.subtipoAjuste === SUBTIPOS_AJUSTE_EFECTIVO.RETIRO_CAJA;
+                  const digital = !esAjuste && esCobroDigital(mov.medioCobro);
                   const elegido = seleccionadosSet.has(mov.id);
 
                   return (
@@ -569,14 +735,24 @@ export default function CajaRapidaPanel({
                       className={`p-3 rounded-2xl border transition space-y-2 ${
                         yaFacturado
                           ? 'bg-emerald-50/40 border-emerald-200'
-                          : digital
-                            ? 'bg-amber-50/50 border-amber-300'
-                            : 'bg-[#F8FAFC] border-slate-200'
+                          : esAjuste
+                            ? esRetiro
+                              ? 'bg-rose-50/50 border-rose-200'
+                              : 'bg-sky-50/50 border-sky-200'
+                            : digital
+                              ? 'bg-amber-50/50 border-amber-300'
+                              : 'bg-[#F8FAFC] border-slate-200'
                       }`}
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="flex items-start gap-2.5 min-w-0">
-                          {!yaFacturado ? (
+                          {esAjuste ? (
+                            esRetiro ? (
+                              <ArrowUpCircle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+                            ) : (
+                              <ArrowDownCircle className="w-5 h-5 text-sky-600 shrink-0 mt-0.5" />
+                            )
+                          ) : !yaFacturado ? (
                             <button
                               type="button"
                               onClick={() => toggleSeleccion(mov.id)}
@@ -602,7 +778,16 @@ export default function CajaRapidaPanel({
                           </div>
                         </div>
 
-                        <strong className="text-sm font-black text-petroleo whitespace-nowrap tabular-nums shrink-0">
+                        <strong
+                          className={`text-sm font-black whitespace-nowrap tabular-nums shrink-0 ${
+                            esAjuste
+                              ? esRetiro
+                                ? 'text-rose-700'
+                                : 'text-sky-700'
+                              : 'text-petroleo'
+                          }`}
+                        >
+                          {esAjuste ? (esRetiro ? '- ' : '+ ') : ''}
                           {formatARS(mov.importe)}
                         </strong>
                       </div>
@@ -612,6 +797,18 @@ export default function CajaRapidaPanel({
                           <span className="inline-flex items-center gap-1 text-[10px] font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-200 px-2.5 py-0.5 rounded-full">
                             <CheckCircle2 className="w-3 h-3" />
                             Facturado ARCA {mov.numeroComprobante ? `(${mov.numeroComprobante})` : ''}
+                          </span>
+                        ) : esAjuste ? (
+                          <span
+                            className={`inline-flex items-center gap-1 text-[10px] font-extrabold px-2.5 py-0.5 rounded-full border ${
+                              esRetiro
+                                ? 'bg-rose-100 text-rose-800 border-rose-200'
+                                : 'bg-sky-100 text-sky-800 border-sky-200'
+                            }`}
+                          >
+                            {esRetiro
+                              ? 'Retiro de efectivo (-) · Solo caja'
+                              : 'Ingreso de cambio (+) · Solo caja'}
                           </span>
                         ) : digital ? (
                           <span className="inline-flex items-center gap-1 text-[10px] font-extrabold bg-amber-100 text-amber-900 border border-amber-300 px-2.5 py-0.5 rounded-full">
@@ -624,21 +821,50 @@ export default function CajaRapidaPanel({
                           </span>
                         )}
 
-                        {!yaFacturado && (
+                        <div className="flex items-center gap-1.5 ml-auto">
                           <button
                             type="button"
-                            onClick={() =>
-                              onFacturarMovimiento?.({
-                                ...mov,
-                                condicionVentaSugerida: mapearMedioCobroACondicionVenta(mov.medioCobro)
-                              })
-                            }
-                            className="py-1.5 px-3 rounded-xl bg-ladrillo hover:bg-ladrillo-dark text-white font-extrabold text-[11px] inline-flex items-center gap-1 shadow-sm transition active:scale-95"
+                            onClick={() => intentarAbrirEdicion(mov)}
+                            title={yaFacturado ? MENSAJE_BLOQUEO_FACTURADO_ARCA : 'Editar movimiento'}
+                            aria-label="Editar movimiento"
+                            className={`p-1.5 rounded-xl border transition ${
+                              yaFacturado
+                                ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
+                                : 'bg-white border-slate-200 text-petroleo hover:bg-petroleo-50'
+                            }`}
                           >
-                            <FileText className="w-3.5 h-3.5" />
-                            <span>Facturar ahora</span>
+                            <Edit3 className="w-3.5 h-3.5" />
                           </button>
-                        )}
+                          <button
+                            type="button"
+                            onClick={() => intentarConfirmarEliminacion(mov)}
+                            title={yaFacturado ? MENSAJE_BLOQUEO_FACTURADO_ARCA : 'Eliminar movimiento'}
+                            aria-label="Eliminar movimiento"
+                            className={`p-1.5 rounded-xl border transition ${
+                              yaFacturado
+                                ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
+                                : 'bg-white border-red-200 text-red-600 hover:bg-red-50'
+                            }`}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+
+                          {!yaFacturado && !esAjuste && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onFacturarMovimiento?.({
+                                  ...mov,
+                                  condicionVentaSugerida: mapearMedioCobroACondicionVenta(mov.medioCobro)
+                                })
+                              }
+                              className="py-1.5 px-3 rounded-xl bg-ladrillo hover:bg-ladrillo-dark text-white font-extrabold text-[11px] inline-flex items-center gap-1 shadow-sm transition active:scale-95"
+                            >
+                              <FileText className="w-3.5 h-3.5" />
+                              <span>Facturar ahora</span>
+                            </button>
+                          )}
+                        </div>
                       </div>
                     </div>
                   );
@@ -720,6 +946,240 @@ export default function CajaRapidaPanel({
                   className="w-full py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs"
                 >
                   Solo anotar en la caja de hoy
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL AJUSTE DE EFECTIVO (± CAMBIO / RETIRO DE CAJA) */}
+      {modalAjusteAbierto && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="bg-white w-full max-w-md rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden">
+            <div className="bg-petroleo text-white px-5 py-4 flex items-center justify-between border-b-4 border-ladrillo">
+              <h4 className="font-extrabold text-base">± Cambio / Retiro de Efectivo</h4>
+              <button
+                type="button"
+                onClick={() => setModalAjusteAbierto(false)}
+                className="p-1 rounded-lg hover:bg-white/15"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <form onSubmit={handleGuardarAjusteEfectivo} className="p-5 space-y-4 text-xs">
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSubtipoAjuste(SUBTIPOS_AJUSTE_EFECTIVO.INGRESO_CAMBIO)}
+                  className={`py-2.5 px-3 rounded-xl border-2 font-extrabold flex items-center justify-center gap-1.5 ${
+                    subtipoAjuste === SUBTIPOS_AJUSTE_EFECTIVO.INGRESO_CAMBIO
+                      ? 'bg-sky-600 text-white border-sky-600'
+                      : 'bg-slate-50 border-slate-200 text-slate-700'
+                  }`}
+                >
+                  <ArrowDownCircle className="w-4 h-4" />
+                  <span>Ingreso cambio (+)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSubtipoAjuste(SUBTIPOS_AJUSTE_EFECTIVO.RETIRO_CAJA)}
+                  className={`py-2.5 px-3 rounded-xl border-2 font-extrabold flex items-center justify-center gap-1.5 ${
+                    subtipoAjuste === SUBTIPOS_AJUSTE_EFECTIVO.RETIRO_CAJA
+                      ? 'bg-rose-600 text-white border-rose-600'
+                      : 'bg-slate-50 border-slate-200 text-slate-700'
+                  }`}
+                >
+                  <ArrowUpCircle className="w-4 h-4" />
+                  <span>Retiro efectivo (-)</span>
+                </button>
+              </div>
+
+              <div>
+                <label className="block font-extrabold text-slate-700 mb-1">Importe ($)</label>
+                <input
+                  type="number"
+                  min="1"
+                  step="0.01"
+                  required
+                  value={importeAjusteStr}
+                  onChange={(e) => setImporteAjusteStr(e.target.value)}
+                  placeholder="Ej: 15000"
+                  className="w-full px-3.5 py-2.5 rounded-xl border-2 border-slate-300 text-base font-black text-petroleo"
+                />
+              </div>
+
+              <div>
+                <label className="block font-extrabold text-slate-700 mb-1">Motivo / Detalle (opcional)</label>
+                <input
+                  type="text"
+                  value={detalleAjuste}
+                  onChange={(e) => setDetalleAjuste(e.target.value)}
+                  placeholder={
+                    subtipoAjuste === SUBTIPOS_AJUSTE_EFECTIVO.RETIRO_CAJA
+                      ? 'Ej: Pago proveedor en efectivo / Retiro personal'
+                      : 'Ej: Saldo inicial de caja / Cambio en billetes chicos'
+                  }
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-semibold"
+                />
+              </div>
+
+              <p className="text-[11px] font-semibold text-slate-600 bg-hueso/70 border border-hueso-border rounded-xl p-2.5">
+                Solo ajusta <strong>Efectivo en Caja</strong>. No suma a Vendido Hoy ni al tope anual del Monotributo.
+              </p>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setModalAjusteAbierto(false)}
+                  className="py-3 rounded-2xl border-2 border-slate-200 text-slate-700 font-extrabold"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={guardandoAjuste}
+                  className="py-3 rounded-2xl bg-petroleo hover:bg-petroleo-dark text-white font-black"
+                >
+                  {guardandoAjuste ? 'Guardando...' : 'Guardar Ajuste'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL EDITAR MOVIMIENTO */}
+      {movAEditar && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="bg-white w-full max-w-md rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden">
+            <div className="bg-petroleo text-white px-5 py-4 flex items-center justify-between">
+              <h4 className="font-extrabold text-base">Editar movimiento</h4>
+              <button
+                type="button"
+                onClick={() => setMovAEditar(null)}
+                className="p-1 rounded-lg hover:bg-white/15"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <form onSubmit={handleGuardarEdicion} className="p-5 space-y-3.5 text-xs">
+              <div>
+                <label className="block font-extrabold text-slate-700 mb-1">Importe ($)</label>
+                <input
+                  type="number"
+                  min="1"
+                  step="0.01"
+                  required
+                  value={editImporteStr}
+                  onChange={(e) => setEditImporteStr(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border-2 border-slate-300 text-base font-black text-petroleo"
+                />
+              </div>
+
+              <div>
+                <label className="block font-extrabold text-slate-700 mb-1">Detalle</label>
+                <input
+                  type="text"
+                  value={editDetalle}
+                  onChange={(e) => setEditDetalle(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-semibold"
+                />
+              </div>
+
+              {esAjusteEfectivo(movAEditar) ? (
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditSubtipoAjuste(SUBTIPOS_AJUSTE_EFECTIVO.INGRESO_CAMBIO)}
+                    className={`py-2 px-2.5 rounded-xl border-2 font-extrabold ${
+                      editSubtipoAjuste === SUBTIPOS_AJUSTE_EFECTIVO.INGRESO_CAMBIO
+                        ? 'bg-sky-600 text-white border-sky-600'
+                        : 'bg-slate-50 border-slate-200 text-slate-700'
+                    }`}
+                  >
+                    Ingreso cambio (+)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditSubtipoAjuste(SUBTIPOS_AJUSTE_EFECTIVO.RETIRO_CAJA)}
+                    className={`py-2 px-2.5 rounded-xl border-2 font-extrabold ${
+                      editSubtipoAjuste === SUBTIPOS_AJUSTE_EFECTIVO.RETIRO_CAJA
+                        ? 'bg-rose-600 text-white border-rose-600'
+                        : 'bg-slate-50 border-slate-200 text-slate-700'
+                    }`}
+                  >
+                    Retiro efectivo (-)
+                  </button>
+                </div>
+              ) : (
+                <div>
+                  <label className="block font-extrabold text-slate-700 mb-1">Medio de cobro</label>
+                  <select
+                    value={editMedioCobro}
+                    onChange={(e) => setEditMedioCobro(e.target.value)}
+                    className="w-full px-3 py-2.5 rounded-xl border border-slate-300 font-bold"
+                  >
+                    {MEDIOS_COBRO_CUADERNO.map((m) => (
+                      <option key={m} value={m}>{m}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setMovAEditar(null)}
+                  className="py-3 rounded-2xl border-2 border-slate-200 text-slate-700 font-extrabold"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={guardandoEdit}
+                  className="py-3 rounded-2xl bg-ladrillo hover:bg-ladrillo-dark text-white font-black"
+                >
+                  {guardandoEdit ? 'Guardando...' : 'Guardar Cambios'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL CONFIRMAR ELIMINACIÓN */}
+      {movAEliminar && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="bg-white w-full max-w-sm rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden">
+            <div className="bg-red-600 text-white px-5 py-4 flex items-center justify-between">
+              <h4 className="font-extrabold text-base">Eliminar movimiento</h4>
+              <button
+                type="button"
+                onClick={() => setMovAEliminar(null)}
+                className="p-1 rounded-lg hover:bg-white/15"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-5 space-y-4 text-xs">
+              <p className="text-slate-700 font-semibold">
+                ¿Seguro que querés eliminar <strong>{movAEliminar.detalle}</strong> ({formatARS(movAEliminar.importe)}) de Caja Rápida y de tu planilla personal?
+              </p>
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setMovAEliminar(null)}
+                  className="py-3 rounded-2xl border-2 border-slate-200 text-slate-700 font-extrabold"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={handleEliminarDefinitivo}
+                  className="py-3 rounded-2xl bg-red-600 hover:bg-red-700 text-white font-black"
+                >
+                  Sí, eliminar
                 </button>
               </div>
             </div>

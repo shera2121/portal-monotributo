@@ -29,6 +29,9 @@ export default function VentasTab({
   subTabExterna = '',
   subTabNonce = 0,
   onAgregarMovimientoCuaderno,
+  onAgregarAjusteEfectivoCuaderno,
+  onEditarMovimientoCuaderno,
+  onEliminarMovimientoCuaderno,
   onCobrarFiadoCuaderno,
   onMarcarMovimientosFacturados,
   onCerrarCajaDiaria,
@@ -49,6 +52,8 @@ export default function VentasTab({
   const [prefillVenta, setPrefillVenta] = useState(null);
   const [clientePreseleccionado, setClientePreseleccionado] = useState(null);
 
+  const esComercio = unidadActiva?.tipo === 'COMERCIO';
+
   // Sincronizar vista predeterminada al cambiar unidad activa (COMERCIO -> Caja Rápida, SERVICIOS -> Factura C)
   useEffect(() => {
     setVista(defaultVistaPorUnidad(unidadActiva));
@@ -57,18 +62,30 @@ export default function VentasTab({
   // Navegación directa desde alertas accionables de Inicio
   useEffect(() => {
     if (!subTabExterna) return;
-    if (subTabExterna === 'fiados') {
-      setVista('caja');
-      setCajaSubTab('pendientes');
-    } else if (subTabExterna === 'caja') {
-      setVista('caja');
-      setCajaSubTab('caja');
+    if (subTabExterna === 'fiados' || subTabExterna === 'caja') {
+      const targetSubTab = subTabExterna === 'fiados' ? 'pendientes' : 'caja';
+      if (esComercio) {
+        setVista('caja');
+        setCajaSubTab(targetSubTab);
+      } else {
+        const unidadComercio = (Array.isArray(unidades) ? unidades : []).find(
+          (u) => u?.tipo === 'COMERCIO'
+        );
+        if (unidadComercio && onSeleccionarUnidad) {
+          onSeleccionarUnidad(unidadComercio);
+          setVista('caja');
+          setCajaSubTab(targetSubTab);
+        } else {
+          setVista('factura');
+        }
+      }
     } else {
       setVista(subTabExterna);
     }
-  }, [subTabExterna, subTabNonce]);
+  }, [subTabExterna, subTabNonce, esComercio, unidades, onSeleccionarUnidad]);
 
-  const esComercio = (unidadActiva?.tipo || 'COMERCIO') === 'COMERCIO';
+  // Seguridad de vista: Caja Rápida es exclusiva de unidades COMERCIO
+  const vistaEfectiva = vista === 'caja' && !esComercio ? 'factura' : vista;
 
   const handleFacturarMovimientoIndividual = (mov) => {
     if (!mov) return;
@@ -117,7 +134,7 @@ export default function VentasTab({
   };
 
   const botonesVista = [
-    { id: 'caja', label: 'Caja Rápida', Icon: BookOpen },
+    ...(esComercio ? [{ id: 'caja', label: 'Caja Rápida', Icon: BookOpen }] : []),
     { id: 'factura', label: 'Factura C', Icon: Receipt },
     { id: 'presupuesto', label: 'Presupuestos', Icon: FileSpreadsheet },
     { id: 'clientes', label: 'Clientes', Icon: Users },
@@ -136,7 +153,7 @@ export default function VentasTab({
       {/* Sub-navegación limpia de Mis Ventas */}
       <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
         {botonesVista.map(({ id, label, Icon }) => {
-          const activa = vista === id;
+          const activa = vistaEfectiva === id;
           return (
             <button
               key={id}
@@ -164,13 +181,17 @@ export default function VentasTab({
         })}
       </div>
 
-      {vista === 'caja' && (
+      {esComercio && vistaEfectiva === 'caja' && (
         <CajaRapidaPanel
           key={`caja-${unidadActiva?.id || 'default'}-${cajaSubTab}-${subTabNonce}`}
+          cliente={cliente}
           unidadActiva={unidadActiva}
           movimientos={movimientosCuaderno}
           subTabInicial={cajaSubTab}
           onAgregarMovimiento={onAgregarMovimientoCuaderno}
+          onAgregarAjusteEfectivo={onAgregarAjusteEfectivoCuaderno}
+          onEditarMovimiento={onEditarMovimientoCuaderno}
+          onEliminarMovimiento={onEliminarMovimientoCuaderno}
           onCobrarFiado={onCobrarFiadoCuaderno}
           onFacturarMovimiento={handleFacturarMovimientoIndividual}
           onFacturarAgrupados={handleFacturarAgrupados}
@@ -180,15 +201,15 @@ export default function VentasTab({
         />
       )}
 
-      {(vista === 'factura' || vista === 'presupuesto') && (
+      {(vistaEfectiva === 'factura' || vistaEfectiva === 'presupuesto') && (
         <FacturarTab
-          key={`${cliente?.CUIT || 'cli'}-${unidadActiva?.id || 'u'}-${vista}`}
+          key={`${cliente?.CUIT || 'cli'}-${unidadActiva?.id || 'u'}-${vistaEfectiva}`}
           cliente={cliente}
           planInfo={planInfo}
           ventas={ventas}
           sesionPin={sesionPin}
           unidadActiva={unidadActiva}
-          modoSeccionInicial={vista === 'presupuesto' ? 'presupuesto' : 'factura'}
+          modoSeccionInicial={vistaEfectiva === 'presupuesto' ? 'presupuesto' : 'factura'}
           ocultarSelectorModo
           prefillVenta={prefillVenta}
           onLimpiarPrefillVenta={() => setPrefillVenta(null)}
@@ -212,7 +233,7 @@ export default function VentasTab({
         />
       )}
 
-      {vista === 'clientes' && (
+      {vistaEfectiva === 'clientes' && (
         <ClientesTab
           key={cliente?.CUIT || 'clientes'}
           cliente={cliente}
@@ -228,7 +249,7 @@ export default function VentasTab({
         />
       )}
 
-      {vista === 'pendientes' && (
+      {vistaEfectiva === 'pendientes' && (
         <PendientesTab
           key={cliente?.CUIT || 'pendientes'}
           cliente={cliente}
@@ -240,7 +261,7 @@ export default function VentasTab({
         />
       )}
 
-      {vista === 'historial' && (
+      {vistaEfectiva === 'historial' && (
         <HistorialTab
           key={cliente?.CUIT || 'hist-ventas'}
           cliente={cliente}
@@ -252,13 +273,6 @@ export default function VentasTab({
           onRefrescar={onRefrescar}
           onToast={onToast}
         />
-      )}
-
-      {/* Aviso discreto sobre unidad activa */}
-      {!esComercio && vista === 'caja' && (
-        <p className="text-[11px] text-center text-slate-400">
-          Estás anotando en la unidad de Servicios ({unidadActiva?.nombreComercial}).
-        </p>
       )}
     </div>
   );

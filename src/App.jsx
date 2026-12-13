@@ -29,7 +29,6 @@ import {
   getPortalData,
   guardarAppsScriptUrl,
   guardarPdfFacturaEstilizada,
-  guardarUnidadesExplotacionBackend,
   limpiarCacheDemoResidual,
   notificarAlertaEstudio,
   obtenerAppsScriptUrl,
@@ -48,16 +47,18 @@ import { leerSesionDemoSessionStorage } from './lib/demoMockData.ts';
 import { normalizarConsentimientoBackend } from './utils/consentimiento.js';
 import { calcularEstadoMonotributo, cleanCUIT, formatARS, formatCUIT } from './utils/fiscalCalculations.js';
 import {
+  agregarAjusteEfectivoCuaderno,
   agregarMovimientoCuaderno,
   calcularTableroDia,
   cobrarFiadoCuaderno,
+  editarMovimientoCuaderno,
+  eliminarMovimientoCuaderno,
   leerMovimientosCuaderno,
   marcarCajaCerrada,
   marcarMovimientosFacturados
 } from './utils/cuadernoVentas.js';
 import {
   calcularReglasCruzadasMixtas,
-  guardarUnidadesCliente,
   leerUnidadesCliente
 } from './utils/unidadesExplotacion.js';
 import {
@@ -1030,6 +1031,68 @@ function ClientPortalApp() {
     );
   };
 
+  const handleAgregarAjusteEfectivoCuaderno = async (data) => {
+    if (!clienteActual) return null;
+    const { nuevo, movimientos } = agregarAjusteEfectivoCuaderno(clienteActual.CUIT, data, {
+      isDemo: esSesionDemo
+    });
+    setMovimientosCuaderno(movimientos);
+    mostrarToast(
+      nuevo.subtipoAjuste === 'RETIRO_CAJA'
+        ? `Retiro de efectivo anotado: -${formatARS(nuevo.importe)}.`
+        : `Ingreso de cambio anotado: +${formatARS(nuevo.importe)}.`
+    );
+    void registrarMovimientoCuaderno({
+      cuit: sesion?.cuit || clienteActual.CUIT,
+      pin: sesion?.pin || '',
+      payload: { ...nuevo, accionCuaderno: 'AJUSTE_EFECTIVO' },
+      isDemo: esSesionDemo
+    }).catch(() => {});
+    return nuevo;
+  };
+
+  const handleEditarMovimientoCuaderno = async (movId, cambios) => {
+    if (!clienteActual) return { ok: false };
+    const res = editarMovimientoCuaderno(clienteActual.CUIT, movId, cambios, {
+      isDemo: esSesionDemo
+    });
+    if (!res.ok) {
+      mostrarToast(res.error || 'No se pudo editar el movimiento.', 'error');
+      return res;
+    }
+    setMovimientosCuaderno(res.movimientos);
+    mostrarToast('Movimiento de caja actualizado.');
+    if (res.movimiento) {
+      void registrarMovimientoCuaderno({
+        cuit: sesion?.cuit || clienteActual.CUIT,
+        pin: sesion?.pin || '',
+        payload: { ...res.movimiento, accionCuaderno: 'EDITAR' },
+        isDemo: esSesionDemo
+      }).catch(() => {});
+    }
+    return res;
+  };
+
+  const handleEliminarMovimientoCuaderno = async (movId) => {
+    if (!clienteActual) return { ok: false };
+    const res = eliminarMovimientoCuaderno(clienteActual.CUIT, movId, {
+      isDemo: esSesionDemo
+    });
+    if (!res.ok) {
+      mostrarToast(res.error || 'No se pudo eliminar el movimiento.', 'error');
+      return res;
+    }
+    setMovimientosCuaderno(res.movimientos);
+    mostrarToast('Movimiento eliminado de Caja Rápida.');
+    void registrarMovimientoCuaderno({
+      cuit: sesion?.cuit || clienteActual.CUIT,
+      pin: sesion?.pin || '',
+      payload: { id: movId, accionCuaderno: 'ELIMINAR' },
+      isDemo: esSesionDemo
+    }).catch(() => {});
+    return res;
+  };
+
   const handleNotificarAlertaEstudio = async (alertaPayload) => {
     if (!clienteActual) return;
     void notificarAlertaEstudio({
@@ -1038,32 +1101,6 @@ function ClientPortalApp() {
       payload: alertaPayload,
       isDemo: esSesionDemo
     }).catch(() => {});
-  };
-
-  const handleGuardarUnidades = async (nuevaLista) => {
-    if (!clienteActual) return;
-    const guardadas = guardarUnidadesCliente(clienteActual.CUIT, nuevaLista, {
-      isDemo: esSesionDemo
-    });
-    setUnidades(guardadas);
-    if (!guardadas.some((u) => u.id === unidadActivaId)) {
-      setUnidadActivaId(guardadas.find((u) => u.esPrincipal)?.id || guardadas[0]?.id || 'U-1');
-    }
-    try {
-      await guardarUnidadesExplotacionBackend({
-        cuit: sesion?.cuit || clienteActual.CUIT,
-        pin: sesion?.pin || '',
-        unidades: guardadas,
-        isDemo: esSesionDemo
-      });
-    } catch {
-      // Conservar guardado local si el endpoint Apps Script aún no implementa guardarUnidadesExplotacion
-    }
-    mostrarToast(
-      esSesionDemo
-        ? DEMO_SIMULATED_ACTION_MESSAGE
-        : 'Unidades de explotación actualizadas.'
-    );
   };
 
   const actualizarPortalDataPreservandoConsentimiento = (nuevoPortalData) => {
@@ -1588,6 +1625,7 @@ function ClientPortalApp() {
                 cliente={clienteActual}
                 calculos={calculosReales}
                 reglasMixtas={reglasMixtas}
+                hasComercio={unidades.some((u) => u.tipo === 'COMERCIO')}
                 alertasAccionables={alertasAccionables}
                 onIrAVentas={() => {
                   setVentasSubTabExterna('');
@@ -1633,6 +1671,9 @@ function ClientPortalApp() {
                 subTabExterna={ventasSubTabExterna}
                 subTabNonce={ventasSubTabNonce}
                 onAgregarMovimientoCuaderno={handleAgregarMovimientoCuaderno}
+                onAgregarAjusteEfectivoCuaderno={handleAgregarAjusteEfectivoCuaderno}
+                onEditarMovimientoCuaderno={handleEditarMovimientoCuaderno}
+                onEliminarMovimientoCuaderno={handleEliminarMovimientoCuaderno}
                 onCobrarFiadoCuaderno={handleCobrarFiadoCuaderno}
                 onMarcarMovimientosFacturados={handleMarcarMovimientosFacturados}
                 onCerrarCajaDiaria={handleCerrarCajaDiaria}
@@ -1697,7 +1738,7 @@ function ClientPortalApp() {
                 actualizando={cargando}
                 esSesionDemo={esSesionDemo}
                 onActualizarInforme={handleRefrescar}
-                onGuardarUnidades={handleGuardarUnidades}
+                onNotificarAlertaEstudio={handleNotificarAlertaEstudio}
                 onGuardarSuscripcionPush={(subData) =>
                   savePushSubscription({
                     cuit: sesion?.cuit || clienteActual.CUIT,

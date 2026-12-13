@@ -1,3 +1,4 @@
+import { jsPDF } from 'jspdf';
 import { formatARS, formatCUIT, formatFechaAR } from './fiscalCalculations.js';
 
 /**
@@ -195,4 +196,213 @@ export async function compartirDocumento({ titulo, texto, url, blob, nombreArchi
     return { shared: true, method: 'clipboard-fallback' };
   }
   return { shared: false, method: 'none' };
+}
+
+/**
+ * Genera el reporte PDF profesional de Movimientos de Caja Rápida con encabezado
+ * GR Estudio Impositivo Digital (#0F4C5C / #E36414), tarjetas resumen y tabla detallada.
+ */
+export function generarPdfMovimientosCaja({
+  cliente = {},
+  unidadActiva = null,
+  fechaISO = '',
+  tablero = {},
+  movimientos = []
+} = {}) {
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const pageW = doc.internal.pageSize.getWidth();
+  const pageH = doc.internal.pageSize.getHeight();
+  const margin = 14;
+  const contentW = pageW - margin * 2;
+
+  const dibujarCabecera = () => {
+    doc.setFillColor(15, 76, 92); // #0F4C5C Azul Petróleo
+    doc.rect(0, 0, pageW, 28, 'F');
+    doc.setFillColor(227, 100, 20); // #E36414 Naranja Ladrillo
+    doc.rect(0, 28, pageW, 2, 'F');
+
+    doc.setTextColor(255, 255, 255);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(14);
+    doc.text('GR ESTUDIO IMPOSITIVO DIGITAL', margin, 12);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(9.5);
+    doc.text('Reporte de Movimientos de Caja Rapida', margin, 19);
+
+    doc.setFontSize(8.5);
+    doc.text(
+      `Fecha: ${formatFechaAR(fechaISO || new Date().toISOString().slice(0, 10))}`,
+      pageW - margin,
+      19,
+      { align: 'right' }
+    );
+  };
+
+  dibujarCabecera();
+
+  let y = 38;
+  // Datos del cliente y unidad activa
+  doc.setFillColor(248, 250, 252);
+  doc.setDrawColor(226, 232, 240);
+  doc.roundedRect(margin, y, contentW, 18, 2, 2, 'FD');
+
+  doc.setTextColor(15, 76, 92);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10);
+  doc.text(`Contribuyente: ${cliente?.Cliente || 'Contribuyente'}`, margin + 4, y + 6.5);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.setTextColor(71, 85, 105);
+  doc.text(
+    `CUIT: ${formatCUIT(cliente?.CUIT || '')}   |   Unidad: ${
+      unidadActiva?.nombreComercial || 'Local / Comercio'
+    } (${unidadActiva?.tipo || 'COMERCIO'} · PV ${String(unidadActiva?.puntoVentaArca || 1).padStart(4, '0')})`,
+    margin + 4,
+    y + 13
+  );
+
+  y += 23;
+
+  // 5 tarjetas resumen
+  const tarjetas = [
+    { label: 'Total Vendido', valor: formatARS(tablero?.vendidoHoy || 0), color: [15, 76, 92] },
+    { label: 'Banco / Billetera', valor: formatARS(tablero?.cobradoDigital || 0), color: [22, 163, 74] },
+    {
+      label: 'Efectivo en Caja',
+      valor: formatARS(tablero?.efectivoEnCaja || 0),
+      sub: `+$${Math.round(tablero?.ingresosCambioHoy || 0).toLocaleString('es-AR')} / -$${Math.round(tablero?.retirosEfectivoHoy || 0).toLocaleString('es-AR')}`,
+      color: [227, 100, 20]
+    },
+    { label: 'Fiados Pend.', valor: formatARS(tablero?.fiadosTotalMonto || 0), color: [180, 83, 9] },
+    { label: 'Facturado ARCA', valor: formatARS(tablero?.facturadoHoy || 0), color: [15, 76, 92] }
+  ];
+  const gap = 2.5;
+  const cardW = (contentW - gap * (tarjetas.length - 1)) / tarjetas.length;
+
+  tarjetas.forEach((t, idx) => {
+    const x = margin + idx * (cardW + gap);
+    doc.setFillColor(251, 248, 204); // #FBF8CC acento suave en efectivo, blanco en resto
+    if (idx !== 2) doc.setFillColor(255, 255, 255);
+    doc.setDrawColor(203, 213, 225);
+    doc.roundedRect(x, y, cardW, 18, 2, 2, 'FD');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7);
+    doc.setTextColor(100, 116, 139);
+    doc.text(t.label.toUpperCase(), x + 2.5, y + 5.5);
+
+    doc.setFontSize(9.5);
+    doc.setTextColor(t.color[0], t.color[1], t.color[2]);
+    doc.text(String(t.valor), x + 2.5, y + 11.5);
+
+    if (t.sub) {
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(6.5);
+      doc.setTextColor(71, 85, 105);
+      doc.text(t.sub, x + 2.5, y + 16);
+    }
+  });
+
+  y += 24;
+
+  // Encabezado de tabla detallada
+  const dibujarEncabezadoTabla = (posY) => {
+    doc.setFillColor(15, 76, 92);
+    doc.rect(margin, posY, contentW, 8, 'F');
+    doc.setTextColor(255, 255, 255);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    doc.text('Fecha/Hora', margin + 2, posY + 5.4);
+    doc.text('Detalle / Operacion', margin + 32, posY + 5.4);
+    doc.text('Medio', margin + 102, posY + 5.4);
+    doc.text('Estado', margin + 132, posY + 5.4);
+    doc.text('Importe', pageW - margin - 2, posY + 5.4, { align: 'right' });
+  };
+
+  dibujarEncabezadoTabla(y);
+  y += 10;
+
+  const listaMovs = Array.isArray(movimientos) ? movimientos : [];
+  if (listaMovs.length === 0) {
+    doc.setFont('helvetica', 'italic');
+    doc.setFontSize(9);
+    doc.setTextColor(100, 116, 139);
+    doc.text('Sin movimientos registrados en el periodo seleccionado.', margin + 2, y + 5);
+  } else {
+    listaMovs.forEach((m, idx) => {
+      if (y > pageH - 22) {
+        doc.addPage();
+        dibujarCabecera();
+        y = 36;
+        dibujarEncabezadoTabla(y);
+        y += 10;
+      }
+
+      if (idx % 2 === 0) {
+        doc.setFillColor(248, 250, 252);
+        doc.rect(margin, y - 3.5, contentW, 7.5, 'F');
+      }
+
+      const esAjuste =
+        m.tipoMovimiento === 'AJUSTE_EFECTIVO' ||
+        m.estadoFiscal === 'AJUSTE_EFECTIVO' ||
+        m.subtipoAjuste === 'INGRESO_CAMBIO' ||
+        m.subtipoAjuste === 'RETIRO_CAJA';
+      const esRetiro = m.subtipoAjuste === 'RETIRO_CAJA';
+      const fechaHoraStr = `${formatFechaAR(m.fecha)} ${m.hora || ''}`.trim().slice(0, 17);
+      const detStr = String(m.detalle || '-').slice(0, 38);
+      const medioStr = String(m.medioCobro || '-').slice(0, 18);
+      const estStr =
+        m.estadoFiscal === 'FACTURADO_ARCA'
+          ? `ARCA ${m.numeroComprobante || 'OK'}`.slice(0, 20)
+          : m.estadoFiscal === 'FIADO_PENDIENTE'
+            ? 'Fiado pend.'
+            : esAjuste
+              ? esRetiro
+                ? 'Retiro (-)'
+                : 'Cambio (+)'
+              : 'Cuaderno';
+      const impPref = esAjuste ? (esRetiro ? '- ' : '+ ') : '';
+      const impStr = `${impPref}${formatARS(m.importe || 0)}`;
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7.8);
+      doc.setTextColor(30, 41, 59);
+      doc.text(fechaHoraStr, margin + 2, y + 1.5);
+      doc.text(detStr, margin + 32, y + 1.5);
+      doc.text(medioStr, margin + 102, y + 1.5);
+
+      if (m.estadoFiscal === 'FACTURADO_ARCA') doc.setTextColor(22, 163, 74);
+      else if (esRetiro) doc.setTextColor(185, 28, 28);
+      else if (esAjuste) doc.setTextColor(15, 76, 92);
+      else doc.setTextColor(71, 85, 105);
+      doc.text(estStr, margin + 132, y + 1.5);
+
+      doc.setFont('helvetica', 'bold');
+      doc.text(impStr, pageW - margin - 2, y + 1.5, { align: 'right' });
+
+      y += 7.5;
+    });
+  }
+
+  // Pie institucional en todas las páginas
+  const totalPages = doc.getNumberOfPages();
+  for (let p = 1; p <= totalPages; p++) {
+    doc.setPage(p);
+    doc.setDrawColor(226, 232, 240);
+    doc.line(margin, pageH - 14, pageW - margin, pageH - 14);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.setTextColor(100, 116, 139);
+    doc.text(
+      'GR Estudio Impositivo Digital - Reporte interno de Caja Rapida (los ajustes de cambio/retiro no computan como ventas).',
+      margin,
+      pageH - 9
+    );
+    doc.text(`Pag. ${p}/${totalPages}`, pageW - margin, pageH - 9, { align: 'right' });
+  }
+
+  return doc.output('blob');
 }

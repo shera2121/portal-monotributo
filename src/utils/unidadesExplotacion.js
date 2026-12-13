@@ -149,11 +149,8 @@ export function normalizarUnidadesCliente(cliente = {}, unidadesOverride = null)
   return normalizadas.length > 0 ? asegurarUnaPrincipal(normalizadas) : [crearUnidadPorDefecto(cliente)];
 }
 
-export function leerUnidadesCliente(cliente = {}, { isDemo = false } = {}) {
-  const cuit = cleanCUIT(cliente?.CUIT || '');
-  const clave = `${STORAGE_PREFIX}${cuit || 'anon'}`;
-  const guardadas = isDemo ? leerJsonSessionSeguro(clave, null) : leerJsonSeguro(clave, null);
-  return normalizarUnidadesCliente(cliente, Array.isArray(guardadas) && guardadas.length > 0 ? guardadas : null);
+export function leerUnidadesCliente(cliente = {}) {
+  return normalizarUnidadesCliente(cliente);
 }
 
 export function guardarUnidadesCliente(cuitRaw, unidades = [], { isDemo = false } = {}) {
@@ -291,7 +288,8 @@ export function calcularReglasCruzadasMixtas({
 
   (Array.isArray(ventas) ? ventas : []).forEach((v) => {
     if (!v || typeof v !== 'object') return;
-    if (String(v.estado || '').toLowerCase().includes('duplicado')) return;
+    const estLow = String(v.estado || '').toLowerCase();
+    if (estLow.includes('duplicado') || estLow.includes('anulad')) return;
     const rawImp = parseMontoSeguro(v.importe ?? v.total, 0);
     const esNc = String(v.tipoComprobante || '').toLowerCase().includes('crédito');
     const monto = esNc ? -Math.abs(rawImp) : rawImp;
@@ -312,9 +310,17 @@ export function calcularReglasCruzadasMixtas({
     }
   });
 
-  // Sumar ventas anotadas en cuaderno que todavía NO fueron facturadas (evita doble conteo)
+  // Sumar ventas anotadas en cuaderno que todavía NO fueron facturadas (excluyendo ajustes de efectivo)
   (Array.isArray(movimientosCuaderno) ? movimientosCuaderno : []).forEach((m) => {
     if (!m || typeof m !== 'object') return;
+    if (
+      m.tipoMovimiento === 'AJUSTE_EFECTIVO' ||
+      m.estadoFiscal === 'AJUSTE_EFECTIVO' ||
+      m.subtipoAjuste === 'INGRESO_CAMBIO' ||
+      m.subtipoAjuste === 'RETIRO_CAJA'
+    ) {
+      return;
+    }
     if (m.estadoFiscal !== 'ANOTADO_CUADERNO') return;
     const monto = parseMontoSeguro(m.importe, 0);
     if (monto <= 0) return;
@@ -469,6 +475,7 @@ export function calcularReglasCruzadasMixtas({
     topeCatKVigente: TOPE_CATEGORIA_K_VIGENTE,
     topeMaximoProyectado: TOPE_MAXIMO_ANUAL,
     totalIngresosUnificado,
+    facturacion12mOficial: totalIngresosUnificado,
     ingresosComercio,
     ingresosServicios,
     ingresosPorUnidad,

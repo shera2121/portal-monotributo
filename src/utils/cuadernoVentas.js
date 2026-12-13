@@ -10,11 +10,35 @@ export const MEDIOS_COBRO_CUADERNO = [
 
 export const MEDIOS_COBRO_EFECTIVOS = ['Efectivo', 'Transferencia / QR', 'Tarjeta'];
 
+export const TIPOS_MOVIMIENTO_CUADERNO = {
+  VENTA: 'VENTA',
+  AJUSTE_EFECTIVO: 'AJUSTE_EFECTIVO'
+};
+
+export const SUBTIPOS_AJUSTE_EFECTIVO = {
+  INGRESO_CAMBIO: 'INGRESO_CAMBIO',
+  RETIRO_CAJA: 'RETIRO_CAJA'
+};
+
 export const ESTADOS_FISCALES = {
   ANOTADO_CUADERNO: 'ANOTADO_CUADERNO',
   FACTURADO_ARCA: 'FACTURADO_ARCA',
-  FIADO_PENDIENTE: 'FIADO_PENDIENTE'
+  FIADO_PENDIENTE: 'FIADO_PENDIENTE',
+  AJUSTE_EFECTIVO: 'AJUSTE_EFECTIVO'
 };
+
+export const MENSAJE_BLOQUEO_FACTURADO_ARCA =
+  'Ya facturado en ARCA (para anular, emití Nota de Crédito C).';
+
+export function esAjusteEfectivo(mov) {
+  if (!mov || typeof mov !== 'object') return false;
+  return (
+    mov.tipoMovimiento === TIPOS_MOVIMIENTO_CUADERNO.AJUSTE_EFECTIVO ||
+    mov.estadoFiscal === ESTADOS_FISCALES.AJUSTE_EFECTIVO ||
+    mov.subtipoAjuste === SUBTIPOS_AJUSTE_EFECTIVO.INGRESO_CAMBIO ||
+    mov.subtipoAjuste === SUBTIPOS_AJUSTE_EFECTIVO.RETIRO_CAJA
+  );
+}
 
 const STORAGE_PREFIX = 'gr_cuaderno_ventas_v1_';
 
@@ -185,6 +209,8 @@ export function agregarMovimientoCuaderno(cuitRaw, data = {}, { isDemo = false }
     importe,
     detalle: String(data.detalle || '').trim() || (esFiado ? 'Venta fiada' : 'Venta de mostrador'),
     medioCobro,
+    tipoMovimiento: TIPOS_MOVIMIENTO_CUADERNO.VENTA,
+    subtipoAjuste: '',
     estadoFiscal: esFiado
       ? ESTADOS_FISCALES.FIADO_PENDIENTE
       : data.estadoFiscal || ESTADOS_FISCALES.ANOTADO_CUADERNO,
@@ -205,6 +231,147 @@ export function agregarMovimientoCuaderno(cuitRaw, data = {}, { isDemo = false }
   const actualizados = [nuevo, ...existentes];
   guardarMovimientosCuaderno(cuitRaw, actualizados, { isDemo });
   return { nuevo, movimientos: actualizados };
+}
+
+/**
+ * Registra un ingreso de cambio/saldo inicial (+) o retiro de efectivo (-).
+ * Modifica únicamente Efectivo en Caja, sin computar en Vendido Hoy ni en topes de Monotributo.
+ */
+export function agregarAjusteEfectivoCuaderno(cuitRaw, data = {}, { isDemo = false } = {}) {
+  const ahora = new Date();
+  const hoy = String(data.fecha || getHoyISO()).trim();
+  const hora =
+    String(data.hora || '').trim() ||
+    ahora.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false });
+  const subtipoAjuste =
+    String(data.subtipoAjuste || '').toUpperCase() === SUBTIPOS_AJUSTE_EFECTIVO.RETIRO_CAJA
+      ? SUBTIPOS_AJUSTE_EFECTIVO.RETIRO_CAJA
+      : SUBTIPOS_AJUSTE_EFECTIVO.INGRESO_CAMBIO;
+  const esRetiro = subtipoAjuste === SUBTIPOS_AJUSTE_EFECTIVO.RETIRO_CAJA;
+  const importe = Math.round(Math.abs(parseMontoSeguro(data.importe, 0)) * 100) / 100;
+
+  const nuevo = {
+    id: data.id || `AJU-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    fecha: hoy,
+    hora,
+    importe,
+    detalle:
+      String(data.detalle || '').trim() ||
+      (esRetiro ? 'Retiro de efectivo de caja' : 'Ingreso de cambio / Saldo inicial'),
+    medioCobro: esRetiro ? 'Retiro de efectivo (-)' : 'Ingreso de cambio (+)',
+    tipoMovimiento: TIPOS_MOVIMIENTO_CUADERNO.AJUSTE_EFECTIVO,
+    subtipoAjuste,
+    estadoFiscal: ESTADOS_FISCALES.AJUSTE_EFECTIVO,
+    unidadId: String(data.unidadId || 'U-1'),
+    unidadExplotacion: String(data.unidadExplotacion || 'Local / Comercio'),
+    tipoUnidad: String(data.tipoUnidad || 'COMERCIO').toUpperCase() === 'SERVICIOS' ? 'SERVICIOS' : 'COMERCIO',
+    puntoVentaArca: Math.max(1, Number(data.puntoVentaArca) || 1),
+    clienteNombre: '',
+    numeroComprobante: '',
+    cae: '',
+    vtoCae: '',
+    fechaCobro: hoy,
+    cerradoEnCaja: false,
+    creadoEn: ahora.toISOString()
+  };
+
+  const existentes = leerMovimientosCuaderno(cuitRaw, { isDemo });
+  const actualizados = [nuevo, ...existentes];
+  guardarMovimientosCuaderno(cuitRaw, actualizados, { isDemo });
+  return { nuevo, movimientos: actualizados };
+}
+
+/**
+ * Edita un movimiento de Caja Rápida siempre que no esté FACTURADO_ARCA.
+ */
+export function editarMovimientoCuaderno(cuitRaw, movimientoId, cambios = {}, { isDemo = false } = {}) {
+  const existentes = leerMovimientosCuaderno(cuitRaw, { isDemo });
+  const objetivo = existentes.find((m) => m.id === movimientoId);
+  if (!objetivo) {
+    return { ok: false, error: 'Movimiento no encontrado.', movimientos: existentes };
+  }
+  if (objetivo.estadoFiscal === ESTADOS_FISCALES.FACTURADO_ARCA) {
+    return {
+      ok: false,
+      bloqueadoArca: true,
+      error: MENSAJE_BLOQUEO_FACTURADO_ARCA,
+      movimientos: existentes
+    };
+  }
+
+  let actualizado = null;
+  const nuevos = existentes.map((m) => {
+    if (m.id !== movimientoId) return m;
+    const impEdit =
+      cambios.importe !== undefined
+        ? Math.round(Math.abs(parseMontoSeguro(cambios.importe, m.importe)) * 100) / 100
+        : m.importe;
+    const detEdit =
+      cambios.detalle !== undefined ? String(cambios.detalle || '').trim() : m.detalle;
+
+    if (esAjusteEfectivo(m)) {
+      const subNuevo =
+        cambios.subtipoAjuste === SUBTIPOS_AJUSTE_EFECTIVO.RETIRO_CAJA ||
+        cambios.subtipoAjuste === SUBTIPOS_AJUSTE_EFECTIVO.INGRESO_CAMBIO
+          ? cambios.subtipoAjuste
+          : m.subtipoAjuste;
+      const esRet = subNuevo === SUBTIPOS_AJUSTE_EFECTIVO.RETIRO_CAJA;
+      actualizado = {
+        ...m,
+        importe: impEdit,
+        detalle:
+          detEdit || (esRet ? 'Retiro de efectivo de caja' : 'Ingreso de cambio / Saldo inicial'),
+        subtipoAjuste: subNuevo,
+        medioCobro: esRet ? 'Retiro de efectivo (-)' : 'Ingreso de cambio (+)'
+      };
+      return actualizado;
+    }
+
+    const medioNuevo =
+      cambios.medioCobro && MEDIOS_COBRO_CUADERNO.includes(cambios.medioCobro)
+        ? cambios.medioCobro
+        : m.medioCobro;
+    const esFiado = medioNuevo === 'A cobrar / Fiado';
+    actualizado = {
+      ...m,
+      importe: impEdit,
+      detalle: detEdit || (esFiado ? 'Venta fiada' : 'Venta de mostrador'),
+      medioCobro: medioNuevo,
+      estadoFiscal: esFiado ? ESTADOS_FISCALES.FIADO_PENDIENTE : ESTADOS_FISCALES.ANOTADO_CUADERNO,
+      clienteNombre:
+        cambios.clienteNombre !== undefined
+          ? String(cambios.clienteNombre || '').trim()
+          : m.clienteNombre || '',
+      fechaCobro: esFiado ? '' : m.fechaCobro || m.fecha
+    };
+    return actualizado;
+  });
+
+  guardarMovimientosCuaderno(cuitRaw, nuevos, { isDemo });
+  return { ok: true, movimiento: actualizado, movimientos: nuevos };
+}
+
+/**
+ * Elimina un movimiento de Caja Rápida siempre que no esté FACTURADO_ARCA.
+ */
+export function eliminarMovimientoCuaderno(cuitRaw, movimientoId, { isDemo = false } = {}) {
+  const existentes = leerMovimientosCuaderno(cuitRaw, { isDemo });
+  const objetivo = existentes.find((m) => m.id === movimientoId);
+  if (!objetivo) {
+    return { ok: false, error: 'Movimiento no encontrado.', movimientos: existentes };
+  }
+  if (objetivo.estadoFiscal === ESTADOS_FISCALES.FACTURADO_ARCA) {
+    return {
+      ok: false,
+      bloqueadoArca: true,
+      error: MENSAJE_BLOQUEO_FACTURADO_ARCA,
+      movimientos: existentes
+    };
+  }
+
+  const restantes = existentes.filter((m) => m.id !== movimientoId);
+  guardarMovimientosCuaderno(cuitRaw, restantes, { isDemo });
+  return { ok: true, eliminado: objetivo, movimientos: restantes };
 }
 
 export function cobrarFiadoCuaderno(
@@ -277,46 +444,67 @@ export function calcularTableroDia(
   });
 
   const fiadosPendientes = lista.filter(
-    (m) => m.estadoFiscal === ESTADOS_FISCALES.FIADO_PENDIENTE
+    (m) => !esAjusteEfectivo(m) && m.estadoFiscal === ESTADOS_FISCALES.FIADO_PENDIENTE
   );
   const fiadosTotalMonto =
     Math.round(fiadosPendientes.reduce((acc, m) => acc + parseMontoSeguro(m.importe, 0), 0) * 100) /
     100;
 
-  const delDiaCobrados = lista.filter(
+  const delDiaActivos = lista.filter(
     (m) => m.fecha === fechaISO && m.estadoFiscal !== ESTADOS_FISCALES.FIADO_PENDIENTE
   );
+  const delDiaVentasCobradas = delDiaActivos.filter((m) => !esAjusteEfectivo(m));
+  const ajustesEfectivoDia = delDiaActivos.filter((m) => esAjusteEfectivo(m));
 
   let vendidoHoy = 0;
   let cobradoDigital = 0;
-  let efectivoEnCaja = 0;
+  let ventasEfectivoHoy = 0;
   let facturadoHoy = 0;
+  let ingresosCambioHoy = 0;
+  let retirosEfectivoHoy = 0;
 
-  delDiaCobrados.forEach((m) => {
+  delDiaVentasCobradas.forEach((m) => {
     const imp = parseMontoSeguro(m.importe, 0);
     vendidoHoy += imp;
     if (esCobroDigital(m.medioCobro)) {
       cobradoDigital += imp;
     } else {
-      efectivoEnCaja += imp;
+      ventasEfectivoHoy += imp;
     }
     if (m.estadoFiscal === ESTADOS_FISCALES.FACTURADO_ARCA) {
       facturadoHoy += imp;
     }
   });
 
+  ajustesEfectivoDia.forEach((a) => {
+    const imp = Math.abs(parseMontoSeguro(a.importe, 0));
+    if (a.subtipoAjuste === SUBTIPOS_AJUSTE_EFECTIVO.RETIRO_CAJA) {
+      retirosEfectivoHoy += imp;
+    } else {
+      ingresosCambioHoy += imp;
+    }
+  });
+
+  const efectivoEnCaja =
+    Math.round((ventasEfectivoHoy + ingresosCambioHoy - retirosEfectivoHoy) * 100) / 100;
+
   const digitalesSinFacturar = lista.filter(
     (m) =>
+      !esAjusteEfectivo(m) &&
       esCobroDigital(m.medioCobro) &&
       m.estadoFiscal === ESTADOS_FISCALES.ANOTADO_CUADERNO
   );
 
   return {
     fechaISO,
-    movimientosDia: delDiaCobrados,
+    movimientosDia: delDiaVentasCobradas,
+    ajustesEfectivoDia,
     vendidoHoy: Math.round(vendidoHoy * 100) / 100,
     cobradoDigital: Math.round(cobradoDigital * 100) / 100,
-    efectivoEnCaja: Math.round(efectivoEnCaja * 100) / 100,
+    ventasEfectivoHoy: Math.round(ventasEfectivoHoy * 100) / 100,
+    ingresosCambioHoy: Math.round(ingresosCambioHoy * 100) / 100,
+    retirosEfectivoHoy: Math.round(retirosEfectivoHoy * 100) / 100,
+    efectivoEnCaja,
     facturadoHoy: Math.round(facturadoHoy * 100) / 100,
     sinFacturarDigitales: digitalesSinFacturar,
     sinFacturarDigitalesCount: digitalesSinFacturar.length,
@@ -333,7 +521,7 @@ export function construirResumenCierreDiario(
 ) {
   const tablero = calcularTableroDia(movimientos, fechaISO, unidad?.id || '');
   const sinFacturarHoy = tablero.movimientosDia
-    .filter((m) => m.estadoFiscal === ESTADOS_FISCALES.ANOTADO_CUADERNO)
+    .filter((m) => !esAjusteEfectivo(m) && m.estadoFiscal === ESTADOS_FISCALES.ANOTADO_CUADERNO)
     .reduce((acc, m) => acc + parseMontoSeguro(m.importe, 0), 0);
 
   return {
@@ -345,6 +533,9 @@ export function construirResumenCierreDiario(
     cantidadOperaciones: tablero.movimientosDia.length,
     totalVendidoHoy: tablero.vendidoHoy,
     totalEfectivo: tablero.efectivoEnCaja,
+    ventasEfectivoHoy: tablero.ventasEfectivoHoy,
+    ingresosCambioHoy: tablero.ingresosCambioHoy,
+    retirosEfectivoHoy: tablero.retirosEfectivoHoy,
     totalDigital: tablero.cobradoDigital,
     totalFacturado: tablero.facturadoHoy,
     totalAnotadoSinFacturar: Math.round(sinFacturarHoy * 100) / 100,

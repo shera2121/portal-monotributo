@@ -14,12 +14,18 @@ import {
 } from '../src/utils/unidadesExplotacion.js';
 import {
   ESTADOS_FISCALES,
+  MENSAJE_BLOQUEO_FACTURADO_ARCA,
+  SUBTIPOS_AJUSTE_EFECTIVO,
+  agregarAjusteEfectivoCuaderno,
   agregarMovimientoCuaderno,
   calcularTableroDia,
   cobrarFiadoCuaderno,
+  editarMovimientoCuaderno,
+  eliminarMovimientoCuaderno,
   leerMovimientosCuaderno,
   marcarMovimientosFacturados
 } from '../src/utils/cuadernoVentas.js';
+import { generarPdfMovimientosCaja } from '../src/utils/documentHelpers.js';
 import { validarCoherenciaRG5616 } from '../src/utils/rg5616.js';
 import {
   cerrarCajaDiaria,
@@ -60,23 +66,27 @@ test('Unidades de explotación (1–3 unidades): normalización, límite 3, prin
     assert.equal(unidadesDefault[0].esPrincipal, true);
     assert.equal(cliSingle.aplicaLimitePrecioUnitario, true);
 
-    const guardadas = guardarUnidadesCliente(
+    // Si alguien intenta escribir en localStorage, leerUnidadesCliente sigue priorizando las del backend
+    guardarUnidadesCliente(
       '20301112223',
-      [
-        { id: 'U-1', nombreComercial: 'Taller', tipo: 'SERVICIOS', puntoVentaArca: 1, esPrincipal: false, superficieM2: 30 },
-        { id: 'U-2', nombreComercial: 'Local', tipo: 'COMERCIO', puntoVentaArca: 2, esPrincipal: true, superficieM2: 40 },
-        { id: 'U-3', nombreComercial: 'Depósito', tipo: 'COMERCIO', puntoVentaArca: 3, esPrincipal: false, superficieM2: 20 },
-        { id: 'U-4', nombreComercial: 'Extra ignorada', tipo: 'SERVICIOS', puntoVentaArca: 4 }
-      ],
+      [{ id: 'U-HACK', nombreComercial: 'Editada Local', tipo: 'SERVICIOS', puntoVentaArca: 99 }],
       { isDemo: false }
     );
-    assert.equal(guardadas.length, 3);
-    assert.equal(guardadas.filter((u) => u.esPrincipal).length, 1);
-    assert.equal(guardadas[1].esPrincipal, true);
+    const cliBackend = normalizarCliente({
+      Cliente: 'Comercio Solo',
+      CUIT: '20301112223',
+      Actividad: 'Venta de cosas muebles',
+      Punto_Venta: 4,
+      Unidades_Explotacion: [
+        { id: 'U-1', nombreComercial: 'Taller', tipo: 'SERVICIOS', puntoVentaArca: 1, esPrincipal: false, superficieM2: 30 },
+        { id: 'U-2', nombreComercial: 'Local', tipo: 'COMERCIO', puntoVentaArca: 2, esPrincipal: true, superficieM2: 40 }
+      ]
+    });
 
-    const leidas = leerUnidadesCliente(cliSingle, { isDemo: false });
-    assert.equal(leidas.length, 3);
+    const leidas = leerUnidadesCliente(cliBackend, { isDemo: false });
+    assert.equal(leidas.length, 2);
     assert.equal(leidas[1].nombreComercial, 'Local');
+    assert.equal(leidas[1].esPrincipal, true);
   } finally {
     globalThis.window = prevWindow;
   }
@@ -430,5 +440,116 @@ test('Backend payloads incluyen unidadExplotacion, tipoUnidad, medioCobro y esta
     desactivarSesionDemoSessionStorage();
     globalThis.window = prevWindow;
     globalThis.fetch = prevFetch;
+  }
+});
+
+test('Caja Rápida: editar, eliminar con bloqueo FACTURADO_ARCA, ajustes de cambio/retiro y PDF', async () => {
+  const prevWindow = globalThis.window;
+  globalThis.window = {
+    localStorage: createMemoryStorage(),
+    sessionStorage: createMemoryStorage()
+  };
+
+  try {
+    const cuit = '20305556667';
+    agregarMovimientoCuaderno(cuit, {
+      id: 'E-1',
+      fecha: '2026-12-13',
+      importe: 10000,
+      medioCobro: 'Efectivo',
+      detalle: 'Venta editable',
+      unidadId: 'U-1',
+      tipoUnidad: 'COMERCIO'
+    });
+    agregarMovimientoCuaderno(cuit, {
+      id: 'E-2',
+      fecha: '2026-12-13',
+      importe: 25000,
+      medioCobro: 'Transferencia / QR',
+      detalle: 'Venta a eliminar',
+      unidadId: 'U-1',
+      tipoUnidad: 'COMERCIO'
+    });
+
+    // Editar E-1 (aún no facturado)
+    const edOk = editarMovimientoCuaderno(cuit, 'E-1', {
+      importe: 12000,
+      detalle: 'Venta editada',
+      medioCobro: 'Efectivo'
+    });
+    assert.equal(edOk.ok, true);
+    assert.equal(edOk.movimiento.importe, 12000);
+    assert.equal(edOk.movimiento.detalle, 'Venta editada');
+
+    // Eliminar E-2 (aún no facturado)
+    const delOk = eliminarMovimientoCuaderno(cuit, 'E-2');
+    assert.equal(delOk.ok, true);
+
+    // Ingreso de cambio (+) $5.000 y Retiro de efectivo (-) $2.000
+    agregarAjusteEfectivoCuaderno(cuit, {
+      id: 'A-1',
+      fecha: '2026-12-13',
+      subtipoAjuste: SUBTIPOS_AJUSTE_EFECTIVO.INGRESO_CAMBIO,
+      importe: 5000,
+      detalle: 'Saldo inicial cambio',
+      unidadId: 'U-1'
+    });
+    agregarAjusteEfectivoCuaderno(cuit, {
+      id: 'A-2',
+      fecha: '2026-12-13',
+      subtipoAjuste: SUBTIPOS_AJUSTE_EFECTIVO.RETIRO_CAJA,
+      importe: 2000,
+      detalle: 'Retiro caja',
+      unidadId: 'U-1'
+    });
+
+    const movs = leerMovimientosCuaderno(cuit);
+    const tablero = calcularTableroDia(movs, '2026-12-13', 'U-1');
+    // Vendido Hoy = 12000 (los ajustes NO suman a vendidoHoy)
+    assert.equal(tablero.vendidoHoy, 12000);
+    // Efectivo en Caja = 12000 + 5000 - 2000 = 15000
+    assert.equal(tablero.efectivoEnCaja, 15000);
+    assert.equal(tablero.ingresosCambioHoy, 5000);
+    assert.equal(tablero.retirosEfectivoHoy, 2000);
+
+    // Reglas mixtas tampoco suman los ajustes de efectivo
+    const reglas = calcularReglasCruzadasMixtas({
+      cliente: { CUIT: cuit, Categoria_Actual: 'C', Actividad: 'Comercio' },
+      unidades: [{ id: 'U-1', nombreComercial: 'Local', tipo: 'COMERCIO', puntoVentaArca: 1, esPrincipal: true }],
+      ventas: [],
+      comprasGastos: [],
+      movimientosCuaderno: movs
+    });
+    assert.equal(reglas.totalIngresosUnificado, 12000);
+    assert.equal(reglas.facturacion12mOficial, 12000);
+
+    // Facturar E-1 y verificar bloqueo de edición y borrado
+    marcarMovimientosFacturados(cuit, ['E-1'], {
+      numeroComprobante: '00001-00000010',
+      cae: '76500000000001'
+    });
+    const edBloq = editarMovimientoCuaderno(cuit, 'E-1', { importe: 999 });
+    assert.equal(edBloq.ok, false);
+    assert.equal(edBloq.bloqueadoArca, true);
+    assert.equal(edBloq.error, MENSAJE_BLOQUEO_FACTURADO_ARCA);
+
+    const delBloq = eliminarMovimientoCuaderno(cuit, 'E-1');
+    assert.equal(delBloq.ok, false);
+    assert.equal(delBloq.bloqueadoArca, true);
+    assert.equal(delBloq.error, MENSAJE_BLOQUEO_FACTURADO_ARCA);
+
+    // Exportar PDF de movimientos de Caja
+    const pdfBlob = generarPdfMovimientosCaja({
+      cliente: { Cliente: 'Local Prueba', CUIT: cuit },
+      unidadActiva: { nombreComercial: 'Local', tipo: 'COMERCIO', puntoVentaArca: 1 },
+      fechaISO: '2026-12-13',
+      tablero,
+      movimientos: movs
+    });
+    assert.ok(pdfBlob instanceof Blob);
+    assert.equal(pdfBlob.type, 'application/pdf');
+    assert.ok(pdfBlob.size > 500);
+  } finally {
+    globalThis.window = prevWindow;
   }
 });

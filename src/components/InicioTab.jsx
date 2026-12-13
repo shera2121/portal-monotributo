@@ -17,6 +17,7 @@ export default function InicioTab({
   cliente,
   calculos,
   reglasMixtas = null,
+  hasComercio = true,
   alertasAccionables = [],
   onIrAVentas,
   onIrAGastos,
@@ -30,7 +31,10 @@ export default function InicioTab({
     ) / 10
   );
   const ventasAcumuladas =
-    reglasMixtas?.totalIngresosUnificado ?? calculos?.ventasTotales ?? 0;
+    reglasMixtas?.facturacion12mOficial ??
+    reglasMixtas?.totalIngresosUnificado ??
+    calculos?.ventasTotales ??
+    0;
   const topeCategoria =
     reglasMixtas?.topeCat ?? calculos?.topeCat ?? 1;
 
@@ -81,7 +85,7 @@ export default function InicioTab({
 
         <div className="space-y-2">
           <h2 className="text-lg sm:text-xl font-black leading-snug text-white">
-            Categoría {cliente?.Categoria_Actual || 'A'} · Vas al {porcentajeConsumido.toFixed(0)}% del tope — {textoEstado}
+            Categoría {cliente?.Categoria_Actual || 'A'} · Vas al {porcentajeConsumido.toFixed(1)}% del tope — {textoEstado}
           </h2>
 
           <div className="w-full h-3.5 rounded-full bg-white/20 overflow-hidden border border-white/15">
@@ -125,7 +129,7 @@ export default function InicioTab({
             </span>
             <p className="text-lg font-black leading-tight">+ Anotar Venta / Facturar</p>
             <p className="text-xs text-white/90 font-medium">
-              Caja rápida, presupuestos o Factura C
+              {hasComercio ? 'Caja rápida, presupuestos o Factura C' : 'Factura C o presupuestos'}
             </p>
           </div>
           <div className="w-12 h-12 rounded-2xl bg-white/20 flex items-center justify-center shrink-0">
