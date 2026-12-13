@@ -20,7 +20,14 @@
  *   y para el panel Modo Contador (?modo=contador&admin_key=...).
  */
 
-import { APPS_SCRIPT_URL, PUENTE_ARCA_URL, USE_MOCK_DATA, DEMO_CREDENTIALS } from '../config.js';
+import {
+  APPS_SCRIPT_URL,
+  PUENTE_ARCA_URL,
+  FAST_UPLOAD_URL,
+  DEFAULT_FAST_UPLOAD_URL,
+  USE_MOCK_DATA,
+  DEMO_CREDENTIALS
+} from '../config.js';
 import { crearDatosDemoIniciales } from '../data/mockData.js';
 import {
   DEMO_RESERVED_CREDENTIALS,
@@ -175,6 +182,19 @@ export function detectarSuspensionAcceso(data = null, registro = null) {
     titulo: TITULO_SUSPENSION_CLIENTES,
     motivo
   };
+}
+
+export const FAST_UPLOAD_TIMEOUT_MS = 15000;
+
+export function obtenerFastUploadUrl() {
+  const metaEnv = (typeof import.meta !== 'undefined' && import.meta.env) || {};
+  const envUrl = String(metaEnv.VITE_FAST_UPLOAD_URL || '').trim();
+  return (
+    envUrl ||
+    FAST_UPLOAD_URL ||
+    DEFAULT_FAST_UPLOAD_URL ||
+    'https://centro-contro-lgr.vercel.app/api/portal/upload-receipt'
+  ).trim();
 }
 
 export function obtenerAppsScriptUrl() {
@@ -1188,8 +1208,16 @@ export async function analyzeReceipt({ cuit, pin, payload }) {
 
 /**
  * 1. Subir comprobante de Compra / Gasto / Resumen (o Extracto de Conciliación)
+ * Intenta primero el endpoint rápido (VITE_FAST_UPLOAD_URL) con timeout de 15s y,
+ * ante error de red, timeout o respuesta no satisfactoria, ejecuta fallback automático a Bot 1 PROD.
  */
-export async function uploadReceipt({ cuit, pin, payload }) {
+export async function uploadReceipt({
+  cuit,
+  pin,
+  payload,
+  isDemo = false,
+  fastUploadTimeoutMs = FAST_UPLOAD_TIMEOUT_MS
+}) {
   const percepcionIIBBNum = parseMontoSeguro(payload?.percepcionIIBB, 0);
   const percepcionIVANum = parseMontoSeguro(payload?.percepcionIVA, 0);
   const jurisdiccionIIBBFinal =
@@ -1198,7 +1226,7 @@ export async function uploadReceipt({ cuit, pin, payload }) {
     ? payload.retencionesDetectadas
     : [];
 
-  if (estaEnModoDemo() || payload?.isDemo === true) {
+  if (estaEnModoDemo() || isDemo === true || payload?.isDemo === true) {
     await esperar(420);
     const db = obtenerDbDemo();
     const esConciliacion =
@@ -1283,33 +1311,143 @@ export async function uploadReceipt({ cuit, pin, payload }) {
     };
   }
 
+  const cuitLimpio = cleanCUIT(cuit);
+  const pinLimpio = String(pin || '').trim();
   const estadoPagoNorm = String(payload?.estadoPago || '').trim();
   const montoCanceladoNorm =
     payload?.montoCancelado !== undefined && payload?.montoCancelado !== null
       ? Number(payload.montoCancelado) || 0
       : undefined;
 
-  return postAppsScript(
-    'uploadReceipt',
-    cuit,
-    pin,
-    {
-      ...payload,
-      percepcionIIBB: percepcionIIBBNum,
-      percepcionIVA: percepcionIVANum,
-      jurisdiccionIIBB: jurisdiccionIIBBFinal,
-      retencionesDetectadas: retencionesDetectadasFinal,
-      ...(estadoPagoNorm ? { estadoPago: estadoPagoNorm } : {}),
-      ...(montoCanceladoNorm !== undefined ? { montoCancelado: montoCanceladoNorm } : {})
-    },
-    {
-      percepcionIIBB: percepcionIIBBNum,
-      percepcionIVA: percepcionIVANum,
-      jurisdiccionIIBB: jurisdiccionIIBBFinal,
-      ...(estadoPagoNorm ? { estadoPago: estadoPagoNorm } : {}),
-      ...(montoCanceladoNorm !== undefined ? { montoCancelado: montoCanceladoNorm } : {})
+  const { archivoPreview: _omitArchivoPreview, base64: _omitBase64Alt, ...payloadSinPreview } =
+    payload && typeof payload === 'object' ? payload : {};
+
+  const base64Limpio = String(payload?.archivoBase64 || payload?.base64 || '')
+    .replace(/^data:[^;]+;base64,/i, '')
+    .replace(/\s+/g, '')
+    .trim();
+  const mimeTypeFinal =
+    String(payload?.mimeType || payload?.archivoTipo || 'image/jpeg').trim() || 'image/jpeg';
+
+  const payloadEnvio = {
+    ...payloadSinPreview,
+    archivoBase64: base64Limpio,
+    mimeType: mimeTypeFinal,
+    archivoTipo: String(payload?.archivoTipo || mimeTypeFinal).trim() || mimeTypeFinal,
+    percepcionIIBB: percepcionIIBBNum,
+    percepcionIVA: percepcionIVANum,
+    jurisdiccionIIBB: jurisdiccionIIBBFinal,
+    retencionesDetectadas: retencionesDetectadasFinal,
+    ...(estadoPagoNorm ? { estadoPago: estadoPagoNorm } : {}),
+    ...(montoCanceladoNorm !== undefined ? { montoCancelado: montoCanceladoNorm } : {})
+  };
+
+  const extraRoot = {
+    percepcionIIBB: percepcionIIBBNum,
+    percepcionIVA: percepcionIVANum,
+    jurisdiccionIIBB: jurisdiccionIIBBFinal,
+    ...(estadoPagoNorm ? { estadoPago: estadoPagoNorm } : {}),
+    ...(montoCanceladoNorm !== undefined ? { montoCancelado: montoCanceladoNorm } : {})
+  };
+
+  const fastUrl = obtenerFastUploadUrl();
+  const timeoutMs = Number(fastUploadTimeoutMs) > 0 ? Number(fastUploadTimeoutMs) : FAST_UPLOAD_TIMEOUT_MS;
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+
+  const fastBody = {
+    action: 'uploadReceipt',
+    cuit: cuitLimpio,
+    pin: pinLimpio,
+    ...payloadEnvio,
+    payload: payloadEnvio
+  };
+
+  let motivoFallback = '';
+
+  try {
+    const res = await fetch(fastUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json'
+      },
+      signal: controller.signal,
+      body: JSON.stringify(fastBody)
+    });
+
+    const rawText =
+      typeof res.text === 'function'
+        ? await res.text()
+        : JSON.stringify(typeof res.json === 'function' ? await res.json() : {});
+
+    let json = null;
+    try {
+      json = rawText ? JSON.parse(rawText) : null;
+    } catch {
+      json = null;
     }
+
+    if (json && typeof json === 'object') {
+      const suspFast = detectarSuspensionAcceso(json, json?.cliente || null);
+      if (suspFast) {
+        const suspErr = new Error(suspFast.titulo);
+        suspErr.code = 'CLIENTE_SUSPENDIDO';
+        suspErr.suspension = suspFast;
+        throw suspErr;
+      }
+
+      const codeUp = String(json.errorCode || json.codigo || json.code || '').trim().toUpperCase();
+      if (codeUp === 'LIMITE_PLAN_ALCANZADO') {
+        const limitErr = new Error(
+          json.mensaje || json.error || 'Alcanzaste el límite mensual de carga de gastos de tu plan.'
+        );
+        limitErr.code = 'LIMITE_PLAN_ALCANZADO';
+        limitErr.errorCode = 'LIMITE_PLAN_ALCANZADO';
+        limitErr.recurso = json.recurso || '';
+        limitErr.planActual = json.planActual || '';
+        limitErr.limite = json.limite ?? null;
+        limitErr.mensaje = json.mensaje || json.error || '';
+        throw limitErr;
+      }
+    }
+
+    if (res.ok && json && json.ok === true) {
+      return {
+        ...json,
+        ok: true,
+        fastUpload: true
+      };
+    }
+
+    motivoFallback = !res.ok
+      ? `HTTP ${res.status}`
+      : json && typeof json === 'object'
+        ? String(json.error || json.mensaje || 'Respuesta ok !== true')
+        : 'Respuesta no JSON del endpoint rápido';
+  } catch (errFast) {
+    if (errFast?.code === 'CLIENTE_SUSPENDIDO' || errFast?.errorCode === 'LIMITE_PLAN_ALCANZADO') {
+      throw errFast;
+    }
+    motivoFallback =
+      errFast?.name === 'AbortError'
+        ? `Timeout superado (${timeoutMs} ms)`
+        : errFast?.message || 'Error de red';
+  } finally {
+    clearTimeout(timeoutId);
+  }
+
+  console.warn('[uploadReceipt] Falló endpoint rápido, ejecutando fallback a Bot 1 PROD:', motivoFallback);
+  const fallbackRes = await postAppsScript(
+    'uploadReceipt',
+    cuitLimpio,
+    pinLimpio,
+    payloadEnvio,
+    extraRoot
   );
+  return {
+    ...fallbackRes,
+    fallbackAppsScript: true
+  };
 }
 
 /**

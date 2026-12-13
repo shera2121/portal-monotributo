@@ -5,7 +5,7 @@ import {
   normalizarFechaOcr,
   normalizarRespuestaOcr
 } from '../src/utils/ocrMapper.js';
-import { analyzeReceipt, uploadReceipt } from '../src/services/api.js';
+import { analyzeReceipt, obtenerFastUploadUrl, uploadReceipt } from '../src/services/api.js';
 import {
   desactivarSesionDemoSessionStorage,
   simularLecturaOcrDemo
@@ -308,6 +308,226 @@ test('normalizarRespuestaOcr, Modo Demo y uploadReceipt manejan percepcionIIBB, 
     assert.equal(bodyUpload.payload.percepcionIVA, 1850.5);
     assert.equal(bodyUpload.payload.jurisdiccionIIBB, '917 - Salta');
     assert.equal(bodyUpload.payload.retencionesDetectadas.length, 1);
+  } finally {
+    desactivarSesionDemoSessionStorage();
+    globalThis.window = prevWindow;
+    globalThis.fetch = prevFetch;
+  }
+});
+
+test('uploadReceipt prioriza VITE_FAST_UPLOAD_URL, limpia Base64 y hace fallback automático a Bot 1 PROD', async () => {
+  const prevWindow = globalThis.window;
+  const prevFetch = globalThis.fetch;
+
+  const store = new Map();
+  globalThis.window = {
+    sessionStorage: {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k)
+    },
+    localStorage: {
+      getItem: () => null,
+      setItem: () => {},
+      removeItem: () => {}
+    }
+  };
+
+  try {
+    desactivarSesionDemoSessionStorage();
+
+    // 1. URL por defecto de VITE_FAST_UPLOAD_URL
+    assert.equal(
+      obtenerFastUploadUrl(),
+      'https://centro-contro-lgr.vercel.app/api/portal/upload-receipt'
+    );
+
+    // 2. Éxito en endpoint rápido: hace 1 sola llamada y devuelve fastUpload: true
+    const llamadasExito = [];
+    globalThis.fetch = async (url, opts) => {
+      llamadasExito.push({ url, body: JSON.parse(opts.body) });
+      return {
+        ok: true,
+        text: async () =>
+          JSON.stringify({
+            ok: true,
+            mensaje: 'Comprobante guardado en modo rápido'
+          })
+      };
+    };
+
+    const resFast = await uploadReceipt({
+      cuit: '27-30111222-3',
+      pin: '7788',
+      payload: {
+        clasificacion: 'Gasto operativo',
+        tipoComprobante: 'Factura A',
+        fecha: '2026-12-12',
+        importe: 45000,
+        proveedor: 'PROVEEDOR RAPIDO S.A.',
+        cuitEmisor: '30-70999888-1',
+        numeroComprobante: '0001-00001234',
+        cae: '76501234567890',
+        netoGravado: 37190.08,
+        iva21: 7809.92,
+        percepcionIIBB: 1120,
+        percepcionIVA: 450,
+        jurisdiccionIIBB: '917 - Salta',
+        retencionesDetectadas: [{ tipo: 'SIRCREB', importe: 300, jurisdiccion: '917 - Salta' }],
+        archivoBase64: 'data:image/jpeg;base64,QUJDREVGRw==\n',
+        archivoPreview: 'data:image/jpeg;base64,QUJDREVGRw==',
+        archivoTipo: 'image/jpeg',
+        archivoNombre: 'ticket.jpg'
+      }
+    });
+
+    assert.equal(llamadasExito.length, 1);
+    assert.equal(
+      llamadasExito[0].url,
+      'https://centro-contro-lgr.vercel.app/api/portal/upload-receipt'
+    );
+    assert.equal(llamadasExito[0].body.cuit, '27301112223');
+    assert.equal(llamadasExito[0].body.pin, '7788');
+    assert.equal(llamadasExito[0].body.percepcionIIBB, 1120);
+    assert.equal(llamadasExito[0].body.percepcionIVA, 450);
+    assert.equal(llamadasExito[0].body.jurisdiccionIIBB, '917 - Salta');
+    assert.equal(llamadasExito[0].body.retencionesDetectadas.length, 1);
+    assert.equal(llamadasExito[0].body.archivoBase64, 'QUJDREVGRw==');
+    assert.equal(llamadasExito[0].body.archivoPreview, undefined);
+    assert.equal(resFast.ok, true);
+    assert.equal(resFast.fastUpload, true);
+
+    // 3. Fallback automático ante error de red en el endpoint rápido
+    const llamadasRed = [];
+    globalThis.fetch = async (url, opts) => {
+      llamadasRed.push({ url, body: JSON.parse(opts.body) });
+      if (url.includes('/api/portal/upload-receipt')) {
+        throw new Error('Failed to fetch');
+      }
+      return {
+        ok: true,
+        text: async () => JSON.stringify({ ok: true, mensaje: 'Guardado vía Bot 1 PROD' })
+      };
+    };
+
+    const resRed = await uploadReceipt({
+      cuit: '27301112223',
+      pin: '7788',
+      payload: {
+        clasificacion: 'Gasto operativo',
+        importe: 12000,
+        archivoBase64: 'QUJD'
+      }
+    });
+
+    assert.equal(llamadasRed.length, 2);
+    assert.ok(llamadasRed[1].url.startsWith('https://script.google.com/'));
+    assert.equal(llamadasRed[1].body.action, 'uploadReceipt');
+    assert.equal(resRed.ok, true);
+    assert.equal(resRed.fallbackAppsScript, true);
+
+    // 4. Fallback automático ante timeout del endpoint rápido
+    const llamadasTimeout = [];
+    globalThis.fetch = async (url, opts) => {
+      llamadasTimeout.push(url);
+      if (url.includes('/api/portal/upload-receipt')) {
+        return new Promise((_resolve, reject) => {
+          opts.signal.addEventListener('abort', () => {
+            const err = new Error('Aborted');
+            err.name = 'AbortError';
+            reject(err);
+          });
+        });
+      }
+      return {
+        ok: true,
+        text: async () => JSON.stringify({ ok: true, mensaje: 'Guardado tras timeout' })
+      };
+    };
+
+    const resTimeout = await uploadReceipt({
+      cuit: '27301112223',
+      pin: '7788',
+      fastUploadTimeoutMs: 40,
+      payload: {
+        clasificacion: 'Gasto operativo',
+        importe: 8500,
+        archivoBase64: 'QUJD'
+      }
+    });
+
+    assert.equal(llamadasTimeout.length, 2);
+    assert.ok(llamadasTimeout[1].startsWith('https://script.google.com/'));
+    assert.equal(resTimeout.ok, true);
+    assert.equal(resTimeout.fallbackAppsScript, true);
+
+    // 5. Fallback automático ante HTTP 500 o { ok: false } en el endpoint rápido
+    const llamadasHttpErr = [];
+    globalThis.fetch = async (url) => {
+      llamadasHttpErr.push(url);
+      if (url.includes('/api/portal/upload-receipt')) {
+        return {
+          ok: false,
+          status: 500,
+          text: async () => JSON.stringify({ ok: false, error: 'Error interno' })
+        };
+      }
+      return {
+        ok: true,
+        text: async () => JSON.stringify({ ok: true, mensaje: 'Guardado tras HTTP 500' })
+      };
+    };
+
+    const resHttp500 = await uploadReceipt({
+      cuit: '27301112223',
+      pin: '7788',
+      payload: { clasificacion: 'Gasto operativo', importe: 5000, archivoBase64: 'QUJD' }
+    });
+    assert.equal(llamadasHttpErr.length, 2);
+    assert.equal(resHttp500.fallbackAppsScript, true);
+
+    const llamadasOkFalse = [];
+    globalThis.fetch = async (url) => {
+      llamadasOkFalse.push(url);
+      if (url.includes('/api/portal/upload-receipt')) {
+        return {
+          ok: true,
+          text: async () => JSON.stringify({ ok: false, error: 'Servicio ocupado' })
+        };
+      }
+      return {
+        ok: true,
+        text: async () => JSON.stringify({ ok: true, mensaje: 'Guardado tras ok:false' })
+      };
+    };
+
+    const resOkFalse = await uploadReceipt({
+      cuit: '27301112223',
+      pin: '7788',
+      payload: { clasificacion: 'Gasto operativo', importe: 5000, archivoBase64: 'QUJD' }
+    });
+    assert.equal(llamadasOkFalse.length, 2);
+    assert.equal(resOkFalse.fallbackAppsScript, true);
+
+    // 6. Modo Demo (isDemo: true) no ejecuta ningún fetch
+    let fetchEnDemo = 0;
+    globalThis.fetch = async () => {
+      fetchEnDemo += 1;
+      throw new Error('No debe llamar fetch en Modo Demo');
+    };
+    const resDemo = await uploadReceipt({
+      cuit: '20000000000',
+      pin: '0000',
+      isDemo: true,
+      payload: {
+        clasificacion: 'Gasto operativo',
+        importe: 3000,
+        archivoBase64: 'QUJD'
+      }
+    });
+    assert.equal(fetchEnDemo, 0);
+    assert.equal(resDemo.ok, true);
+    assert.equal(resDemo.demo, true);
   } finally {
     desactivarSesionDemoSessionStorage();
     globalThis.window = prevWindow;

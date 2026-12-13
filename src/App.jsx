@@ -932,9 +932,17 @@ function ClientPortalApp() {
 
   const handleSubirComprobante = async (payload) => {
     try {
-      const res = await uploadReceipt({ cuit: sesion.cuit, pin: sesion.pin, payload });
+      const res = await uploadReceipt({
+        cuit: sesion.cuit,
+        pin: sesion.pin,
+        payload,
+        isDemo: esSesionDemo
+      });
       if (res?.portalData) {
         actualizarPortalDataPreservandoConsentimiento(res.portalData);
+      } else if (res?.fastUpload) {
+        // Confirmación inmediata al usuario sin bloquear con una recarga completa previa
+        void cargarDatosCliente(sesion, { silencioso: true }).catch(() => {});
       } else {
         await cargarDatosCliente(sesion, { silencioso: true });
       }

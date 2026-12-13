@@ -43,6 +43,15 @@ export const PUENTE_ARCA_URL = String(
 ).replace(/\/+$/, '');
 
 /**
+ * 2C. URL DE SUBIDA RÁPIDA DE COMPROBANTES (Centro de Control Vercel)
+ */
+export const DEFAULT_FAST_UPLOAD_URL =
+  'https://centro-contro-lgr.vercel.app/api/portal/upload-receipt';
+export const FAST_UPLOAD_URL = String(
+  metaEnv.VITE_FAST_UPLOAD_URL || DEFAULT_FAST_UPLOAD_URL
+).trim();
+
+/**
  * 3. MODO DE FACTURACIÓN DIRECTA CON ARCA (SEGURIDAD)
  * MANTENER EN false: Por seguridad contable, todas las solicitudes de
  * Facturas C y Notas de Crédito C ingresan con estado "Solicitada"
