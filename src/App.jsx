@@ -204,6 +204,7 @@ function ClientPortalApp() {
   const [suspensionInfo, setSuspensionInfo] = useState(null);
   const [planBloqueadoInfo, setPlanBloqueadoInfo] = useState(null);
   const [notificacion, setNotificacion] = useState(null);
+  const [ultimoEnvioTelemetria, setUltimoEnvioTelemetria] = useState('');
   const peticionPortalEnCursoRef = useRef(null);
   const peticionCuitEnCursoRef = useRef('');
   const sesionEpochRef = useRef(0);
@@ -262,9 +263,9 @@ function ClientPortalApp() {
     }
   };
 
-  const mostrarToast = (mensaje, tipo = 'exito', accion = null) => {
+  const mostrarToast = (mensaje, tipo = 'exito', accion = null, duracionCustomMs = null) => {
     setNotificacion({ mensaje, tipo, accion });
-    const duracion = accion ? 9000 : 4000;
+    const duracion = Number(duracionCustomMs) > 0 ? Number(duracionCustomMs) : accion ? 9000 : 4000;
     setTimeout(() => {
       setNotificacion((actual) => (actual?.mensaje === mensaje ? null : actual));
     }, duracion);
@@ -931,20 +932,20 @@ function ClientPortalApp() {
   };
 
   const handleSubirComprobante = async (payload) => {
+    const { _ocrTelemetria = null, ...payloadLimpio } = payload || {};
+    const tUploadInicio = Date.now();
     try {
       const res = await uploadReceipt({
         cuit: sesion.cuit,
         pin: sesion.pin,
-        payload,
+        payload: payloadLimpio,
         isDemo: esSesionDemo
       });
       if (res?.portalData) {
         actualizarPortalDataPreservandoConsentimiento(res.portalData);
-      } else if (res?.fastUpload) {
+      } else if (!esSesionDemo) {
         // Confirmación inmediata al usuario sin bloquear con una recarga completa previa
         void cargarDatosCliente(sesion, { silencioso: true }).catch(() => {});
-      } else {
-        await cargarDatosCliente(sesion, { silencioso: true });
       }
       const filasRetPerc = Number(
         res?.filasRetPercSircreb ??
@@ -963,26 +964,50 @@ function ClientPortalApp() {
             ? ' Se registraron percepciones/retenciones en 3_Ret_Perc_SIRCREB.'
             : '';
 
-      const sufijoViaRegistro = res?.fastUpload
-        ? ' (⚡ Registro rápido)'
-        : res?.fallbackAppsScript
-          ? ' (Respaldo Apps Script)'
-          : '';
+      const ocrSeg =
+        _ocrTelemetria?.duracionMs != null
+          ? `${(Number(_ocrTelemetria.duracionMs) / 1000).toFixed(1)}s ${_ocrTelemetria.via || 'OCR'}${
+              _ocrTelemetria.fallbackReason ? ` (${_ocrTelemetria.fallbackReason})` : ''
+            }`
+          : 'Manual';
+      const uploadMs =
+        Number(res?.uploadDuracionMs) > 0
+          ? Number(res.uploadDuracionMs)
+          : Math.max(0, Date.now() - tUploadInicio);
+      const viaGuardado =
+        res?.viaGuardado ||
+        (res?.fastUpload ? '⚡ Registro rápido' : res?.fallbackAppsScript ? 'Respaldo Apps Script' : 'Portal');
+      const motivoFallbackUpload = String(res?.fastUploadFallbackReason || '').trim();
+      const guardadoSeg = `${(uploadMs / 1000).toFixed(1)}s ${viaGuardado}${
+        motivoFallbackUpload ? ` (${motivoFallbackUpload})` : ''
+      }`;
+      const resumenTelemetria = `OCR: ${ocrSeg} · Guardado: ${guardadoSeg}`;
+      if (!esSesionDemo) {
+        setUltimoEnvioTelemetria(resumenTelemetria);
+      }
+
+      const sufijoViaRegistro = res?.fastUpload || res?.fallbackAppsScript ? ` · ${resumenTelemetria}` : '';
 
       if (esSesionDemo) {
         mostrarToast(DEMO_SIMULATED_ACTION_MESSAGE);
         if (!res?.resumenConciliacion) setTabActiva('historial');
       } else if (res?.resumenConciliacion) {
         mostrarToast(
-          `${res.mensaje || 'Extracto procesado y conciliado con éxito.'}${sufijoRetPerc}${sufijoViaRegistro}`
+          `${res.mensaje || 'Extracto procesado y conciliado con éxito.'}${sufijoRetPerc}${sufijoViaRegistro}`,
+          'exito',
+          null,
+          7500
         );
       } else {
         mostrarToast(
-          `${res?.mensaje || 'Comprobante enviado al estudio. Quedó “En revisión”.'}${sufijoRetPerc}${sufijoViaRegistro}`
+          `${res?.mensaje || 'Comprobante enviado al estudio. Quedó “En revisión”.'}${sufijoRetPerc}${sufijoViaRegistro}`,
+          'exito',
+          null,
+          7500
         );
         setTabActiva('historial');
       }
-      if (payload?.estadoPago && payload.estadoPago !== 'Pagado') {
+      if (payloadLimpio?.estadoPago && payloadLimpio.estadoPago !== 'Pagado') {
         obtenerPendientesCliente({ cuit: sesion.cuit, pin: sesion.pin })
           .then((p) => Array.isArray(p?.pendientes) && setCantidadPendientes(p.pendientes.length))
           .catch(() => {});
@@ -1265,6 +1290,20 @@ function ClientPortalApp() {
                 </div>
               )}
 
+            {ultimoEnvioTelemetria && (
+              <div className="mb-3 px-3 py-2 rounded-2xl bg-slate-100 border border-slate-200 text-[11px] font-semibold text-slate-700 flex items-center justify-between gap-2">
+                <span className="truncate">{ultimoEnvioTelemetria}</span>
+                <button
+                  type="button"
+                  onClick={() => setUltimoEnvioTelemetria('')}
+                  aria-label="Ocultar detalle de último envío"
+                  className="p-0.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200 transition shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
             <ErrorBoundary resetKey={`${clienteActual.CUIT}-${tabActiva}`}>
             {tabActiva === 'inicio' && (
               <InicioTab
@@ -1468,6 +1507,8 @@ function ClientPortalApp() {
                   <MessageCircle className="w-3.5 h-3.5" />
                   <span>Consultar al Estudio</span>
                 </a>
+
+                <span className="font-mono text-[10px] text-slate-400">v2.2-fast</span>
               </div>
 
               {biometriaDisponible &&

@@ -1176,6 +1176,7 @@ export async function analyzeReceipt({
 
   const cuitLimpio = cleanCUIT(cuit);
   const pinLimpio = String(pin || '').trim();
+  const t0 = Date.now();
 
   // Limpiar prefijo data:...;base64, y saltos de línea del Base64 antes de enviar
   const base64Limpio = String(payload?.archivoBase64 || payload?.base64 || '')
@@ -1263,16 +1264,21 @@ export async function analyzeReceipt({
     }
 
     if (resFast.ok && jsonFast && typeof jsonFast === 'object' && jsonFast.ok === true) {
+      const ocrDuracionMs = Math.max(0, Date.now() - t0);
       return {
         ...jsonFast,
         ok: true,
         fastAnalyze: true,
+        viaOcr: 'Vercel',
+        ocrDuracionMs,
+        fastAnalyzeFallbackReason: '',
         datosNormalizados: normalizarRespuestaOcr(jsonFast)
       };
     }
 
+    const codeSuffixFast = jsonFast?.errorCode ? ` ${String(jsonFast.errorCode).trim()}` : '';
     motivoFallback = !resFast.ok
-      ? `HTTP ${resFast.status}`
+      ? `HTTP ${resFast.status}${codeSuffixFast}`
       : jsonFast && typeof jsonFast === 'object'
         ? String(jsonFast.error || jsonFast.mensaje || 'Respuesta ok !== true')
         : 'Respuesta no JSON del endpoint rápido';
@@ -1308,11 +1314,16 @@ export async function analyzeReceipt({
       { timeoutMs, signal }
     );
 
+    const ocrDuracionMs = Math.max(0, Date.now() - t0);
     if (res && res.ok === false) {
       const detalle = String(res.error || res.mensaje || res.detalle || '').trim();
       return {
         ...res,
         ok: false,
+        fallbackAppsScript: true,
+        viaOcr: 'Apps Script',
+        ocrDuracionMs,
+        fastAnalyzeFallbackReason: motivoFallback,
         error: detalle || 'El servidor no pudo leer el comprobante.'
       };
     }
@@ -1321,6 +1332,9 @@ export async function analyzeReceipt({
       ...res,
       ok: res?.ok !== false,
       fallbackAppsScript: true,
+      viaOcr: 'Apps Script',
+      ocrDuracionMs,
+      fastAnalyzeFallbackReason: motivoFallback,
       datosNormalizados: normalizarRespuestaOcr(res)
     };
   } catch (err) {
@@ -1481,6 +1495,7 @@ export async function uploadReceipt({
     ...(montoCanceladoNorm !== undefined ? { montoCancelado: montoCanceladoNorm } : {})
   };
 
+  const t0 = Date.now();
   const fastUrl = obtenerFastUploadUrl();
   const timeoutMs = Number(fastUploadTimeoutMs) > 0 ? Number(fastUploadTimeoutMs) : FAST_UPLOAD_TIMEOUT_MS;
   const controller = new AbortController();
@@ -1543,15 +1558,20 @@ export async function uploadReceipt({
     }
 
     if (res.ok && json && json.ok === true) {
+      const uploadDuracionMs = Math.max(0, Date.now() - t0);
       return {
         ...json,
         ok: true,
-        fastUpload: true
+        fastUpload: true,
+        viaGuardado: '⚡ Registro rápido',
+        uploadDuracionMs,
+        fastUploadFallbackReason: ''
       };
     }
 
+    const codeSuffixUpload = json?.errorCode ? ` ${String(json.errorCode).trim()}` : '';
     motivoFallback = !res.ok
-      ? `HTTP ${res.status}`
+      ? `HTTP ${res.status}${codeSuffixUpload}`
       : json && typeof json === 'object'
         ? String(json.error || json.mensaje || 'Respuesta ok !== true')
         : 'Respuesta no JSON del endpoint rápido';
@@ -1575,9 +1595,13 @@ export async function uploadReceipt({
     payloadEnvio,
     extraRoot
   );
+  const uploadDuracionMs = Math.max(0, Date.now() - t0);
   return {
     ...fallbackRes,
-    fallbackAppsScript: true
+    fallbackAppsScript: true,
+    viaGuardado: 'Respaldo Apps Script',
+    uploadDuracionMs,
+    fastUploadFallbackReason: motivoFallback
   };
 }
 

@@ -103,6 +103,7 @@ export default function CargarComprobanteTab({
   const [datosFiscalesPrecargadosIA, setDatosFiscalesPrecargadosIA] = useState(false);
   const [avisoIA, setAvisoIA] = useState('');
   const [errorIA, setErrorIA] = useState('');
+  const [ocrTelemetria, setOcrTelemetria] = useState(null);
   const [errorForm, setErrorForm] = useState('');
   const [avisoVoz, setAvisoVoz] = useState('');
   const [enviando, setEnviando] = useState(false);
@@ -216,6 +217,7 @@ export default function CargarComprobanteTab({
     setAnalizandoIA(false);
     setAvisoIA('');
     setErrorIA('');
+    setOcrTelemetria(null);
     setErrorForm('');
     setAvisoVoz('');
     setAlertaDuplicadoModal(null);
@@ -380,6 +382,8 @@ export default function CargarComprobanteTab({
       setAnalizandoIA(true);
       setAvisoIA('');
       setErrorIA('');
+      setOcrTelemetria(null);
+      const tOcrInicio = Date.now();
 
       try {
         const res = await Promise.race([
@@ -396,6 +400,19 @@ export default function CargarComprobanteTab({
         ]);
 
         if (requestId !== ocrRequestIdRef.current) return;
+
+        const duracionOcrMs =
+          Number(res?.ocrDuracionMs) > 0
+            ? Number(res.ocrDuracionMs)
+            : Math.max(0, Date.now() - tOcrInicio);
+        setOcrTelemetria({
+          via:
+            res?.viaOcr ||
+            (res?.fastAnalyze ? 'Vercel' : res?.fallbackAppsScript ? 'Apps Script' : res?.demo ? 'Demo' : 'OCR'),
+          duracionMs: duracionOcrMs,
+          fallbackReason: String(res?.fastAnalyzeFallbackReason || '').trim(),
+          modeloUsado: String(res?.modeloUsado || '').trim()
+        });
 
         if (res?.ok === false) {
           const detalleError = String(res?.error || res?.mensaje || res?.detalle || '').trim();
@@ -607,7 +624,8 @@ export default function CargarComprobanteTab({
         archivoTamanoComprimido: archivo?.tamanoFinal || 0,
         archivoBase64: archivo?.base64 || '',
         archivoPreview: archivo?.previewUrl || '',
-        confirmadoDistinto: fueConfirmadoDistinto
+        confirmadoDistinto: fueConfirmadoDistinto,
+        _ocrTelemetria: ocrTelemetria
       });
 
       if (res?.errorCode === 'LIMITE_PLAN_ALCANZADO') {
@@ -1046,6 +1064,7 @@ export default function CargarComprobanteTab({
                       setArchivo(null);
                       setAvisoIA('');
                       setErrorIA('');
+                      setOcrTelemetria(null);
                       setDatosFiscalesPrecargadosIA(false);
                       setConfirmadoDistinto(false);
                     }}
@@ -1110,6 +1129,20 @@ export default function CargarComprobanteTab({
                     <Sparkles className="w-3 h-3 text-ladrillo" />
                     <span>Re-leer con IA</span>
                   </button>
+                )}
+              </div>
+            )}
+
+            {!analizandoIA && ocrTelemetria && (
+              <div className="px-3 py-1.5 rounded-xl bg-slate-100 border border-slate-200 text-[11px] font-semibold text-slate-700 flex flex-wrap items-center justify-between gap-1.5">
+                <span>
+                  OCR: {(ocrTelemetria.duracionMs / 1000).toFixed(1)}s {ocrTelemetria.via}
+                  {ocrTelemetria.modeloUsado ? ` (${ocrTelemetria.modeloUsado})` : ''}
+                </span>
+                {ocrTelemetria.fallbackReason && (
+                  <span className="text-amber-700 font-bold">
+                    Fallback: {ocrTelemetria.fallbackReason}
+                  </span>
                 )}
               </div>
             )}

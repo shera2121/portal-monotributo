@@ -66,6 +66,9 @@ export default defineConfig({
         }
       },
       workbox: {
+        skipWaiting: true,
+        clientsClaim: true,
+        cleanupOutdatedCaches: true,
         importScripts: ['/push-sw.js'],
         navigateFallbackDenylist: [/^\/api\//, /^\/share-target/],
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
