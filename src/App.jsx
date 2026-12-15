@@ -62,6 +62,12 @@ import {
   leerUnidadesCliente
 } from './utils/unidadesExplotacion.js';
 import {
+  deshacerPagoCuotaMes,
+  guardarPrestamosCliente,
+  leerPrestamosCliente,
+  registrarPagoCuotaPrestamo
+} from './utils/evaluadorPrestamo.js';
+import {
   eliminarStorageSeguro,
   guardarJsonSeguro,
   leerJsonSeguro
@@ -224,6 +230,7 @@ function ClientPortalApp() {
   const [unidades, setUnidades] = useState([]);
   const [unidadActivaId, setUnidadActivaId] = useState('');
   const [movimientosCuaderno, setMovimientosCuaderno] = useState([]);
+  const [prestamosActivos, setPrestamosActivos] = useState([]);
   const alertaRadarEnviadaRef = useRef('');
   const [cantidadPendientes, setCantidadPendientes] = useState(0);
   const [totalACobrarBackend, setTotalACobrarBackend] = useState(null);
@@ -791,12 +798,13 @@ function ClientPortalApp() {
     }
   };
 
-  // Sincronizar unidades de explotación y movimientos del Cuaderno de Caja Rápida
+  // Sincronizar unidades de explotación, movimientos del Cuaderno y préstamos del cliente
   useEffect(() => {
     if (!clienteActual) {
       setUnidades([]);
       setUnidadActivaId('');
       setMovimientosCuaderno([]);
+      setPrestamosActivos([]);
       return;
     }
     const listaU = leerUnidadesCliente(clienteActual, { isDemo: esSesionDemo });
@@ -808,6 +816,9 @@ function ClientPortalApp() {
     );
     setMovimientosCuaderno(
       leerMovimientosCuaderno(clienteActual.CUIT, { isDemo: esSesionDemo })
+    );
+    setPrestamosActivos(
+      leerPrestamosCliente(clienteActual.CUIT, { isDemo: esSesionDemo })
     );
   }, [clienteActual, esSesionDemo]);
 
@@ -1116,6 +1127,61 @@ function ClientPortalApp() {
       payload: alertaPayload,
       isDemo: esSesionDemo
     }).catch(() => {});
+  };
+
+  const handleAgregarPrestamo = (nuevoPrestamo) => {
+    if (!clienteActual || !nuevoPrestamo) return;
+    const actualizados = [nuevoPrestamo, ...prestamosActivos];
+    guardarPrestamosCliente(clienteActual.CUIT, actualizados, { isDemo: esSesionDemo });
+    setPrestamosActivos(actualizados);
+    mostrarToast(
+      nuevoPrestamo.registrarIngresoEnCaja
+        ? `Préstamo "${nuevoPrestamo.nombre}" guardado y sumado a ${
+            nuevoPrestamo.medioIngreso === 'EFECTIVO' ? 'Efectivo en caja' : 'Banco / Billetera'
+          }.`
+        : `Préstamo "${nuevoPrestamo.nombre}" guardado en tu seguimiento.`
+    );
+  };
+
+  const handleRegistrarPagoCuota = (prestamoId, datosPago) => {
+    if (!clienteActual) return;
+    let errorPago = '';
+    const actualizados = prestamosActivos.map((p) => {
+      if (p.id !== prestamoId) return p;
+      const res = registrarPagoCuotaPrestamo(p, datosPago);
+      if (!res.ok) {
+        errorPago = res.error || 'No se pudo registrar el pago.';
+        return p;
+      }
+      return res.prestamo;
+    });
+    if (errorPago) {
+      mostrarToast(errorPago, 'error');
+      return;
+    }
+    guardarPrestamosCliente(clienteActual.CUIT, actualizados, { isDemo: esSesionDemo });
+    setPrestamosActivos(actualizados);
+    mostrarToast('Cuota registrada y descontada de tu saldo.');
+  };
+
+  const handleDeshacerPagoCuota = (prestamoId, mesKey) => {
+    if (!clienteActual) return;
+    const actualizados = prestamosActivos.map((p) => {
+      if (p.id !== prestamoId) return p;
+      const res = deshacerPagoCuotaMes(p, mesKey);
+      return res.ok ? res.prestamo : p;
+    });
+    guardarPrestamosCliente(clienteActual.CUIT, actualizados, { isDemo: esSesionDemo });
+    setPrestamosActivos(actualizados);
+    mostrarToast('Pago de cuota revertido.');
+  };
+
+  const handleEliminarPrestamo = (prestamoId) => {
+    if (!clienteActual) return;
+    const actualizados = prestamosActivos.filter((p) => p.id !== prestamoId);
+    guardarPrestamosCliente(clienteActual.CUIT, actualizados, { isDemo: esSesionDemo });
+    setPrestamosActivos(actualizados);
+    mostrarToast('Préstamo eliminado del seguimiento.');
   };
 
   const actualizarPortalDataPreservandoConsentimiento = (nuevoPortalData) => {
@@ -1649,9 +1715,15 @@ function ClientPortalApp() {
                 ventas={portalData?.ventas || []}
                 comprasGastos={portalData?.comprasGastos || []}
                 movimientosCuaderno={movimientosCuaderno}
+                prestamosActivos={prestamosActivos}
                 pendientesACobrarBackend={totalACobrarBackend}
                 alertasAccionables={alertasAccionables}
                 novedades={portalData?.novedades || []}
+                onAgregarPrestamo={handleAgregarPrestamo}
+                onRegistrarPagoCuota={handleRegistrarPagoCuota}
+                onDeshacerPagoCuota={handleDeshacerPagoCuota}
+                onEliminarPrestamo={handleEliminarPrestamo}
+                onToast={mostrarToast}
                 onIrAVentas={() => {
                   setVentasSubTabExterna('');
                   setTabActiva('ventas');

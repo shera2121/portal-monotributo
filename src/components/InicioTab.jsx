@@ -1,9 +1,10 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
   Banknote,
   BellRing,
+  Calculator,
   ChevronRight,
   Clock,
   Landmark,
@@ -17,6 +18,7 @@ import {
 } from 'lucide-react';
 import { formatARS } from '../utils/fiscalCalculations.js';
 import { calcularResumenFinancieroInicio } from '../utils/resumenFinancieroInicio.js';
+import EvaluadorPrestamoModal from './EvaluadorPrestamoModal.jsx';
 import InstallPwaBanner from './InstallPwaBanner.jsx';
 import NovedadesBanner from './NovedadesBanner.jsx';
 
@@ -30,16 +32,24 @@ export default function InicioTab({
   ventas = [],
   comprasGastos = [],
   movimientosCuaderno = [],
+  prestamosActivos = [],
   pendientesACobrarBackend = null,
   alertasAccionables = [],
   novedades = [],
+  onAgregarPrestamo,
+  onRegistrarPagoCuota,
+  onDeshacerPagoCuota,
+  onEliminarPrestamo,
   onIrAVentas,
   onIrAGastos,
   onIrAMisGastos,
   onIrACobros,
   onIrAMiMonotributo,
-  onEjecutarAccionAlerta
+  onEjecutarAccionAlerta,
+  onToast
 }) {
+  const [modalPrestamosAbierto, setModalPrestamosAbierto] = useState(false);
+  const [solapaPrestamosInicial, setSolapaPrestamosInicial] = useState('evaluar');
   const planActivo = planInfo || cliente?.planInfo || null;
   const tieneIaGastos = Boolean(esSesionDemo) || planActivo?.features?.lecturaIaGastos !== false;
   const porcentajeConsumido = Math.max(
@@ -82,10 +92,19 @@ export default function InicioTab({
         ventas,
         comprasGastos,
         movimientosCuaderno,
+        prestamosActivos,
         pendientesACobrarBackend,
         hasComercio
       }),
-    [cliente, ventas, comprasGastos, movimientosCuaderno, pendientesACobrarBackend, hasComercio]
+    [
+      cliente,
+      ventas,
+      comprasGastos,
+      movimientosCuaderno,
+      prestamosActivos,
+      pendientesACobrarBackend,
+      hasComercio
+    ]
   );
 
   const iconoAlerta = (tipo) => {
@@ -179,15 +198,15 @@ export default function InicioTab({
         </button>
       </section>
 
-      {/* 3. TABLERO FINANCIERO MENSUAL: TU PLATA ESTE MES */}
+      {/* 3. TABLERO FINANCIERO MENSUAL: TU PLATA · [MES ACTUAL] */}
       <section
         aria-label="Tu plata este mes"
         className="bg-white rounded-3xl shadow-sm border border-slate-200/90 p-4 sm:p-5 space-y-4"
       >
-        <div className="flex items-start justify-between gap-2">
+        <div className="flex items-start justify-between gap-2 flex-wrap">
           <div>
             <h2 className="text-base sm:text-lg font-black text-petroleo leading-tight">
-              Tu plata este mes
+              Tu plata · {resumenFinanciero.nombreMes}
             </h2>
             <p className="text-[11px] text-slate-500 mt-0.5">
               Según los movimientos registrados este mes
@@ -199,6 +218,15 @@ export default function InicioTab({
             </span>
           )}
         </div>
+
+        {resumenFinanciero.ingresoPrestamosMes > 0 && (
+          <div className="inline-flex items-center gap-1.5 text-[11px] font-extrabold bg-hueso/85 text-petroleo border border-hueso-border px-3 py-1.5 rounded-2xl">
+            <Banknote className="w-3.5 h-3.5 text-ladrillo shrink-0" />
+            <span>
+              Ingreso préstamo: +{formatARS(resumenFinanciero.ingresoPrestamosMes)} · No suma a Monotributo
+            </span>
+          </div>
+        )}
 
         {/* Grilla 2x2 con los 4 indicadores clave */}
         <div className="grid grid-cols-2 gap-2.5">
@@ -294,28 +322,44 @@ export default function InicioTab({
                     }`}
                   />
                   <div className="min-w-0">
-                    <span className="text-slate-500 font-bold block">Gastos</span>
-                    <strong className="text-slate-900 font-black tabular-nums">
-                      {formatARS(resumenFinanciero.gastosMes)}
+                    <span className="text-slate-500 font-bold block leading-tight">
+                      {resumenFinanciero.pagosCuotasMes > 0
+                        ? 'Gastos y cuotas pagadas'
+                        : 'Gastos'}
+                    </span>
+                    <strong className="text-slate-900 font-black tabular-nums block">
+                      {formatARS(resumenFinanciero.gastosYCuotasPagadasMes)}
                     </strong>
+                    {resumenFinanciero.pagosCuotasMes > 0 && (
+                      <span className="text-[9px] text-slate-500 font-semibold block leading-tight">
+                        Incluye {formatARS(resumenFinanciero.pagosCuotasMes)} cuotas
+                      </span>
+                    )}
                   </div>
                 </div>
 
                 <div className="flex items-start gap-1.5 min-w-0">
                   <span className="w-2.5 h-2.5 rounded-full bg-petroleo shrink-0 mt-0.5" />
                   <div className="min-w-0">
-                    <span className="text-slate-500 font-bold block">Reserva + Colchón 15%</span>
-                    <strong className="text-petroleo font-black tabular-nums">
-                      {formatARS(resumenFinanciero.reservaYColchon)}
+                    <span className="text-slate-500 font-bold block leading-tight">
+                      Reserva + Colchón 15%
+                    </span>
+                    <strong className="text-petroleo font-black tabular-nums block">
+                      {formatARS(resumenFinanciero.totalReservaYColchon)}
                     </strong>
+                    {resumenFinanciero.reservaPrestamos > 0 && (
+                      <span className="text-[9px] text-slate-500 font-semibold block leading-tight">
+                        Incl. {formatARS(resumenFinanciero.reservaPrestamos)} préstamo
+                      </span>
+                    )}
                   </div>
                 </div>
 
                 <div className="flex items-start gap-1.5 min-w-0">
                   <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0 mt-0.5" />
                   <div className="min-w-0">
-                    <span className="text-slate-500 font-bold block">Disponible</span>
-                    <strong className="text-emerald-700 font-black tabular-nums">
+                    <span className="text-slate-500 font-bold block leading-tight">Disponible</span>
+                    <strong className="text-emerald-700 font-black tabular-nums block">
                       {formatARS(resumenFinanciero.limiteLibre)}
                     </strong>
                   </div>
@@ -379,6 +423,28 @@ export default function InicioTab({
             </button>
           )}
         </div>
+
+        {/* Acceso discreto al Evaluador de Préstamos y CFT / Mis Préstamos */}
+        <button
+          type="button"
+          onClick={() => {
+            setSolapaPrestamosInicial(resumenFinanciero.prestamosActivosCount > 0 ? 'mis' : 'evaluar');
+            setModalPrestamosAbierto(true);
+          }}
+          className="w-full py-2.5 px-3 rounded-2xl bg-[#F8FAFC] hover:bg-petroleo-50 border border-slate-200 text-petroleo font-extrabold text-xs flex items-center justify-between gap-2 transition"
+        >
+          <span className="inline-flex items-center gap-2 min-w-0">
+            <Calculator className="w-3.5 h-3.5 text-ladrillo shrink-0" />
+            <span className="text-left leading-snug">
+              {resumenFinanciero.prestamosActivosCount > 0
+                ? `Préstamos y cuotas (${resumenFinanciero.prestamosActivosCount} ${
+                    resumenFinanciero.prestamosActivosCount === 1 ? 'activo' : 'activos'
+                  }) · Evaluar o registrar pago`
+                : '¿Te ofrecieron un préstamo? Evaluá si te conviene'}
+            </span>
+          </span>
+          <ArrowRight className="w-3.5 h-3.5 text-ladrillo shrink-0" />
+        </button>
       </section>
 
       {/* 4. ALERTAS ACCIONABLES: PARA REVISAR HOY */}
@@ -435,6 +501,20 @@ export default function InicioTab({
 
       {/* 5. CARRUSEL AUTOMÁTICO INFO ARCA */}
       <NovedadesBanner novedades={novedades} />
+
+      <EvaluadorPrestamoModal
+        abierto={modalPrestamosAbierto}
+        solapaInicial={solapaPrestamosInicial}
+        cliente={cliente}
+        resumenFinanciero={resumenFinanciero}
+        prestamos={prestamosActivos}
+        onCerrar={() => setModalPrestamosAbierto(false)}
+        onAgregarPrestamo={onAgregarPrestamo}
+        onRegistrarPagoCuota={onRegistrarPagoCuota}
+        onDeshacerPagoCuota={onDeshacerPagoCuota}
+        onEliminarPrestamo={onEliminarPrestamo}
+        onToast={onToast}
+      />
     </div>
   );
 }

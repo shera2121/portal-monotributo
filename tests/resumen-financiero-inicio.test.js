@@ -11,6 +11,10 @@ import {
   PORCENTAJE_COLCHON_FINANCIERO,
   calcularResumenFinancieroInicio
 } from '../src/utils/resumenFinancieroInicio.js';
+import {
+  crearPrestamoActivo,
+  registrarPagoCuotaPrestamo
+} from '../src/utils/evaluadorPrestamo.js';
 
 const PERIODO = '2026-12';
 
@@ -296,4 +300,123 @@ test('InicioTab respeta jerarquía vertical: semáforo compacto -> botones -> Tu
   assert.match(inicioSrc, /Tus gastos/);
   assert.match(inicioSrc, /Reserva \+ Colchón 15%/);
   assert.match(inicioSrc, /sin tocar tus pagos ni tu colchón/);
+  assert.match(inicioSrc, /Tu plata · \{resumenFinanciero\.nombreMes\}/);
+  assert.match(inicioSrc, /¿Te ofrecieron un préstamo\? Evaluá si te conviene/);
+});
+
+test('Ingreso de préstamo en BANCO o EFECTIVO aumenta el saldo elegido sin contaminar totalCobradoMes, colchón 15% ni Monotributo', () => {
+  const ventasBase = [
+    {
+      id: 'V-1',
+      tipoComprobante: 'Factura C',
+      fecha: '2026-12-03',
+      periodo: PERIODO,
+      condicionVenta: 'Transferencia / Mercado Pago',
+      estadoPago: 'Cobrada',
+      importe: 500000
+    }
+  ];
+
+  const prestamoBanco = crearPrestamoActivo({
+    id: 'PRES-BANCO',
+    nombre: 'Mercado Pago',
+    montoRecibido: 1000000,
+    cantidadCuotas: 12,
+    valorCuota: 100000,
+    destino: 'INVERSION',
+    medioIngreso: 'BANCO',
+    fechaIngreso: '2026-12-04',
+    registrarIngresoEnCaja: true
+  });
+
+  const prestamoEfectivo = crearPrestamoActivo({
+    id: 'PRES-EF',
+    nombre: 'Préstamo efectivo',
+    montoRecibido: 250000,
+    cantidadCuotas: 5,
+    valorCuota: 60000,
+    destino: 'INVERSION',
+    medioIngreso: 'EFECTIVO',
+    fechaIngreso: '2026-12-05',
+    registrarIngresoEnCaja: true
+  });
+
+  const res = calcularResumenFinancieroInicio({
+    cliente: { Categoria_Actual: 'C', Importe_Cuota: 50000 },
+    ventas: ventasBase,
+    comprasGastos: [],
+    prestamosActivos: [prestamoBanco, prestamoEfectivo],
+    periodo: PERIODO
+  });
+
+  // Banco: 500k ventas digitales + 1.000k préstamo = 1.500k
+  assert.equal(res.bancoBilletera, 1500000);
+  // Efectivo: 0 ventas efectivo + 250k préstamo = 250k
+  assert.equal(res.efectivoEnCaja, 250000);
+  // Total cobrado del mes sigue siendo exclusivamente 500k (no suma el 1.25M de préstamos)
+  assert.equal(res.totalCobradoMes, 500000);
+  // Colchón 15% solo sobre los 500k cobrados = 75k
+  assert.equal(res.colchonFinanciero, 75000);
+  assert.equal(res.ingresoPrestamosMes, 1250000);
+  // Ninguna cuota pagada todavía => ambas cuotas (100k + 60k) están en reservaPrestamos
+  assert.equal(res.pagosCuotasMes, 0);
+  assert.equal(res.reservaPrestamos, 160000);
+  // Reserva + Colchón = 50k Monotributo + 160k préstamos + 75k colchón = 285k
+  assert.equal(res.totalReservaYColchon, 285000);
+  assert.equal(res.limiteLibre, 500000 - 285000);
+});
+
+test('Pago de cuota mensual descuenta del medio elegido, pasa de reservaPrestamos a pagosCuotasMes sin doble conteo y mantiene gastosMes intacto', () => {
+  const prestamo = crearPrestamoActivo({
+    id: 'PRES-1',
+    nombre: 'Banco Macro',
+    montoRecibido: 400000,
+    cantidadCuotas: 6,
+    valorCuota: 80000,
+    destino: 'INVERSION',
+    medioIngreso: 'BANCO',
+    fechaIngreso: '2026-11-10', // ingreso del mes pasado: no suma ingreso en 2026-12
+    registrarIngresoEnCaja: true
+  });
+
+  const pagoRes = registrarPagoCuotaPrestamo(prestamo, {
+    fecha: '2026-12-10',
+    mesKey: PERIODO,
+    medioPago: 'BANCO',
+    monto: 80000
+  });
+  assert.equal(pagoRes.ok, true);
+
+  const resConPago = calcularResumenFinancieroInicio({
+    cliente: { Categoria_Actual: 'C', Importe_Cuota: 60000 },
+    ventas: [
+      {
+        id: 'V-1',
+        tipoComprobante: 'Factura C',
+        fecha: '2026-12-03',
+        periodo: PERIODO,
+        condicionVenta: 'Transferencia / Mercado Pago',
+        estadoPago: 'Cobrada',
+        importe: 1000000
+      }
+    ],
+    comprasGastos: [
+      { id: 'G-1', fecha: '2026-12-05', periodo: PERIODO, importe: 100000 }
+    ],
+    prestamosActivos: [pagoRes.prestamo],
+    periodo: PERIODO
+  });
+
+  // Banco: 1.000k ventas digitales - 80k cuota pagada = 920k
+  assert.equal(resConPago.bancoBilletera, 920000);
+  // Gastos fiscales Art. 20 NO incluyen los 80k de la cuota
+  assert.equal(resConPago.gastosMes, 100000);
+  // Cuota pagada pasa a pagosCuotasMes y sale de reservaPrestamos (sin doble conteo)
+  assert.equal(resConPago.pagosCuotasMes, 80000);
+  assert.equal(resConPago.reservaPrestamos, 0);
+  assert.equal(resConPago.gastosYCuotasPagadasMes, 180000);
+  // Colchón 15% = 150k + Monotributo 60k = 210k
+  assert.equal(resConPago.totalReservaYColchon, 210000);
+  // Disponible libre = 1.000k - 180k - 210k = 610k (idéntico a si hubiera estado en reservaPrestamos)
+  assert.equal(resConPago.limiteLibre, 610000);
 });
