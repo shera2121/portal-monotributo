@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { formatARS } from '../utils/fiscalCalculations.js';
 import InstallPwaBanner from './InstallPwaBanner.jsx';
+import NovedadesBanner from './NovedadesBanner.jsx';
 
 export default function InicioTab({
   cliente,
@@ -21,6 +22,7 @@ export default function InicioTab({
   reglasMixtas = null,
   hasComercio = true,
   alertasAccionables = [],
+  novedades = [],
   onIrAVentas,
   onIrAGastos,
   onIrAMiMonotributo,
@@ -227,6 +229,9 @@ export default function InicioTab({
           </div>
         </section>
       )}
+
+      {/* BLOQUE 4 — CARRUSEL AUTOMÁTICO INFO ARCA */}
+      <NovedadesBanner novedades={novedades} />
     </div>
   );
 }

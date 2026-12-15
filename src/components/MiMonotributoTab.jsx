@@ -43,7 +43,6 @@ import {
 import { MAX_UNIDADES_EXPLOTACION } from '../utils/unidadesExplotacion.js';
 import HistorialTab from './HistorialTab.jsx';
 import LoadingOverlay from './LoadingOverlay.jsx';
-import NovedadesBanner from './NovedadesBanner.jsx';
 import SimuladorTab from './SimuladorTab.jsx';
 
 export const SUBTABS_MI_MONOTRIBUTO = [
@@ -67,7 +66,6 @@ export default function MiMonotributoTab({
   reglasMixtas = null,
   unidades = [],
   alertasArca = [],
-  novedades = [],
   solicitudesDocumentos = [],
   ventas = [],
   comprasGastos = [],
@@ -561,7 +559,7 @@ export default function MiMonotributoTab({
             )}
           </section>
 
-          {/* AL FINAL (COMPACTOS): NOTIFICACIONES, PLAN ACTIVO E INFO ARCA */}
+          {/* AL FINAL (COMPACTOS): NOTIFICACIONES Y PLAN ACTIVO */}
           {estadoPush.soportado && !estadoPush.suscriptoEnEsteCelular && (
             <section className="bg-white rounded-3xl shadow-sm border border-ladrillo/40 p-4 space-y-2.5">
               <div className="flex items-start gap-3">
@@ -632,8 +630,6 @@ export default function MiMonotributoTab({
               </div>
             </section>
           )}
-
-          <NovedadesBanner novedades={novedades} />
         </div>
       )}
 

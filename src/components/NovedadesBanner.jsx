@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ChevronLeft,
@@ -8,6 +8,12 @@ import {
   Sparkles,
   X
 } from 'lucide-react';
+import {
+  CARRUSEL_AUTOPLAY_MS,
+  calcularSiguienteIndiceCarrusel,
+  crearControladorAutoplayCarrusel,
+  resolverBannersInfoArca
+} from '../utils/novedadesCarrusel.js';
 
 const ESTILOS_NOVEDAD = {
   petroleo: {
@@ -58,14 +64,23 @@ function esEnlaceValido(url) {
   return /^(https?:\/\/|mailto:|tel:)/i.test(limpio);
 }
 
-export default function NovedadesBanner({ novedades = [] }) {
-  const lista = Array.isArray(novedades)
-    ? novedades.filter((n) => n && (n.titulo || n.descripcion))
-    : [];
+export default function NovedadesBanner({
+  novedades = [],
+  intervaloMs = CARRUSEL_AUTOPLAY_MS
+}) {
+  const lista = useMemo(() => resolverBannersInfoArca(novedades), [novedades]);
 
   const trackRef = useRef(null);
+  const controladorRef = useRef(null);
+  const resumeTimerRef = useRef(null);
+  const touchStartXRef = useRef(null);
+  const touchStartYRef = useRef(null);
+
   const [indiceActivo, setIndiceActivo] = useState(0);
   const [novedadModal, setNovedadModal] = useState(null);
+  const [pausado, setPausado] = useState(false);
+
+  const esCarrusel = lista.length > 1;
 
   useEffect(() => {
     if (indiceActivo >= lista.length && lista.length > 0) {
@@ -73,20 +88,115 @@ export default function NovedadesBanner({ novedades = [] }) {
     }
   }, [lista.length, indiceActivo]);
 
-  if (lista.length === 0) return null;
+  const irAlIndice = useCallback(
+    (nuevoIndice) => {
+      const clamped = calcularSiguienteIndiceCarrusel(0, nuevoIndice, lista.length);
+      setIndiceActivo(clamped);
+      const el = trackRef.current;
+      if (el && el.clientWidth > 0) {
+        el.scrollTo({
+          left: clamped * el.clientWidth,
+          behavior: 'smooth'
+        });
+      }
+    },
+    [lista.length]
+  );
 
-  const esCarrusel = lista.length > 1;
-
-  const irAlIndice = (nuevoIndice) => {
-    const clamped = ((nuevoIndice % lista.length) + lista.length) % lista.length;
-    setIndiceActivo(clamped);
-    const el = trackRef.current;
-    if (el) {
-      el.scrollTo({
-        left: clamped * el.clientWidth,
-        behavior: 'smooth'
-      });
+  // Rotación automática cada 5 segundos cuando hay 2+ banners
+  useEffect(() => {
+    if (!esCarrusel || pausado || novedadModal) {
+      controladorRef.current?.destruir();
+      controladorRef.current = null;
+      return undefined;
     }
+
+    const ctrl = crearControladorAutoplayCarrusel({
+      totalSlides: lista.length,
+      intervaloMs,
+      onAdvance: () => {
+        setIndiceActivo((prev) => {
+          const next = calcularSiguienteIndiceCarrusel(prev, 1, lista.length);
+          const el = trackRef.current;
+          if (el && el.clientWidth > 0) {
+            el.scrollTo({
+              left: next * el.clientWidth,
+              behavior: 'smooth'
+            });
+          }
+          return next;
+        });
+      }
+    });
+
+    ctrl.iniciar();
+    controladorRef.current = ctrl;
+
+    return () => {
+      ctrl.destruir();
+      if (controladorRef.current === ctrl) {
+        controladorRef.current = null;
+      }
+    };
+  }, [esCarrusel, pausado, novedadModal, lista.length, intervaloMs]);
+
+  useEffect(
+    () => () => {
+      if (resumeTimerRef.current) {
+        clearTimeout(resumeTimerRef.current);
+      }
+      controladorRef.current?.destruir();
+    },
+    []
+  );
+
+  const pausarInteraccion = useCallback(() => {
+    if (resumeTimerRef.current) {
+      clearTimeout(resumeTimerRef.current);
+      resumeTimerRef.current = null;
+    }
+    controladorRef.current?.pausar();
+    setPausado(true);
+  }, []);
+
+  const reanudarInteraccion = useCallback((demoraMs = 0) => {
+    if (resumeTimerRef.current) {
+      clearTimeout(resumeTimerRef.current);
+      resumeTimerRef.current = null;
+    }
+    if (demoraMs > 0) {
+      resumeTimerRef.current = setTimeout(() => {
+        controladorRef.current?.reanudar();
+        setPausado(false);
+        resumeTimerRef.current = null;
+      }, demoraMs);
+    } else {
+      controladorRef.current?.reanudar();
+      setPausado(false);
+    }
+  }, []);
+
+  const handleTouchStart = (e) => {
+    pausarInteraccion();
+    const touch = e.touches?.[0];
+    if (touch) {
+      touchStartXRef.current = touch.clientX;
+      touchStartYRef.current = touch.clientY;
+    }
+  };
+
+  const handleTouchEnd = (e) => {
+    const touch = e.changedTouches?.[0];
+    if (touch && touchStartXRef.current !== null && esCarrusel) {
+      const dx = touch.clientX - touchStartXRef.current;
+      const dy = touchStartYRef.current !== null ? Math.abs(touch.clientY - touchStartYRef.current) : 0;
+      if (Math.abs(dx) >= 40 && Math.abs(dx) > dy) {
+        irAlIndice(dx < 0 ? indiceActivo + 1 : indiceActivo - 1);
+      }
+    }
+    touchStartXRef.current = null;
+    touchStartYRef.current = null;
+    reanudarInteraccion(2500);
   };
 
   const handleScroll = () => {
@@ -111,7 +221,9 @@ export default function NovedadesBanner({ novedades = [] }) {
     const cfg = obtenerConfigEstilo(item.estilo);
     const Icono = cfg.Icon;
     const tieneEnlace = esEnlaceValido(item.enlaceUrl);
-    const textoBoton = String(item.textoBoton || '').trim() || (tieneEnlace ? 'Ver más' : 'Leer aviso');
+    const textoBoton =
+      String(item.textoBoton || '').trim() || (tieneEnlace ? 'Ver PDF' : 'Leer aviso');
+    const etiquetaBadge = String(item.etiqueta || '').trim() || 'INFO ARCA';
 
     return (
       <div
@@ -132,14 +244,12 @@ export default function NovedadesBanner({ novedades = [] }) {
         >
           <div className="flex items-start justify-between gap-2">
             <div className="flex items-center gap-2 flex-wrap min-w-0">
-              {item.etiqueta && (
-                <span
-                  className={`inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider px-2.5 py-0.5 rounded-full ${cfg.badge}`}
-                >
-                  <Icono className="w-3 h-3 shrink-0" />
-                  <span>{item.etiqueta}</span>
-                </span>
-              )}
+              <span
+                className={`inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider px-2.5 py-0.5 rounded-full ${cfg.badge}`}
+              >
+                <Icono className="w-3 h-3 shrink-0" />
+                <span>{etiquetaBadge}</span>
+              </span>
             </div>
             {esCarrusel && (
               <span className="text-[10px] font-extrabold opacity-75 shrink-0">
@@ -155,7 +265,7 @@ export default function NovedadesBanner({ novedades = [] }) {
               </h3>
             )}
             {item.descripcion && (
-              <p className={`text-xs leading-relaxed line-clamp-2 ${cfg.desc}`}>
+              <p className={`text-xs leading-relaxed ${cfg.desc}`}>
                 {item.descripcion}
               </p>
             )}
@@ -185,7 +295,18 @@ export default function NovedadesBanner({ novedades = [] }) {
 
   return (
     <>
-      <section aria-label="Novedades del estudio" className="space-y-2">
+      <section
+        aria-label="INFO ARCA y Novedades del estudio"
+        className="space-y-2"
+        onMouseEnter={pausarInteraccion}
+        onMouseLeave={() => reanudarInteraccion(0)}
+        onTouchStart={handleTouchStart}
+        onTouchEnd={handleTouchEnd}
+        onTouchCancel={() => reanudarInteraccion(1000)}
+        onPointerDown={pausarInteraccion}
+        onPointerUp={() => reanudarInteraccion(2500)}
+        onPointerCancel={() => reanudarInteraccion(1000)}
+      >
         {esCarrusel ? (
           <div className="relative">
             <div
@@ -196,11 +317,15 @@ export default function NovedadesBanner({ novedades = [] }) {
               {lista.map((item, idx) => renderTarjeta(item, idx))}
             </div>
 
-            {/* Controles suaves + indicadores de puntos */}
+            {/* Puntos indicadores clicables + flechas discretas */}
             <div className="flex items-center justify-between gap-2 px-1 pt-2">
               <button
                 type="button"
-                onClick={() => irAlIndice(indiceActivo - 1)}
+                onClick={() => {
+                  pausarInteraccion();
+                  irAlIndice(indiceActivo - 1);
+                  reanudarInteraccion(2500);
+                }}
                 aria-label="Novedad anterior"
                 className="w-7 h-7 rounded-full bg-white border border-slate-200/90 text-petroleo hover:bg-petroleo-50 shadow-sm flex items-center justify-center transition active:scale-95"
               >
@@ -218,7 +343,11 @@ export default function NovedadesBanner({ novedades = [] }) {
                       role="tab"
                       aria-selected={activo}
                       aria-label={`Ir a novedad ${idx + 1}`}
-                      onClick={() => irAlIndice(idx)}
+                      onClick={() => {
+                        pausarInteraccion();
+                        irAlIndice(idx);
+                        reanudarInteraccion(2500);
+                      }}
                       className={`h-2 rounded-full transition-all duration-200 ${
                         activo ? cfg.dotActive : 'w-2 bg-slate-300 hover:bg-slate-400'
                       }`}
@@ -229,7 +358,11 @@ export default function NovedadesBanner({ novedades = [] }) {
 
               <button
                 type="button"
-                onClick={() => irAlIndice(indiceActivo + 1)}
+                onClick={() => {
+                  pausarInteraccion();
+                  irAlIndice(indiceActivo + 1);
+                  reanudarInteraccion(2500);
+                }}
                 aria-label="Siguiente novedad"
                 className="w-7 h-7 rounded-full bg-white border border-slate-200/90 text-petroleo hover:bg-petroleo-50 shadow-sm flex items-center justify-center transition active:scale-95"
               >
@@ -258,11 +391,9 @@ export default function NovedadesBanner({ novedades = [] }) {
               }`}
             >
               <div className="min-w-0">
-                {novedadModal.etiqueta && (
-                  <span className="text-[10px] font-extrabold uppercase tracking-wider opacity-90 block">
-                    {novedadModal.etiqueta}
-                  </span>
-                )}
+                <span className="text-[10px] font-extrabold uppercase tracking-wider opacity-90 block">
+                  {String(novedadModal.etiqueta || '').trim() || 'INFO ARCA'}
+                </span>
                 <h4 className="font-black text-sm sm:text-base leading-tight">
                   {novedadModal.titulo || 'Novedad del estudio'}
                 </h4>

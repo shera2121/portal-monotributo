@@ -1640,6 +1640,7 @@ function ClientPortalApp() {
                 reglasMixtas={reglasMixtas}
                 hasComercio={unidades.some((u) => u.tipo === 'COMERCIO')}
                 alertasAccionables={alertasAccionables}
+                novedades={portalData?.novedades || []}
                 onIrAVentas={() => {
                   setVentasSubTabExterna('');
                   setTabActiva('ventas');
@@ -1750,7 +1751,6 @@ function ClientPortalApp() {
                 reglasMixtas={reglasMixtas}
                 unidades={unidades}
                 alertasArca={portalData?.alertasArca || []}
-                novedades={portalData?.novedades || []}
                 solicitudesDocumentos={portalData?.solicitudesTramites || []}
                 ventas={portalData?.ventas || []}
                 comprasGastos={portalData?.comprasGastos || []}
