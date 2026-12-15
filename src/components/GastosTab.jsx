@@ -33,6 +33,9 @@ export default function GastosTab({
   sharedFileNonce = 0,
   subTabExterna = '',
   subTabNonce = 0,
+  gastoFijoPrecargado = null,
+  onConsumirGastoFijoPrecargado,
+  onGastoFijoPagadoConBoleta,
   onAnalizarComprobante,
   onSubirComprobante,
   onRefrescar,
@@ -122,6 +125,9 @@ export default function GastosTab({
           unidadActiva={unidadActiva}
           modoDemo={modoDemo}
           sharedFileNonce={sharedFileNonce}
+          gastoFijoPrecargado={gastoFijoPrecargado}
+          onConsumirGastoFijoPrecargado={onConsumirGastoFijoPrecargado}
+          onGastoFijoPagadoConBoleta={onGastoFijoPagadoConBoleta}
           onAnalizarComprobante={onAnalizarComprobante}
           onSubirComprobante={onSubirComprobante}
           onIrAHistorial={() => setVista('mis-gastos')}

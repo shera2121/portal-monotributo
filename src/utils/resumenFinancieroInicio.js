@@ -10,6 +10,7 @@ import {
   normalizarTextoSinAcentos,
   parseMontoSeguro
 } from './fiscalCalculations.js';
+import { obtenerPagoGastoFijoMes } from './gastosFijos.js';
 
 export const PORCENTAJE_COLCHON_FINANCIERO = 0.15;
 
@@ -107,6 +108,7 @@ export function calcularResumenFinancieroInicio({
   comprasGastos = [],
   movimientosCuaderno = [],
   prestamosActivos = [],
+  gastosFijos = [],
   pendientesACobrarBackend = null,
   hasComercio = false,
   periodo = getPeriodoActual()
@@ -115,6 +117,7 @@ export function calcularResumenFinancieroInicio({
   const listaGastos = Array.isArray(comprasGastos) ? comprasGastos : [];
   const listaCuaderno = Array.isArray(movimientosCuaderno) ? movimientosCuaderno : [];
   const listaPrestamos = Array.isArray(prestamosActivos) ? prestamosActivos : [];
+  const listaGastosFijos = Array.isArray(gastosFijos) ? gastosFijos : [];
   const nombreMes = obtenerNombreMes(periodo);
 
   // 1. Ventas ARCA del mes y facturas pendientes
@@ -212,6 +215,10 @@ export function calcularResumenFinancieroInicio({
   let pagosCuotasEfectivoMes = 0;
   let reservaPrestamos = 0;
   let prestamosActivosCount = 0;
+  let cuotaMensualPrestamosActivos = 0;
+  let cantidadCuotasPendientesMes = 0;
+  let unicoPrestamoActivo = null;
+  let unicoPrestamoPagadoEnPeriodo = false;
 
   listaPrestamos.forEach((p) => {
     if (!p || typeof p !== 'object') return;
@@ -222,6 +229,8 @@ export function calcularResumenFinancieroInicio({
     const esFinalizado = p.estado === 'FINALIZADO' || cuotasPagadas >= cantidadCuotas;
     if (!esFinalizado) {
       prestamosActivosCount += 1;
+      cuotaMensualPrestamosActivos += valorCuota;
+      unicoPrestamoActivo = p;
     }
 
     if (p.registrarIngresoEnCaja && extraerPeriodoYYYYMM({ fecha: p.fechaIngreso }) === periodo) {
@@ -247,23 +256,88 @@ export function calcularResumenFinancieroInicio({
       }
     });
 
-    if (!esFinalizado && !tienePagoEnPeriodo && valorCuota > 0) {
-      reservaPrestamos += valorCuota;
+    if (!esFinalizado) {
+      unicoPrestamoPagadoEnPeriodo = tienePagoEnPeriodo;
+      if (!tienePagoEnPeriodo && valorCuota > 0) {
+        reservaPrestamos += valorCuota;
+        cantidadCuotasPendientesMes += 1;
+      }
     }
   });
 
   const ingresoPrestamosMes = r2(ingresoPrestamosBancoMes + ingresoPrestamosEfectivoMes);
   const pagosCuotasMes = r2(pagosCuotasBancoMes + pagosCuotasEfectivoMes);
   reservaPrestamos = r2(reservaPrestamos);
+  cuotaMensualPrestamosActivos = r2(cuotaMensualPrestamosActivos);
+  const todasCuotasPrestamoPagadasMes = prestamosActivosCount > 0 && cantidadCuotasPendientesMes === 0;
 
-  // 4. Los 4 indicadores visibles (incluyen ingresos de préstamos y descuentan cuotas pagadas por su medio)
+  let detalleCuotaPrestamo = '';
+  if (prestamosActivosCount === 1 && unicoPrestamoActivo) {
+    const tot = Math.max(1, Math.round(parseMontoSeguro(unicoPrestamoActivo.cantidadCuotas, 1)));
+    const pag = Math.max(0, Math.round(parseMontoSeguro(unicoPrestamoActivo.cuotasPagadas, 0)));
+    const nro = unicoPrestamoPagadoEnPeriodo ? pag : Math.min(tot, pag + 1);
+    detalleCuotaPrestamo = `Cuota ${nro}/${tot}`;
+  } else if (prestamosActivosCount > 1) {
+    detalleCuotaPrestamo = `${prestamosActivosCount} préstamos activos`;
+  }
+
+  // 3C. Gastos fijos mensuales (sin doble conteo con comprobantes ya subidos)
+  const fijosActivos = listaGastosFijos.filter(
+    (gf) => gf && typeof gf === 'object' && gf.activo !== false && parseMontoSeguro(gf.monto, 0) > 0
+  );
+  let gastosFijosTotalMensual = 0;
+  let gastosFijosPendientes = 0;
+  let gastosFijosPendientesCount = 0;
+  let gastosFijosPagadosConComprobante = 0;
+  let gastosFijosPagadosSinComprobante = 0;
+  let gastosFijosSinComprobanteBanco = 0;
+  let gastosFijosSinComprobanteEfectivo = 0;
+
+  fijosActivos.forEach((gf) => {
+    const montoGf = r2(Math.max(0, parseMontoSeguro(gf.monto, 0)));
+    gastosFijosTotalMensual += montoGf;
+    const pagoMes = obtenerPagoGastoFijoMes(gf, periodo);
+    if (!pagoMes) {
+      gastosFijosPendientes += montoGf;
+      gastosFijosPendientesCount += 1;
+    } else if (pagoMes.viaComprobante) {
+      gastosFijosPagadosConComprobante += montoGf;
+    } else {
+      gastosFijosPagadosSinComprobante += montoGf;
+      if (String(pagoMes.medioPago || '').toUpperCase() === 'EFECTIVO') {
+        gastosFijosSinComprobanteEfectivo += montoGf;
+      } else {
+        gastosFijosSinComprobanteBanco += montoGf;
+      }
+    }
+  });
+
+  const gastosFijosCount = fijosActivos.length;
+  gastosFijosTotalMensual = r2(gastosFijosTotalMensual);
+  gastosFijosPendientes = r2(gastosFijosPendientes);
+  gastosFijosPagadosConComprobante = r2(gastosFijosPagadosConComprobante);
+  gastosFijosPagadosSinComprobante = r2(gastosFijosPagadosSinComprobante);
+  gastosFijosSinComprobanteBanco = r2(gastosFijosSinComprobanteBanco);
+  gastosFijosSinComprobanteEfectivo = r2(gastosFijosSinComprobanteEfectivo);
+
+  // 4. Los 4 indicadores visibles (incluyen ingresos de préstamos y descuentan cuotas y fijos pagados sin boleta)
   const efectivoOperativo = hasComercio
     ? cuadernoEfectivoVentasMes + ingresosCambioMes - retirosCajaMes
     : ventasEfectivoCobradoMes;
-  const efectivoEnCaja = r2(efectivoOperativo + ingresoPrestamosEfectivoMes - pagosCuotasEfectivoMes);
+  const efectivoEnCaja = r2(
+    efectivoOperativo +
+      ingresoPrestamosEfectivoMes -
+      pagosCuotasEfectivoMes -
+      gastosFijosSinComprobanteEfectivo
+  );
 
   const bancoOperativo = Math.max(0, ventasDigitalCobradoMes + cuadernoDigitalNoFacturadoMes);
-  const bancoBilletera = r2(bancoOperativo + ingresoPrestamosBancoMes - pagosCuotasBancoMes);
+  const bancoBilletera = r2(
+    bancoOperativo +
+      ingresoPrestamosBancoMes -
+      pagosCuotasBancoMes -
+      gastosFijosSinComprobanteBanco
+  );
 
   const pendientesArcaReferencia =
     pendientesACobrarBackend !== null && pendientesACobrarBackend !== undefined
@@ -279,7 +353,7 @@ export function calcularResumenFinancieroInicio({
     cuadernoDigitalNoFacturadoMes;
   const totalCobradoMes = r2(Math.max(0, totalCobradoBase));
 
-  // 6. Reserva Monotributo + Reserva Préstamos + Colchón 15% + Límite libre (sin doble conteo)
+  // 6. Gastos efectivos + Fijos pendientes + Reserva Préstamos + Monotributo + Colchón 15% + Límite libre
   const monotributoYaPagadoEnMes = gastosValidosMes.some(esGastoMonotributo);
   const cuotaMonotributoVigente = cliente?.esExentoCuota
     ? 0
@@ -288,39 +362,70 @@ export function calcularResumenFinancieroInicio({
       : parseMontoSeguro(cliente?.Importe_Cuota, 0);
   const reservaMonotributo = monotributoYaPagadoEnMes ? 0 : r2(Math.max(0, cuotaMonotributoVigente));
   const colchonFinanciero = r2(totalCobradoMes * PORCENTAJE_COLCHON_FINANCIERO);
+  const reservaMonotributoYColchon = r2(reservaMonotributo + colchonFinanciero);
   const totalReservaYColchon = r2(reservaMonotributo + reservaPrestamos + colchonFinanciero);
   const reservaYColchon = totalReservaYColchon;
   const gastosYCuotasPagadasMes = r2(gastosMes + pagosCuotasMes);
+  const gastosEfectivosMes = r2(gastosMes + gastosFijosPagadosSinComprobante + pagosCuotasMes);
   const limiteLibre = r2(
-    Math.max(0, totalCobradoMes - gastosMes - pagosCuotasMes - totalReservaYColchon)
+    Math.max(
+      0,
+      totalCobradoMes -
+        gastosEfectivosMes -
+        gastosFijosPendientes -
+        reservaPrestamos -
+        reservaMonotributoYColchon
+    )
   );
-  const faltanteParaCubrir = r2(
-    Math.max(0, gastosMes + pagosCuotasMes + reservaMonotributo + reservaPrestamos - totalCobradoMes)
-  );
-  const gastosSuperanCobrado =
-    totalCobradoMes > 0 &&
-    gastosMes + pagosCuotasMes + reservaMonotributo + reservaPrestamos > totalCobradoMes;
+  const obligacionesTotalesMes =
+    gastosEfectivosMes + gastosFijosPendientes + reservaPrestamos + reservaMonotributo;
+  const faltanteParaCubrir = r2(Math.max(0, obligacionesTotalesMes - totalCobradoMes));
+  const gastosSuperanCobrado = totalCobradoMes > 0 && obligacionesTotalesMes > totalCobradoMes;
 
-  // 7. Tramos de barra horizontal apilada
+  // 7. Tramos de barra horizontal apilada (hasta 5 tramos)
   let pctGastos = 0;
+  let pctGastosFijos = 0;
+  let pctPrestamo = 0;
+  let pctMonotributoColchon = 0;
   let pctReservaColchon = 0;
   let pctLibre = 0;
   if (totalCobradoMes > 0) {
     if (gastosSuperanCobrado) {
-      const denom = Math.max(1, gastosYCuotasPagadasMes + totalReservaYColchon);
-      pctGastos = Math.round((gastosYCuotasPagadasMes / denom) * 1000) / 10;
-      pctReservaColchon = Math.max(0, Math.round((100 - pctGastos) * 10) / 10);
+      const denom = Math.max(
+        1,
+        gastosEfectivosMes + gastosFijosPendientes + reservaPrestamos + reservaMonotributoYColchon
+      );
+      pctGastos = Math.round((gastosEfectivosMes / denom) * 1000) / 10;
+      pctGastosFijos = Math.round((gastosFijosPendientes / denom) * 1000) / 10;
+      pctPrestamo = Math.round((reservaPrestamos / denom) * 1000) / 10;
+      pctMonotributoColchon = Math.max(
+        0,
+        Math.round((100 - pctGastos - pctGastosFijos - pctPrestamo) * 10) / 10
+      );
+      pctReservaColchon = Math.round((pctMonotributoColchon + pctPrestamo) * 10) / 10;
       pctLibre = 0;
     } else {
-      const denom = Math.max(totalCobradoMes, gastosYCuotasPagadasMes + totalReservaYColchon);
-      pctGastos = Math.round((gastosYCuotasPagadasMes / denom) * 1000) / 10;
-      pctReservaColchon = Math.round((totalReservaYColchon / denom) * 1000) / 10;
+      const denom = Math.max(
+        totalCobradoMes,
+        gastosEfectivosMes + gastosFijosPendientes + reservaPrestamos + reservaMonotributoYColchon
+      );
+      pctGastos = Math.round((gastosEfectivosMes / denom) * 1000) / 10;
+      pctGastosFijos = Math.round((gastosFijosPendientes / denom) * 1000) / 10;
+      pctPrestamo = Math.round((reservaPrestamos / denom) * 1000) / 10;
+      pctMonotributoColchon = Math.round((reservaMonotributoYColchon / denom) * 1000) / 10;
+      pctReservaColchon = Math.round((pctMonotributoColchon + pctPrestamo) * 10) / 10;
       pctLibre = Math.max(0, Math.round((limiteLibre / denom) * 1000) / 10);
     }
   }
 
   // 8. Recomendación determinística ($0 IA)
   const diaVto = Math.max(1, Math.min(28, Math.round(parseMontoSeguro(cliente?.Dia_Vencimiento, 20))));
+  const unirFrasesES = (items) => {
+    if (items.length <= 1) return items[0] || '';
+    if (items.length === 2) return `${items[0]} y ${items[1]}`;
+    return `${items.slice(0, -1).join(', ')} y ${items[items.length - 1]}`;
+  };
+
   let recomendacion;
 
   if (totalCobradoMes <= 0) {
@@ -332,47 +437,68 @@ export function calcularResumenFinancieroInicio({
       accion: null
     };
   } else if (gastosSuperanCobrado && teDeben > 0) {
+    const incluyeOblig = gastosFijosPendientes > 0 || reservaPrestamos > 0;
     recomendacion = {
       codigo: 'DEFICIT_CON_COBRABLES',
       tono: 'alerta',
-      texto: `Este mes tus gastos superan lo cobrado, pero tenés ${formatARS(teDeben)} por cobrar. Conviene reclamar esos pendientes antes de sumar nuevos gastos.`,
+      texto: `Este mes tus gastos${incluyeOblig ? ', fijos y cuotas' : ''} superan lo cobrado en ${formatARS(faltanteParaCubrir)}, pero tenés ${formatARS(teDeben)} por cobrar. Conviene reclamar esos pendientes antes de sumar nuevos gastos.`,
       accion: { tipo: 'cobros', label: 'Ver cobros pendientes' }
     };
   } else if (gastosSuperanCobrado) {
+    const incluyeOblig = gastosFijosPendientes > 0 || reservaPrestamos > 0;
     recomendacion = {
       codigo: 'DEFICIT_SIN_COBRABLES',
       tono: 'alerta',
-      texto: `Tus gastos superan lo cobrado este mes en ${formatARS(faltanteParaCubrir)}. Frená gastos no esenciales hasta sumar nuevos ingresos.`,
-      accion: null
-    };
-  } else if (reservaMonotributo > 0 && reservaPrestamos > 0) {
-    recomendacion = {
-      codigo: 'OK_MONOTRIBUTO_PENDIENTE',
-      tono: 'ok',
-      texto: `Apartá ${formatARS(reservaMonotributo)} para el Monotributo (vto. día ${diaVto}), ${formatARS(reservaPrestamos)} para tu cuota de préstamo y reservá ${formatARS(colchonFinanciero)} (15%) de colchón. Te quedan ${formatARS(limiteLibre)} libres para usar o retirar.`,
-      accion: null
-    };
-  } else if (reservaMonotributo > 0) {
-    recomendacion = {
-      codigo: 'OK_MONOTRIBUTO_PENDIENTE',
-      tono: 'ok',
-      texto: `Apartá ${formatARS(reservaMonotributo)} para la cuota del Monotributo (vto. día ${diaVto})${pagosCuotasMes > 0 ? ` (cuota de préstamo de ${formatARS(pagosCuotasMes)} ya pagada)` : ''} y reservá ${formatARS(colchonFinanciero)} (15%) de colchón. Te quedan ${formatARS(limiteLibre)} libres para usar o retirar.`,
-      accion: null
-    };
-  } else if (reservaPrestamos > 0) {
-    recomendacion = {
-      codigo: 'OK_MONOTRIBUTO_CUBIERTO',
-      tono: 'ok',
-      texto: `Cubriste el Monotributo, apartá ${formatARS(reservaPrestamos)} para tu cuota de préstamo y guardá ${formatARS(colchonFinanciero)} (15%) en tu colchón. Podés usar o retirar hasta ${formatARS(limiteLibre)}.`,
+      texto: `Tus gastos${incluyeOblig ? ', fijos y cuotas' : ''} superan lo cobrado este mes en ${formatARS(faltanteParaCubrir)}. Frená gastos no esenciales hasta sumar nuevos ingresos.`,
       accion: null
     };
   } else {
-    recomendacion = {
-      codigo: 'OK_MONOTRIBUTO_CUBIERTO',
-      tono: 'ok',
-      texto: `Venís ordenado este mes: cubriste tus gastos${pagosCuotasMes > 0 ? ', cuotas de préstamo' : ''} y el Monotributo. Guardá ${formatARS(colchonFinanciero)} (15%) en tu colchón y podés usar o retirar hasta ${formatARS(limiteLibre)}.`,
-      accion: null
-    };
+    const apartados = [];
+    if (gastosFijosPendientes > 0) {
+      apartados.push(`${formatARS(gastosFijosPendientes)} para tus gastos fijos`);
+    }
+    if (reservaPrestamos > 0) {
+      apartados.push(`${formatARS(reservaPrestamos)} para tu cuota de préstamo`);
+    }
+    if (reservaMonotributo > 0) {
+      apartados.push(
+        apartados.length === 0
+          ? `${formatARS(reservaMonotributo)} para la cuota del Monotributo (vto. día ${diaVto})`
+          : `${formatARS(reservaMonotributo)} para el Monotributo (vto. día ${diaVto})`
+      );
+    }
+
+    if (reservaMonotributo > 0) {
+      const sufijoPagados =
+        gastosFijosPendientes === 0 && reservaPrestamos === 0 && pagosCuotasMes > 0
+          ? ` (cuota de préstamo de ${formatARS(pagosCuotasMes)} ya pagada)`
+          : '';
+      recomendacion = {
+        codigo: 'OK_MONOTRIBUTO_PENDIENTE',
+        tono: 'ok',
+        texto: `Apartá ${unirFrasesES(apartados)}${sufijoPagados} y reservá ${formatARS(colchonFinanciero)} (15%) de colchón. Te quedan ${formatARS(limiteLibre)} libres para usar o retirar.`,
+        accion: null
+      };
+    } else if (apartados.length > 0) {
+      recomendacion = {
+        codigo: 'OK_MONOTRIBUTO_CUBIERTO',
+        tono: 'ok',
+        texto: `Cubriste el Monotributo, apartá ${unirFrasesES(apartados)} y guardá ${formatARS(colchonFinanciero)} (15%) en tu colchón. Podés usar o retirar hasta ${formatARS(limiteLibre)}.`,
+        accion: null
+      };
+    } else {
+      const extrasCubiertos = [];
+      if (gastosFijosCount > 0 && gastosFijosPendientes === 0) extrasCubiertos.push('gastos fijos');
+      if (pagosCuotasMes > 0) extrasCubiertos.push('cuotas de préstamo');
+      const detalleExtras =
+        extrasCubiertos.length > 0 ? `, ${extrasCubiertos.join(' y ')}` : '';
+      recomendacion = {
+        codigo: 'OK_MONOTRIBUTO_CUBIERTO',
+        tono: 'ok',
+        texto: `Venís ordenado este mes: cubriste tus gastos${detalleExtras} y el Monotributo. Guardá ${formatARS(colchonFinanciero)} (15%) en tu colchón y podés usar o retirar hasta ${formatARS(limiteLibre)}.`,
+        accion: null
+      };
+    }
   }
 
   return {
@@ -383,6 +509,15 @@ export function calcularResumenFinancieroInicio({
     teDeben,
     gastosMes,
     gastosYCuotasPagadasMes,
+    gastosEfectivosMes,
+    gastosFijosCount,
+    gastosFijosTotalMensual,
+    gastosFijosPendientes,
+    gastosFijosPendientesCount,
+    gastosFijosPagadosConComprobante,
+    gastosFijosPagadosSinComprobante,
+    gastosFijosSinComprobanteBanco,
+    gastosFijosSinComprobanteEfectivo,
     ingresoPrestamosMes,
     ingresoPrestamosBancoMes: r2(ingresoPrestamosBancoMes),
     ingresoPrestamosEfectivoMes: r2(ingresoPrestamosEfectivoMes),
@@ -391,12 +526,17 @@ export function calcularResumenFinancieroInicio({
     pagosCuotasEfectivoMes: r2(pagosCuotasEfectivoMes),
     reservaPrestamos,
     prestamosActivosCount,
+    cuotaMensualPrestamosActivos,
+    cantidadCuotasPendientesMes,
+    todasCuotasPrestamoPagadasMes,
+    detalleCuotaPrestamo,
     totalCobradoMes,
     notasCreditoMes: r2(notasCreditoMes),
     monotributoYaPagadoEnMes,
     cuotaMonotributoVigente: r2(cuotaMonotributoVigente),
     reservaMonotributo,
     colchonFinanciero,
+    reservaMonotributoYColchon,
     reservaYColchon,
     totalReservaYColchon,
     limiteLibre,
@@ -404,6 +544,9 @@ export function calcularResumenFinancieroInicio({
     gastosSuperanCobrado,
     barra: {
       pctGastos,
+      pctGastosFijos,
+      pctPrestamo,
+      pctMonotributoColchon,
       pctReservaColchon,
       pctLibre,
       alertaRojo: gastosSuperanCobrado

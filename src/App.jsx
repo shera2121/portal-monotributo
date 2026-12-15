@@ -68,6 +68,15 @@ import {
   registrarPagoCuotaPrestamo
 } from './utils/evaluadorPrestamo.js';
 import {
+  crearGastoFijo,
+  deshacerPagoGastoFijoMes,
+  editarGastoFijo,
+  eliminarGastoFijo,
+  guardarGastosFijosCliente,
+  leerGastosFijosCliente,
+  marcarGastoFijoPagadoMes
+} from './utils/gastosFijos.js';
+import {
   eliminarStorageSeguro,
   guardarJsonSeguro,
   leerJsonSeguro
@@ -231,6 +240,8 @@ function ClientPortalApp() {
   const [unidadActivaId, setUnidadActivaId] = useState('');
   const [movimientosCuaderno, setMovimientosCuaderno] = useState([]);
   const [prestamosActivos, setPrestamosActivos] = useState([]);
+  const [gastosFijos, setGastosFijos] = useState([]);
+  const [gastoFijoPrecargado, setGastoFijoPrecargado] = useState(null);
   const alertaRadarEnviadaRef = useRef('');
   const [cantidadPendientes, setCantidadPendientes] = useState(0);
   const [totalACobrarBackend, setTotalACobrarBackend] = useState(null);
@@ -805,6 +816,8 @@ function ClientPortalApp() {
       setUnidadActivaId('');
       setMovimientosCuaderno([]);
       setPrestamosActivos([]);
+      setGastosFijos([]);
+      setGastoFijoPrecargado(null);
       return;
     }
     const listaU = leerUnidadesCliente(clienteActual, { isDemo: esSesionDemo });
@@ -819,6 +832,9 @@ function ClientPortalApp() {
     );
     setPrestamosActivos(
       leerPrestamosCliente(clienteActual.CUIT, { isDemo: esSesionDemo })
+    );
+    setGastosFijos(
+      leerGastosFijosCliente(clienteActual.CUIT, { isDemo: esSesionDemo })
     );
   }, [clienteActual, esSesionDemo]);
 
@@ -1182,6 +1198,70 @@ function ClientPortalApp() {
     guardarPrestamosCliente(clienteActual.CUIT, actualizados, { isDemo: esSesionDemo });
     setPrestamosActivos(actualizados);
     mostrarToast('Préstamo eliminado del seguimiento.');
+  };
+
+  const handleAgregarGastoFijo = (datosGasto) => {
+    if (!clienteActual || !datosGasto) return;
+    const nuevo = crearGastoFijo(datosGasto);
+    const actualizados = [nuevo, ...gastosFijos];
+    guardarGastosFijosCliente(clienteActual.CUIT, actualizados, { isDemo: esSesionDemo });
+    setGastosFijos(actualizados);
+    mostrarToast(`Gasto fijo "${nuevo.nombre}" agregado.`);
+  };
+
+  const handleEditarGastoFijo = (gastoId, cambios) => {
+    if (!clienteActual) return;
+    const actualizados = editarGastoFijo(gastosFijos, gastoId, cambios);
+    guardarGastosFijosCliente(clienteActual.CUIT, actualizados, { isDemo: esSesionDemo });
+    setGastosFijos(actualizados);
+    mostrarToast('Gasto fijo actualizado.');
+  };
+
+  const handleEliminarGastoFijo = (gastoId) => {
+    if (!clienteActual) return;
+    const actualizados = eliminarGastoFijo(gastosFijos, gastoId);
+    guardarGastosFijosCliente(clienteActual.CUIT, actualizados, { isDemo: esSesionDemo });
+    setGastosFijos(actualizados);
+    mostrarToast('Gasto fijo eliminado.');
+  };
+
+  const handleMarcarGastoFijoPagado = (gastoId, datosPago = {}) => {
+    if (!clienteActual || !gastoId) return;
+    const actualizados = gastosFijos.map((g) =>
+      g.id === gastoId ? marcarGastoFijoPagadoMes(g, datosPago) : g
+    );
+    guardarGastosFijosCliente(clienteActual.CUIT, actualizados, { isDemo: esSesionDemo });
+    setGastosFijos(actualizados);
+    mostrarToast(
+      datosPago.viaComprobante
+        ? 'Gasto fijo marcado como pagado con boleta.'
+        : 'Gasto fijo marcado como pagado sin boleta.'
+    );
+  };
+
+  const handleDeshacerPagoGastoFijo = (gastoId, mesKey) => {
+    if (!clienteActual || !gastoId) return;
+    const actualizados = gastosFijos.map((g) =>
+      g.id === gastoId ? deshacerPagoGastoFijoMes(g, mesKey) : g
+    );
+    guardarGastosFijosCliente(clienteActual.CUIT, actualizados, { isDemo: esSesionDemo });
+    setGastosFijos(actualizados);
+    mostrarToast('Pago de gasto fijo revertido a pendiente.');
+  };
+
+  const handleIniciarPagoGastoFijoConBoleta = (gasto) => {
+    if (!gasto?.id) return;
+    setGastoFijoPrecargado({
+      gastoFijoOrigenId: gasto.id,
+      nombre: gasto.nombre,
+      monto: gasto.monto,
+      clasificacionGasto: gasto.clasificacionGasto,
+      nonce: Date.now()
+    });
+    setGastosSubTabExterna('cargar');
+    setGastosSubTabNonce((n) => n + 1);
+    setTabActiva('gastos');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const actualizarPortalDataPreservandoConsentimiento = (nuevoPortalData) => {
@@ -1716,6 +1796,7 @@ function ClientPortalApp() {
                 comprasGastos={portalData?.comprasGastos || []}
                 movimientosCuaderno={movimientosCuaderno}
                 prestamosActivos={prestamosActivos}
+                gastosFijos={gastosFijos}
                 pendientesACobrarBackend={totalACobrarBackend}
                 alertasAccionables={alertasAccionables}
                 novedades={portalData?.novedades || []}
@@ -1723,6 +1804,12 @@ function ClientPortalApp() {
                 onRegistrarPagoCuota={handleRegistrarPagoCuota}
                 onDeshacerPagoCuota={handleDeshacerPagoCuota}
                 onEliminarPrestamo={handleEliminarPrestamo}
+                onAgregarGastoFijo={handleAgregarGastoFijo}
+                onEditarGastoFijo={handleEditarGastoFijo}
+                onEliminarGastoFijo={handleEliminarGastoFijo}
+                onMarcarGastoFijoPagado={handleMarcarGastoFijoPagado}
+                onDeshacerPagoGastoFijo={handleDeshacerPagoGastoFijo}
+                onPagarGastoFijoConBoleta={handleIniciarPagoGastoFijoConBoleta}
                 onToast={mostrarToast}
                 onIrAVentas={() => {
                   setVentasSubTabExterna('');
@@ -1833,6 +1920,14 @@ function ClientPortalApp() {
                 sharedFileNonce={sharedFileNonce}
                 subTabExterna={gastosSubTabExterna}
                 subTabNonce={gastosSubTabNonce}
+                gastoFijoPrecargado={gastoFijoPrecargado}
+                onConsumirGastoFijoPrecargado={() => setGastoFijoPrecargado(null)}
+                onGastoFijoPagadoConBoleta={(gastoId, fechaPago) =>
+                  handleMarcarGastoFijoPagado(gastoId, {
+                    viaComprobante: true,
+                    fecha: fechaPago
+                  })
+                }
                 onAnalizarComprobante={(payload) =>
                   analyzeReceipt({ cuit: sesion?.cuit || clienteActual.CUIT, pin: sesion?.pin || '', payload })
                 }

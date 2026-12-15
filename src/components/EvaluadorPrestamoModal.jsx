@@ -57,6 +57,7 @@ export default function EvaluadorPrestamoModal({
   // Solapa 1: Evaluador
   const [montoStr, setMontoStr] = useState('');
   const [cuotasStr, setCuotasStr] = useState('12');
+  const [modoCuotasOtro, setModoCuotasOtro] = useState(false);
   const [cuotaValorStr, setCuotaValorStr] = useState('');
   const [destino, setDestino] = useState('INVERSION'); // 'INVERSION' | 'GASTOS_DEUDAS'
   const [mostrarCftOpcional, setMostrarCftOpcional] = useState(false);
@@ -230,11 +231,11 @@ export default function EvaluadorPrestamoModal({
               <Calculator className="w-5 h-5 text-hueso" />
             </div>
             <div className="min-w-0">
-              <h3 className="text-sm sm:text-base font-black leading-tight truncate">
+              <h3 className="text-sm sm:text-base font-black leading-tight">
                 Préstamos y Costo Real (CFT)
               </h3>
-              <p className="text-[11px] text-petroleo-100 truncate">
-                Evaluá si te conviene y registrá tus cuotas sin mezclar ventas
+              <p className="text-[11px] text-petroleo-100 leading-snug">
+                Evaluá si te conviene sin mezclar tus ventas
               </p>
             </div>
           </div>
@@ -309,9 +310,12 @@ export default function EvaluadorPrestamoModal({
                       <button
                         key={q}
                         type="button"
-                        onClick={() => setCuotasStr(String(q))}
+                        onClick={() => {
+                          setCuotasStr(String(q));
+                          setModoCuotasOtro(false);
+                        }}
                         className={`px-3 py-1.5 rounded-xl text-xs font-extrabold border-2 transition ${
-                          cuotasNum === q
+                          !modoCuotasOtro && cuotasNum === q
                             ? 'bg-petroleo text-white border-petroleo'
                             : 'bg-slate-50 text-slate-700 border-slate-200'
                         }`}
@@ -323,10 +327,24 @@ export default function EvaluadorPrestamoModal({
                       type="number"
                       min="1"
                       max="120"
-                      value={cuotasStr}
-                      onChange={(e) => setCuotasStr(e.target.value)}
+                      placeholder="Otro"
+                      value={!modoCuotasOtro && CUOTAS_RAPIDAS.includes(cuotasNum) ? '' : cuotasStr}
+                      onFocus={() => setModoCuotasOtro(true)}
+                      onChange={(e) => {
+                        setModoCuotasOtro(true);
+                        setCuotasStr(e.target.value);
+                      }}
+                      onBlur={() => {
+                        const v = Math.round(parseMontoSeguro(cuotasStr, 0));
+                        if (!v) {
+                          setCuotasStr('12');
+                          setModoCuotasOtro(false);
+                        } else if (CUOTAS_RAPIDAS.includes(v)) {
+                          setModoCuotasOtro(false);
+                        }
+                      }}
                       aria-label="Cantidad de cuotas personalizada"
-                      className="w-16 px-2.5 py-1.5 rounded-xl border-2 border-slate-200 bg-white text-xs font-black text-center text-petroleo focus:outline-none focus:border-petroleo"
+                      className="w-16 px-2.5 py-1.5 rounded-xl border-2 border-slate-200 bg-white text-xs font-black text-center text-petroleo focus:outline-none focus:border-petroleo placeholder:text-slate-400 placeholder:font-bold"
                     />
                   </div>
                 </div>

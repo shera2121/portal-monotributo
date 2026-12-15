@@ -15,6 +15,10 @@ import {
   crearPrestamoActivo,
   registrarPagoCuotaPrestamo
 } from '../src/utils/evaluadorPrestamo.js';
+import {
+  crearGastoFijo,
+  marcarGastoFijoPagadoMes
+} from '../src/utils/gastosFijos.js';
 
 const PERIODO = '2026-12';
 
@@ -298,10 +302,12 @@ test('InicioTab respeta jerarquía vertical: semáforo compacto -> botones -> Tu
   assert.match(inicioSrc, /Banco \/ Billetera/);
   assert.match(inicioSrc, /Te deben/);
   assert.match(inicioSrc, /Tus gastos/);
-  assert.match(inicioSrc, /Reserva \+ Colchón 15%/);
+  assert.match(inicioSrc, /Monotributo \+ Colchón 15%/);
   assert.match(inicioSrc, /sin tocar tus pagos ni tu colchón/);
   assert.match(inicioSrc, /Tu plata · \{resumenFinanciero\.nombreMes\}/);
-  assert.match(inicioSrc, /¿Te ofrecieron un préstamo\? Evaluá si te conviene/);
+  assert.match(inicioSrc, /\+ Agregar gastos fijos del mes \(alquiler, luz, internet\.\.\.\)/);
+  assert.match(inicioSrc, /Gastos fijos/);
+  assert.match(inicioSrc, /Préstamos \/ CFT/);
 });
 
 test('Ingreso de préstamo en BANCO o EFECTIVO aumenta el saldo elegido sin contaminar totalCobradoMes, colchón 15% ni Monotributo', () => {
@@ -419,4 +425,147 @@ test('Pago de cuota mensual descuenta del medio elegido, pasa de reservaPrestamo
   assert.equal(resConPago.totalReservaYColchon, 210000);
   // Disponible libre = 1.000k - 180k - 210k = 610k (idéntico a si hubiera estado en reservaPrestamos)
   assert.equal(resConPago.limiteLibre, 610000);
+});
+
+test('Gastos fijos pendientes + cuota de préstamo + Monotributo + colchón 15% generan barra de 5 tramos y consejo completo', () => {
+  const prestamo = crearPrestamoActivo({
+    id: 'PRES-A',
+    nombre: 'Banco Galicia',
+    montoRecibido: 600000,
+    cantidadCuotas: 12,
+    valorCuota: 70000,
+    destino: 'INVERSION',
+    fechaIngreso: '2026-10-01',
+    registrarIngresoEnCaja: false,
+    cuotasYaPagadas: 1
+  });
+
+  const fijoAlquiler = crearGastoFijo({
+    id: 'GF-ALQ',
+    nombre: 'Alquiler',
+    monto: 150000,
+    clasificacionGasto: 'Gasto operativo'
+  });
+
+  const res = calcularResumenFinancieroInicio({
+    cliente: { Categoria_Actual: 'C', Dia_Vencimiento: 20, Importe_Cuota: 60000 },
+    ventas: [
+      {
+        id: 'V-1',
+        tipoComprobante: 'Factura C',
+        fecha: '2026-12-04',
+        periodo: PERIODO,
+        condicionVenta: 'Transferencia / Mercado Pago',
+        estadoPago: 'Cobrada',
+        importe: 1000000
+      }
+    ],
+    comprasGastos: [
+      { id: 'G-1', fecha: '2026-12-05', periodo: PERIODO, importe: 100000 }
+    ],
+    prestamosActivos: [prestamo],
+    gastosFijos: [fijoAlquiler],
+    periodo: PERIODO
+  });
+
+  assert.equal(res.gastosFijosPendientes, 150000);
+  assert.equal(res.reservaPrestamos, 70000);
+  assert.equal(res.detalleCuotaPrestamo, 'Cuota 2/12');
+  assert.equal(res.reservaMonotributo, 60000);
+  assert.equal(res.colchonFinanciero, 150000);
+  assert.equal(res.reservaMonotributoYColchon, 210000);
+  // limiteLibre = 1.000.000 - 100.000 (gastos) - 150.000 (fijos pend) - 70.000 (cuota) - 210.000 (Monotributo+Colchón) = 470.000
+  assert.equal(res.limiteLibre, 470000);
+
+  // Barra de 5 tramos suma 100%
+  assert.equal(res.barra.pctGastos, 10);
+  assert.equal(res.barra.pctGastosFijos, 15);
+  assert.equal(res.barra.pctPrestamo, 7);
+  assert.equal(res.barra.pctMonotributoColchon, 21);
+  assert.equal(res.barra.pctLibre, 47);
+
+  // Consejo menciona gastos fijos, cuota de préstamo, Monotributo y colchón
+  assert.match(res.recomendacion.texto, /150\.000,00 para tus gastos fijos/);
+  assert.match(res.recomendacion.texto, /70\.000,00 para tu cuota de préstamo/);
+  assert.match(res.recomendacion.texto, /60\.000,00 para el Monotributo/);
+  assert.match(res.recomendacion.texto, /470\.000,00 libres/);
+});
+
+test('Cero doble conteo en gastos fijos: con boleta (viaComprobante: true) y sin boleta (viaComprobante: false)', () => {
+  const cliente = { Categoria_Actual: 'C', Importe_Cuota: 50000 };
+  const ventas = [
+    {
+      id: 'V-1',
+      tipoComprobante: 'Factura C',
+      fecha: '2026-12-03',
+      periodo: PERIODO,
+      condicionVenta: 'Transferencia / Mercado Pago',
+      estadoPago: 'Cobrada',
+      importe: 800000
+    }
+  ];
+
+  const fijoInternet = crearGastoFijo({
+    id: 'GF-INT',
+    nombre: 'Internet',
+    monto: 40000,
+    clasificacionGasto: 'Gasto operativo'
+  });
+
+  // Estado inicial: Internet pendiente (40k en gastosFijosPendientes)
+  const antesDePagar = calcularResumenFinancieroInicio({
+    cliente,
+    ventas,
+    comprasGastos: [],
+    gastosFijos: [fijoInternet],
+    periodo: PERIODO
+  });
+  // 800k - 40k (fijo pend) - 50k (monotributo) - 120k (15% colchón) = 590k
+  assert.equal(antesDePagar.limiteLibre, 590000);
+  assert.equal(antesDePagar.bancoBilletera, 800000);
+
+  // Caso A: se paga CON boleta -> pasa a comprasGastos (gastosMes = 40k) y viaComprobante = true
+  const fijoPagadoConBoleta = marcarGastoFijoPagadoMes(fijoInternet, {
+    mesKey: PERIODO,
+    viaComprobante: true,
+    fecha: '2026-12-09'
+  });
+  const despuesConBoleta = calcularResumenFinancieroInicio({
+    cliente,
+    ventas,
+    comprasGastos: [
+      { id: 'G-INT', fecha: '2026-12-09', periodo: PERIODO, importe: 40000, clasificacion: 'Gasto operativo' }
+    ],
+    gastosFijos: [fijoPagadoConBoleta],
+    periodo: PERIODO
+  });
+  assert.equal(despuesConBoleta.gastosMes, 40000);
+  assert.equal(despuesConBoleta.gastosFijosPendientes, 0);
+  assert.equal(despuesConBoleta.gastosFijosPagadosConComprobante, 40000);
+  assert.equal(despuesConBoleta.gastosEfectivosMes, 40000); // NO duplica los 40k
+  assert.equal(despuesConBoleta.limiteLibre, antesDePagar.limiteLibre); // Idéntico: 590.000
+  assert.equal(despuesConBoleta.totalCobradoMes, 800000);
+
+  // Caso B: se paga SIN boleta por BANCO -> no entra en comprasGastos, pero suma a gastosEfectivosMes y descuenta bancoBilletera
+  const fijoPagadoSinBoleta = marcarGastoFijoPagadoMes(fijoInternet, {
+    mesKey: PERIODO,
+    viaComprobante: false,
+    medioPago: 'BANCO',
+    fecha: '2026-12-09'
+  });
+  const despuesSinBoleta = calcularResumenFinancieroInicio({
+    cliente,
+    ventas,
+    comprasGastos: [],
+    gastosFijos: [fijoPagadoSinBoleta],
+    periodo: PERIODO
+  });
+  assert.equal(despuesSinBoleta.gastosMes, 0); // No contamina Art. 20
+  assert.equal(despuesSinBoleta.gastosFijosPendientes, 0);
+  assert.equal(despuesSinBoleta.gastosFijosPagadosSinComprobante, 40000);
+  assert.equal(despuesSinBoleta.gastosEfectivosMes, 40000);
+  assert.equal(despuesSinBoleta.bancoBilletera, 760000); // 800k - 40k
+  assert.equal(despuesSinBoleta.totalCobradoMes, 800000); // No altera totalCobradoMes
+  assert.equal(despuesSinBoleta.colchonFinanciero, 120000); // No altera 15%
+  assert.equal(despuesSinBoleta.limiteLibre, antesDePagar.limiteLibre); // Idéntico: 590.000
 });

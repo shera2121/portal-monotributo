@@ -104,11 +104,19 @@ export function evaluarPrestamo({
   const limiteLibre = Math.max(0, r2(resumenMes?.limiteLibre || 0));
   const gastosYCuotasPagadasMes = Math.max(
     0,
-    r2(resumenMes?.gastosYCuotasPagadasMes ?? resumenMes?.gastosMes ?? 0)
+    r2(
+      resumenMes?.gastosEfectivosMes ??
+        resumenMes?.gastosYCuotasPagadasMes ??
+        resumenMes?.gastosMes ??
+        0
+    )
   );
   const reservaActual = Math.max(
     0,
-    r2(resumenMes?.totalReservaYColchon ?? resumenMes?.reservaYColchon ?? 0)
+    r2(
+      (resumenMes?.gastosFijosPendientes || 0) +
+        (resumenMes?.totalReservaYColchon ?? resumenMes?.reservaYColchon ?? 0)
+    )
   );
 
   const nuevoLimiteLibre = r2(Math.max(0, limiteLibre - cuota));

@@ -5,6 +5,7 @@ import {
   Banknote,
   BellRing,
   Calculator,
+  CalendarClock,
   ChevronRight,
   Clock,
   Landmark,
@@ -19,6 +20,7 @@ import {
 import { formatARS } from '../utils/fiscalCalculations.js';
 import { calcularResumenFinancieroInicio } from '../utils/resumenFinancieroInicio.js';
 import EvaluadorPrestamoModal from './EvaluadorPrestamoModal.jsx';
+import GastosFijosModal from './GastosFijosModal.jsx';
 import InstallPwaBanner from './InstallPwaBanner.jsx';
 import NovedadesBanner from './NovedadesBanner.jsx';
 
@@ -33,6 +35,7 @@ export default function InicioTab({
   comprasGastos = [],
   movimientosCuaderno = [],
   prestamosActivos = [],
+  gastosFijos = [],
   pendientesACobrarBackend = null,
   alertasAccionables = [],
   novedades = [],
@@ -40,6 +43,12 @@ export default function InicioTab({
   onRegistrarPagoCuota,
   onDeshacerPagoCuota,
   onEliminarPrestamo,
+  onAgregarGastoFijo,
+  onEditarGastoFijo,
+  onEliminarGastoFijo,
+  onMarcarGastoFijoPagado,
+  onDeshacerPagoGastoFijo,
+  onPagarGastoFijoConBoleta,
   onIrAVentas,
   onIrAGastos,
   onIrAMisGastos,
@@ -50,6 +59,7 @@ export default function InicioTab({
 }) {
   const [modalPrestamosAbierto, setModalPrestamosAbierto] = useState(false);
   const [solapaPrestamosInicial, setSolapaPrestamosInicial] = useState('evaluar');
+  const [modalGastosFijosAbierto, setModalGastosFijosAbierto] = useState(false);
   const planActivo = planInfo || cliente?.planInfo || null;
   const tieneIaGastos = Boolean(esSesionDemo) || planActivo?.features?.lecturaIaGastos !== false;
   const porcentajeConsumido = Math.max(
@@ -93,6 +103,7 @@ export default function InicioTab({
         comprasGastos,
         movimientosCuaderno,
         prestamosActivos,
+        gastosFijos,
         pendientesACobrarBackend,
         hasComercio
       }),
@@ -102,6 +113,7 @@ export default function InicioTab({
       comprasGastos,
       movimientosCuaderno,
       prestamosActivos,
+      gastosFijos,
       pendientesACobrarBackend,
       hasComercio
     ]
@@ -285,13 +297,13 @@ export default function InicioTab({
           </button>
         </div>
 
-        {/* Gráfico horizontal simple apilado (3 tramos) + Colchón 15% + Límite libre */}
-        <div className="space-y-2.5 pt-1 border-t border-slate-100">
+        {/* Gráfico horizontal simple apilado (hasta 5 tramos) + Desglose vertical compacto */}
+        <div className="space-y-3 pt-1 border-t border-slate-100">
           {resumenFinanciero.totalCobradoMes > 0 ? (
             <>
               <div
                 role="img"
-                aria-label="Distribución mensual de gastos, reserva y disponible"
+                aria-label="Distribución mensual de gastos, gastos fijos, cuota de préstamo, reserva y disponible"
                 className="w-full h-3.5 rounded-full bg-slate-100 border border-slate-200 overflow-hidden flex"
               >
                 {barra.pctGastos > 0 && (
@@ -300,75 +312,166 @@ export default function InicioTab({
                     style={{ width: `${barra.pctGastos}%` }}
                   />
                 )}
-                {barra.pctReservaColchon > 0 && (
+                {barra.pctGastosFijos > 0 && (
+                  <div
+                    className="bg-amber-600 h-full transition-all duration-500"
+                    style={{ width: `${barra.pctGastosFijos}%` }}
+                  />
+                )}
+                {barra.pctPrestamo > 0 && (
+                  <div
+                    className="bg-sky-600 h-full transition-all duration-500"
+                    style={{ width: `${barra.pctPrestamo}%` }}
+                  />
+                )}
+                {barra.pctMonotributoColchon > 0 && (
                   <div
                     className="bg-petroleo h-full transition-all duration-500"
-                    style={{ width: `${barra.pctReservaColchon}%` }}
+                    style={{ width: `${barra.pctMonotributoColchon}%` }}
                   />
                 )}
                 {barra.pctLibre > 0 && (
                   <div
-                    className="bg-emerald-500 h-full transition-all duration-500"
+                    className="bg-emerald-600 h-full transition-all duration-500"
                     style={{ width: `${barra.pctLibre}%` }}
                   />
                 )}
               </div>
 
-              <div className="grid grid-cols-3 gap-1.5 text-[10px]">
-                <div className="flex items-start gap-1.5 min-w-0">
-                  <span
-                    className={`w-2.5 h-2.5 rounded-full shrink-0 mt-0.5 ${
-                      barra.alertaRojo ? 'bg-red-500' : 'bg-ladrillo'
-                    }`}
-                  />
-                  <div className="min-w-0">
-                    <span className="text-slate-500 font-bold block leading-tight">
-                      {resumenFinanciero.pagosCuotasMes > 0
-                        ? 'Gastos y cuotas pagadas'
-                        : 'Gastos'}
-                    </span>
-                    <strong className="text-slate-900 font-black tabular-nums block">
-                      {formatARS(resumenFinanciero.gastosYCuotasPagadasMes)}
-                    </strong>
-                    {resumenFinanciero.pagosCuotasMes > 0 && (
-                      <span className="text-[9px] text-slate-500 font-semibold block leading-tight">
-                        Incluye {formatARS(resumenFinanciero.pagosCuotasMes)} cuotas
+              {/* Desglose vertical compacto (1 fila por concepto) */}
+              <div className="divide-y divide-slate-100 text-xs">
+                <div className="flex items-center justify-between gap-2 py-1.5">
+                  <span className="inline-flex items-center gap-2 min-w-0">
+                    <span
+                      className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                        barra.alertaRojo ? 'bg-red-500' : 'bg-ladrillo'
+                      }`}
+                    />
+                    <span className="min-w-0">
+                      <span className="font-bold text-slate-700 block leading-tight">
+                        Gastos del mes
                       </span>
-                    )}
-                  </div>
+                      {(resumenFinanciero.pagosCuotasMes > 0 ||
+                        resumenFinanciero.gastosFijosPagadosSinComprobante > 0) && (
+                        <span className="text-[10px] text-slate-500 font-semibold block leading-tight">
+                          Incluye{' '}
+                          {[
+                            resumenFinanciero.pagosCuotasMes > 0
+                              ? `${formatARS(resumenFinanciero.pagosCuotasMes)} cuotas`
+                              : '',
+                            resumenFinanciero.gastosFijosPagadosSinComprobante > 0
+                              ? `${formatARS(resumenFinanciero.gastosFijosPagadosSinComprobante)} fijos sin boleta`
+                              : ''
+                          ]
+                            .filter(Boolean)
+                            .join(' y ')}
+                        </span>
+                      )}
+                    </span>
+                  </span>
+                  <strong className="font-black text-slate-900 tabular-nums shrink-0">
+                    {formatARS(resumenFinanciero.gastosEfectivosMes)}
+                  </strong>
                 </div>
 
-                <div className="flex items-start gap-1.5 min-w-0">
-                  <span className="w-2.5 h-2.5 rounded-full bg-petroleo shrink-0 mt-0.5" />
-                  <div className="min-w-0">
-                    <span className="text-slate-500 font-bold block leading-tight">
-                      Reserva + Colchón 15%
-                    </span>
-                    <strong className="text-petroleo font-black tabular-nums block">
-                      {formatARS(resumenFinanciero.totalReservaYColchon)}
-                    </strong>
-                    {resumenFinanciero.reservaPrestamos > 0 && (
-                      <span className="text-[9px] text-slate-500 font-semibold block leading-tight">
-                        Incl. {formatARS(resumenFinanciero.reservaPrestamos)} préstamo
+                {resumenFinanciero.gastosFijosCount > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => setModalGastosFijosAbierto(true)}
+                    className="w-full flex items-center justify-between gap-2 py-1.5 hover:bg-slate-50 rounded-lg px-1 -mx-1 transition text-left"
+                  >
+                    <span className="inline-flex items-center gap-2 min-w-0">
+                      <span
+                        className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                          resumenFinanciero.gastosFijosPendientesCount > 0
+                            ? 'bg-amber-600'
+                            : 'bg-emerald-600'
+                        }`}
+                      />
+                      <span className="font-bold text-slate-700 truncate">
+                        {resumenFinanciero.gastosFijosPendientesCount > 0
+                          ? `Gastos fijos pendientes (${resumenFinanciero.gastosFijosPendientesCount})`
+                          : 'Gastos fijos'}
                       </span>
-                    )}
+                      {resumenFinanciero.gastosFijosPendientesCount === 0 && (
+                        <span className="text-[10px] font-black bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded-md shrink-0">
+                          Pagos ✓
+                        </span>
+                      )}
+                    </span>
+                    <strong className="font-black text-amber-700 tabular-nums shrink-0">
+                      {formatARS(resumenFinanciero.gastosFijosPendientes)}
+                    </strong>
+                  </button>
+                ) : (
+                  <div className="py-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setModalGastosFijosAbierto(true)}
+                      className="text-[11px] font-extrabold text-petroleo hover:text-ladrillo underline text-left"
+                    >
+                      + Agregar gastos fijos del mes (alquiler, luz, internet...)
+                    </button>
                   </div>
+                )}
+
+                {resumenFinanciero.prestamosActivosCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSolapaPrestamosInicial('mis');
+                      setModalPrestamosAbierto(true);
+                    }}
+                    className="w-full flex items-center justify-between gap-2 py-1.5 hover:bg-slate-50 rounded-lg px-1 -mx-1 transition text-left"
+                  >
+                    <span className="inline-flex items-center gap-2 min-w-0">
+                      <span className="w-2.5 h-2.5 rounded-full bg-sky-600 shrink-0" />
+                      <span className="font-bold text-slate-700 truncate">
+                        Cuota préstamo
+                        {resumenFinanciero.detalleCuotaPrestamo
+                          ? ` · ${resumenFinanciero.detalleCuotaPrestamo.replace(/^Cuota\s+/i, '')}`
+                          : ''}
+                      </span>
+                      {resumenFinanciero.todasCuotasPrestamoPagadasMes && (
+                        <span className="text-[10px] font-black bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded-md shrink-0">
+                          Pagada ✓
+                        </span>
+                      )}
+                    </span>
+                    <strong className="font-black text-sky-700 tabular-nums shrink-0">
+                      {formatARS(
+                        resumenFinanciero.todasCuotasPrestamoPagadasMes
+                          ? resumenFinanciero.pagosCuotasMes
+                          : resumenFinanciero.reservaPrestamos
+                      )}
+                    </strong>
+                  </button>
+                )}
+
+                <div className="flex items-center justify-between gap-2 py-1.5">
+                  <span className="inline-flex items-center gap-2 min-w-0">
+                    <span className="w-2.5 h-2.5 rounded-full bg-petroleo shrink-0" />
+                    <span className="font-bold text-slate-700">Monotributo + Colchón 15%</span>
+                  </span>
+                  <strong className="font-black text-petroleo tabular-nums shrink-0">
+                    {formatARS(resumenFinanciero.reservaMonotributoYColchon)}
+                  </strong>
                 </div>
 
-                <div className="flex items-start gap-1.5 min-w-0">
-                  <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0 mt-0.5" />
-                  <div className="min-w-0">
-                    <span className="text-slate-500 font-bold block leading-tight">Disponible</span>
-                    <strong className="text-emerald-700 font-black tabular-nums block">
-                      {formatARS(resumenFinanciero.limiteLibre)}
-                    </strong>
-                  </div>
+                <div className="flex items-center justify-between gap-2 py-1.5">
+                  <span className="inline-flex items-center gap-2 min-w-0">
+                    <span className="w-2.5 h-2.5 rounded-full bg-emerald-600 shrink-0" />
+                    <span className="font-bold text-emerald-800">Disponible libre</span>
+                  </span>
+                  <strong className="font-black text-emerald-700 tabular-nums shrink-0">
+                    {formatARS(resumenFinanciero.limiteLibre)}
+                  </strong>
                 </div>
               </div>
 
               {resumenFinanciero.gastosSuperanCobrado ? (
                 <p className="text-xs font-extrabold text-red-800 bg-red-50 border border-red-200 rounded-2xl px-3 py-2">
-                  Faltan <strong>{formatARS(resumenFinanciero.faltanteParaCubrir)}</strong> por cobrar para cubrir gastos y cuota del mes.
+                  Faltan <strong>{formatARS(resumenFinanciero.faltanteParaCubrir)}</strong> por cobrar para cubrir gastos, fijos y obligaciones del mes.
                 </p>
               ) : (
                 <p className="text-xs font-extrabold text-emerald-900 bg-emerald-50 border border-emerald-200 rounded-2xl px-3 py-2">
@@ -424,27 +527,49 @@ export default function InicioTab({
           )}
         </div>
 
-        {/* Acceso discreto al Evaluador de Préstamos y CFT / Mis Préstamos */}
-        <button
-          type="button"
-          onClick={() => {
-            setSolapaPrestamosInicial(resumenFinanciero.prestamosActivosCount > 0 ? 'mis' : 'evaluar');
-            setModalPrestamosAbierto(true);
-          }}
-          className="w-full py-2.5 px-3 rounded-2xl bg-[#F8FAFC] hover:bg-petroleo-50 border border-slate-200 text-petroleo font-extrabold text-xs flex items-center justify-between gap-2 transition"
-        >
-          <span className="inline-flex items-center gap-2 min-w-0">
-            <Calculator className="w-3.5 h-3.5 text-ladrillo shrink-0" />
-            <span className="text-left leading-snug">
-              {resumenFinanciero.prestamosActivosCount > 0
-                ? `Préstamos y cuotas (${resumenFinanciero.prestamosActivosCount} ${
-                    resumenFinanciero.prestamosActivosCount === 1 ? 'activo' : 'activos'
-                  }) · Evaluar o registrar pago`
-                : '¿Te ofrecieron un préstamo? Evaluá si te conviene'}
+        {/* Accesos rápidos compactos: Gastos fijos y Préstamos / CFT */}
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => setModalGastosFijosAbierto(true)}
+            className="py-2.5 px-3 rounded-2xl bg-[#F8FAFC] hover:bg-petroleo-50 border border-slate-200 text-petroleo font-extrabold text-xs flex items-center justify-between gap-1.5 transition"
+          >
+            <span className="inline-flex items-center gap-1.5 min-w-0">
+              <CalendarClock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+              <span className="text-left leading-tight">
+                Gastos fijos
+                {resumenFinanciero.gastosFijosPendientesCount > 0
+                  ? ` (${resumenFinanciero.gastosFijosPendientesCount})`
+                  : resumenFinanciero.gastosFijosCount > 0
+                    ? ' ✓'
+                    : ''}
+              </span>
             </span>
-          </span>
-          <ArrowRight className="w-3.5 h-3.5 text-ladrillo shrink-0" />
-        </button>
+            <ArrowRight className="w-3.5 h-3.5 text-ladrillo shrink-0" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setSolapaPrestamosInicial(
+                resumenFinanciero.prestamosActivosCount > 0 ? 'mis' : 'evaluar'
+              );
+              setModalPrestamosAbierto(true);
+            }}
+            className="py-2.5 px-3 rounded-2xl bg-[#F8FAFC] hover:bg-petroleo-50 border border-slate-200 text-petroleo font-extrabold text-xs flex items-center justify-between gap-1.5 transition"
+          >
+            <span className="inline-flex items-center gap-1.5 min-w-0">
+              <Calculator className="w-3.5 h-3.5 text-ladrillo shrink-0" />
+              <span className="text-left leading-tight">
+                Préstamos / CFT
+                {resumenFinanciero.prestamosActivosCount > 0
+                  ? ` (${resumenFinanciero.prestamosActivosCount})`
+                  : ''}
+              </span>
+            </span>
+            <ArrowRight className="w-3.5 h-3.5 text-ladrillo shrink-0" />
+          </button>
+        </div>
       </section>
 
       {/* 4. ALERTAS ACCIONABLES: PARA REVISAR HOY */}
@@ -513,6 +638,19 @@ export default function InicioTab({
         onRegistrarPagoCuota={onRegistrarPagoCuota}
         onDeshacerPagoCuota={onDeshacerPagoCuota}
         onEliminarPrestamo={onEliminarPrestamo}
+        onToast={onToast}
+      />
+
+      <GastosFijosModal
+        abierto={modalGastosFijosAbierto}
+        gastosFijos={gastosFijos}
+        onCerrar={() => setModalGastosFijosAbierto(false)}
+        onAgregarGastoFijo={onAgregarGastoFijo}
+        onEditarGastoFijo={onEditarGastoFijo}
+        onEliminarGastoFijo={onEliminarGastoFijo}
+        onPagarConBoleta={(gasto) => onPagarGastoFijoConBoleta?.(gasto)}
+        onMarcarPagadoSinBoleta={onMarcarGastoFijoPagado}
+        onDeshacerPago={onDeshacerPagoGastoFijo}
         onToast={onToast}
       />
     </div>

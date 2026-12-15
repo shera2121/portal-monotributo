@@ -38,6 +38,7 @@ import {
   normalizarRespuestaOcr,
   obtenerClasificacionGastoPorUnidad
 } from '../utils/ocrMapper.js';
+import { normalizarClasificacionGastoFijo } from '../utils/gastosFijos.js';
 import { consumirArchivoCompartido } from '../utils/shareTargetStore.js';
 import { parsearDictadoComprobante } from '../utils/voiceParser.js';
 import LoadingOverlay from './LoadingOverlay.jsx';
@@ -57,6 +58,9 @@ export default function CargarComprobanteTab({
   unidadActiva = null,
   modoDemo = false,
   sharedFileNonce = 0,
+  gastoFijoPrecargado = null,
+  onConsumirGastoFijoPrecargado,
+  onGastoFijoPagadoConBoleta,
   onAnalizarComprobante,
   onSubirComprobante,
   onIrAHistorial,
@@ -94,14 +98,40 @@ export default function CargarComprobanteTab({
   }, [unidadActiva?.id, unidadImputadaId]);
 
   useEffect(() => {
-    if (!camposEditadosRef.current.has('clasificacion')) {
+    if (!gastoFijoOrigen) {
       setClasificacion((prev) =>
         prev === 'Resumen Bancario / Mercado Pago'
           ? prev
           : obtenerClasificacionGastoPorUnidad(unidadActiva, cliente)
       );
     }
-  }, [unidadActiva, cliente]);
+  }, [unidadActiva, cliente, gastoFijoOrigen]);
+
+  useEffect(() => {
+    if (!gastoFijoPrecargado?.gastoFijoOrigenId) return;
+    camposEditadosRef.current.clear();
+    camposEditadosRef.current.add('clasificacion');
+    camposEditadosRef.current.add('observacion');
+    camposEditadosRef.current.add('proveedor');
+    camposEditadosRef.current.add('importe');
+
+    const clasif = normalizarClasificacionGastoFijo(gastoFijoPrecargado.clasificacionGasto);
+    setClasificacion(clasif);
+    const montoRaw = parseMontoSeguro(gastoFijoPrecargado.monto, 0);
+    setImporteStr(
+      montoRaw > 0 ? formatearImporteInputAR(String(montoRaw).replace('.', ',')) : ''
+    );
+    const nom = String(gastoFijoPrecargado.nombre || '').trim();
+    setProveedor(nom);
+    setObservacion(nom ? `Gasto fijo mensual: ${nom}` : 'Gasto fijo mensual');
+    setEstadoPago('Pagado');
+    setMontoParcialStr('');
+    setMostrarManualesOpcionales(true);
+    setGastoFijoOrigen({
+      id: gastoFijoPrecargado.gastoFijoOrigenId,
+      nombre: nom || 'Gasto fijo'
+    });
+  }, [gastoFijoPrecargado?.nonce]);
 
   const unidadImputadaObj = useMemo(() => {
     if (unidadImputadaId === 'COMPARTIDO') return null;
@@ -146,6 +176,7 @@ export default function CargarComprobanteTab({
   const [avisoVoz, setAvisoVoz] = useState('');
   const [enviando, setEnviando] = useState(false);
   const [resultadoConciliacion, setResultadoConciliacion] = useState(null);
+  const [gastoFijoOrigen, setGastoFijoOrigen] = useState(null);
 
   // Control de edición manual (para no pisar campos editados por el usuario) y cancelación OCR
   const camposEditadosRef = useRef(new Set());
@@ -229,6 +260,7 @@ export default function CargarComprobanteTab({
     cancelarOcrEnCurso();
     camposEditadosRef.current.clear();
     setArchivo(null);
+    setGastoFijoOrigen(null);
     setClasificacion(obtenerClasificacionGastoPorUnidad(unidadActiva, cliente));
     setFecha(getHoyISO());
     setImporteStr('');
@@ -698,6 +730,12 @@ export default function CargarComprobanteTab({
         return;
       }
 
+      if (gastoFijoOrigen?.id) {
+        onGastoFijoPagadoConBoleta?.(gastoFijoOrigen.id, fecha || getHoyISO());
+        setGastoFijoOrigen(null);
+        onConsumirGastoFijoPrecargado?.();
+      }
+
       if (res?.resumenConciliacion) {
         setResultadoConciliacion(res.resumenConciliacion);
         limpiarFormulario({ mantenerResultadoConciliacion: true });
@@ -956,6 +994,27 @@ export default function CargarComprobanteTab({
               Mejorar
             </span>
           </button>
+        )}
+
+        {gastoFijoOrigen && (
+          <div className="p-3 rounded-2xl bg-petroleo-50 border border-petroleo/25 text-xs font-bold text-petroleo flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-2 min-w-0">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              <span>
+                Pagando gasto fijo: <strong>{gastoFijoOrigen.nombre}</strong> · Al enviar se marcará pagado este mes.
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setGastoFijoOrigen(null);
+                onConsumirGastoFijoPrecargado?.();
+              }}
+              className="text-[11px] font-extrabold underline shrink-0"
+            >
+              Desvincular
+            </button>
+          </div>
         )}
 
         {recibidoPorShareTarget && (
