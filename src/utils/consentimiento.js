@@ -342,3 +342,36 @@ export function detectarCanalDispositivo() {
     userAgent: ua.slice(0, 140)
   };
 }
+
+/**
+ * Construye el payload de aceptación v2.1 esperado por Bot1 - Comprobantes PROD
+ * a partir de la casilla única simplificada en ConsentimientoGate.
+ */
+export function construirPayloadConsentimientoUnificado({
+  aceptoTodo = false,
+  cliente = null,
+  canal = 'Portal PWA',
+  userAgent = ''
+} = {}) {
+  if (!aceptoTodo) {
+    return {
+      ok: false,
+      error: 'Confirmá la casilla de aceptación para continuar.'
+    };
+  }
+  return {
+    ok: true,
+    payload: {
+      cuit: String(cliente?.CUIT || '').replace(/\D/g, ''),
+      nombre: String(cliente?.Cliente || 'Cliente').trim() || 'Cliente',
+      canal,
+      userAgent,
+      aceptoTerminos: true,
+      aceptoPrivacidad: true,
+      aceptoAutorizacion: true,
+      confirmado: true,
+      versionTerminos: VERSION_TERMINOS_VIGENTE,
+      versionPrivacidad: VERSION_PRIVACIDAD_VIGENTE
+    }
+  };
+}

@@ -8,6 +8,7 @@ import { AlertCircle, Mic, MicOff, Sparkles, Square } from 'lucide-react';
 export default function VoiceInputButton({
   titulo = 'Dictar por voz',
   ejemplo = '',
+  compact = false,
   onResultadoFinal,
   className = ''
 }) {
@@ -131,6 +132,47 @@ export default function VoiceInputButton({
       );
     }
   };
+
+  if (compact) {
+    return (
+      <div className={`space-y-1.5 ${className}`}>
+        <button
+          type="button"
+          onClick={escuchando ? detener : iniciar}
+          className={`w-full py-2.5 px-3 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 border transition active:scale-[0.98] ${
+            escuchando
+              ? 'bg-red-600 hover:bg-red-700 text-white border-red-600 shadow-sm'
+              : 'bg-hueso/80 hover:bg-hueso text-petroleo border-hueso-border'
+          }`}
+        >
+          {escuchando ? (
+            <>
+              <Square className="w-3.5 h-3.5 fill-current shrink-0" />
+              <span className="truncate">Listo · Escuchando</span>
+            </>
+          ) : (
+            <>
+              <Mic className="w-3.5 h-3.5 text-ladrillo shrink-0" />
+              <span className="truncate">{titulo}</span>
+            </>
+          )}
+        </button>
+
+        {textoEnVivo && (
+          <p className="text-[11px] font-semibold italic text-slate-700 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5">
+            “{textoEnVivo}”
+          </p>
+        )}
+
+        {avisoCompat && (
+          <div className="p-2 rounded-xl bg-amber-50 border border-amber-200 text-[11px] font-semibold text-amber-950 flex items-start gap-1.5">
+            <AlertCircle className="w-3.5 h-3.5 text-amber-700 shrink-0 mt-0.5" />
+            <span>{avisoCompat}</span>
+          </div>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className={`space-y-2 ${className}`}>

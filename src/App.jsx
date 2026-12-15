@@ -217,6 +217,10 @@ function ClientPortalApp() {
     parametrosUrl.sharedParam === '1' || parametrosUrl.seccionParam === 'cargar' ? 'cargar' : ''
   );
   const [gastosSubTabNonce, setGastosSubTabNonce] = useState(0);
+  const [monotributoSubTabExterna, setMonotributoSubTabExterna] = useState(() =>
+    parametrosUrl.seccionParam === 'documentos' ? 'cuota' : ''
+  );
+  const [monotributoSubTabNonce, setMonotributoSubTabNonce] = useState(0);
   const [unidades, setUnidades] = useState([]);
   const [unidadActivaId, setUnidadActivaId] = useState('');
   const [movimientosCuaderno, setMovimientosCuaderno] = useState([]);
@@ -840,7 +844,7 @@ function ClientPortalApp() {
         tipo: 'digitales',
         severidad: 'media',
         titulo: `${n} ${n === 1 ? 'cobro digital sin facturar' : 'cobros digitales sin facturar'}`,
-        subtitulo: 'Transferencias o tarjetas anotadas en Caja Rápida — conviene emitir Factura C',
+        subtitulo: 'Conviene emitir Factura C desde Caja',
         tab: 'ventas',
         subTab: 'caja'
       });
@@ -864,7 +868,8 @@ function ClientPortalApp() {
         severidad: 'alta',
         titulo: 'Tu actividad secundaria está superando a la principal',
         subtitulo: `Comercio ${reglasMixtas.radar.porcentajeComercio}% vs Servicios ${reglasMixtas.radar.porcentajeServicios}%`,
-        tab: 'monotributo'
+        tab: 'monotributo',
+        subTab: 'cuanto'
       });
     }
     if (reglasMixtas?.art20?.alertaExclusion) {
@@ -872,18 +877,20 @@ function ClientPortalApp() {
         id: 'art20-excl',
         tipo: 'critica',
         severidad: 'alta',
-        titulo: `Tus gastos superan el tope Art. 20 (${reglasMixtas.art20.porcentajeLimiteTexto} Cat. K)`,
+        titulo: `Tus gastos superan el tope permitido`,
         subtitulo: 'Revisá urgente tu situación con GR Estudio',
-        tab: 'monotributo'
+        tab: 'monotributo',
+        subTab: 'cuanto'
       });
     } else if (reglasMixtas?.art20?.alertaPreventiva) {
       lista.push({
         id: 'art20-prev',
         tipo: 'preventiva',
         severidad: 'media',
-        titulo: `Compras al ${reglasMixtas.art20.porcentajeConsumido.toFixed(0)}% del límite Art. 20`,
-        subtitulo: 'Acercándote al tope sobre Categoría K',
-        tab: 'monotributo'
+        titulo: `Gastos al ${reglasMixtas.art20.porcentajeConsumido.toFixed(0)}% del límite anual`,
+        subtitulo: 'Acercándote al tope permitido de compras',
+        tab: 'monotributo',
+        subTab: 'cuanto'
       });
     }
     if (reglasMixtas?.parametrosFisicos?.alertaParametrosFisicos) {
@@ -893,7 +900,8 @@ function ClientPortalApp() {
         severidad: 'alta',
         titulo: `Parámetros físicos superan Cat. ${reglasMixtas.categoriaActual}`,
         subtitulo: `Requiere al menos ${reglasMixtas.parametrosFisicos.categoriaMinimaFisicos}`,
-        tab: 'monotributo'
+        tab: 'monotributo',
+        subTab: 'actividad'
       });
     }
     if (alertasNoLeidas > 0) {
@@ -904,7 +912,7 @@ function ClientPortalApp() {
         titulo: `${alertasNoLeidas} ${alertasNoLeidas === 1 ? 'aviso nuevo' : 'avisos nuevos'} de ARCA / Estudio`,
         subtitulo: 'Revisá tu buzón en Mi Monotributo',
         tab: 'monotributo',
-        subTab: 'tramites'
+        subTab: 'cuota'
       });
     }
     return lista;
@@ -1562,7 +1570,10 @@ function ClientPortalApp() {
           </header>
 
           {/* CONTENIDO PRINCIPAL (MOBILE-FIRST CENTRADO EN ESCRITORIO) */}
-          <main className="flex-1 w-full max-w-xl mx-auto px-4 pt-4 pb-28">
+          <main
+            className="flex-1 w-full max-w-xl mx-auto px-4 pt-4 pb-36 sm:pb-32"
+            style={{ paddingBottom: 'calc(8rem + env(safe-area-inset-bottom, 0px))' }}
+          >
             {/* BANNER PARA ACTIVAR HUELLA / ROSTRO / PIN DEL CELULAR TRAS INICIAR SESIÓN */}
             {biometriaDisponible &&
               !bannerBiometriaOculto &&
@@ -1623,6 +1634,8 @@ function ClientPortalApp() {
               <InicioTab
                 key={clienteActual.CUIT}
                 cliente={clienteActual}
+                planInfo={clienteActual?.planInfo || null}
+                esSesionDemo={esSesionDemo}
                 calculos={calculosReales}
                 reglasMixtas={reglasMixtas}
                 hasComercio={unidades.some((u) => u.tipo === 'COMERCIO')}
@@ -1639,6 +1652,8 @@ function ClientPortalApp() {
                   window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
                 onIrAMiMonotributo={() => {
+                  setMonotributoSubTabExterna('cuanto');
+                  setMonotributoSubTabNonce((n) => n + 1);
                   setTabActiva('monotributo');
                   window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
@@ -1648,6 +1663,8 @@ function ClientPortalApp() {
                     setVentasSubTabNonce((n) => n + 1);
                     setTabActiva('ventas');
                   } else {
+                    setMonotributoSubTabExterna(alerta?.subTab || 'cuanto');
+                    setMonotributoSubTabNonce((n) => n + 1);
                     setTabActiva(alerta?.tab || 'monotributo');
                   }
                   window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1734,7 +1751,12 @@ function ClientPortalApp() {
                 unidades={unidades}
                 alertasArca={portalData?.alertasArca || []}
                 novedades={portalData?.novedades || []}
+                solicitudesDocumentos={portalData?.solicitudesTramites || []}
+                ventas={portalData?.ventas || []}
+                comprasGastos={portalData?.comprasGastos || []}
                 cantidadDocumentos={(portalData?.solicitudesTramites || []).length}
+                subTabExterna={monotributoSubTabExterna}
+                subTabNonce={monotributoSubTabNonce}
                 actualizando={cargando}
                 esSesionDemo={esSesionDemo}
                 onActualizarInforme={handleRefrescar}
@@ -1748,12 +1770,6 @@ function ClientPortalApp() {
                 }
                 onSolicitarVep={handleSolicitarVep}
                 onSolicitarConstancia={handleSolicitarConstancia}
-                onIrADocumentos={() => {
-                  setVentasSubTabExterna('historial');
-                  setVentasSubTabNonce((n) => n + 1);
-                  setTabActiva('ventas');
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
-                }}
                 onAbrirUpgradePlan={abrirUpgradePlan}
                 onToast={mostrarToast}
               />

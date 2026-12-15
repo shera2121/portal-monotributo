@@ -7,7 +7,6 @@ import {
   Eye,
   FileDown,
   FileText,
-  RefreshCw,
   Search,
   Share2,
   X,
@@ -78,12 +77,16 @@ export default function HistorialTab({
   comprasGastos = [],
   solicitudesDocumentos = [],
   solapaInicial = 'compras',
+  soloSolapa = '',
   solapaNonce = 0,
   actualizando = false,
-  onRefrescar,
   onToast
 }) {
-  const [solapa, setSolapa] = useState(solapaInicial); // 'ventas' | 'compras' | 'documentos'
+  const [solapaEstado, setSolapaEstado] = useState(soloSolapa || solapaInicial); // 'ventas' | 'compras' | 'documentos'
+  const solapa = soloSolapa || solapaEstado;
+  const setSolapa = (val) => {
+    if (!soloSolapa) setSolapaEstado(val);
+  };
   const [periodo, setPeriodo] = useState('Todos');
   const [filtroTipoDoc, setFiltroTipoDoc] = useState('Todos');
   const [busqueda, setBusqueda] = useState('');
@@ -92,10 +95,12 @@ export default function HistorialTab({
   const [errorPdf, setErrorPdf] = useState('');
 
   useEffect(() => {
-    if (solapaInicial) {
-      setSolapa(solapaInicial);
+    if (soloSolapa) {
+      setSolapaEstado(soloSolapa);
+    } else if (solapaInicial) {
+      setSolapaEstado(solapaInicial);
     }
-  }, [solapaInicial, solapaNonce]);
+  }, [soloSolapa, solapaInicial, solapaNonce]);
 
   const listaActual = solapa === 'ventas' ? ventas : comprasGastos;
 
@@ -571,65 +576,68 @@ export default function HistorialTab({
 
       {/* Cabecera + Solapas Internas */}
       <section className="bg-white rounded-3xl shadow-sm border border-slate-200/80 p-4 space-y-3.5">
-        <div className="flex items-start justify-between gap-2">
-          <div>
-            <h2 className="text-lg font-black text-petroleo leading-tight">Historial y Documentos</h2>
-            <p className="text-xs text-slate-500">
-              Consultá tus ventas, compras y todos los PDFs enviados por el estudio.
-            </p>
-          </div>
-          {onRefrescar && (
-            <button
-              type="button"
-              disabled={actualizando}
-              onClick={onRefrescar}
-              title="Actualizar historial"
-              className="p-2 rounded-xl bg-petroleo-50 hover:bg-petroleo-100 text-petroleo transition shrink-0"
-            >
-              <RefreshCw className={`w-4 h-4 ${actualizando ? 'animate-spin' : ''}`} />
-            </button>
-          )}
+        <div>
+          <h2 className="text-lg font-black text-petroleo leading-tight">
+            {soloSolapa === 'ventas'
+              ? 'Mis Facturas / Ventas'
+              : soloSolapa === 'compras'
+                ? 'Mis Gastos'
+                : soloSolapa === 'documentos'
+                  ? 'Documentos del Estudio'
+                  : 'Historial y Documentos'}
+          </h2>
+          <p className="text-xs text-slate-500">
+            {soloSolapa === 'ventas'
+              ? 'Consultá tus Facturas C, Notas de Crédito y descargá los PDFs.'
+              : soloSolapa === 'compras'
+                ? 'Consultá todos los tickets, facturas y extractos enviados al estudio.'
+                : soloSolapa === 'documentos'
+                  ? 'VEPs, Constancias y comprobantes enviados por el estudio.'
+                  : 'Consultá tus ventas, compras y todos los PDFs enviados por el estudio.'}
+          </p>
         </div>
 
-        {/* 1. Tres solapas internas: Ventas | Compras y Gastos | Documentos */}
-        <div className="grid grid-cols-3 gap-1.5 p-1 bg-slate-100 rounded-2xl">
-          <button
-            type="button"
-            onClick={() => setSolapa('ventas')}
-            className={`py-2 px-1.5 rounded-xl text-[11px] sm:text-xs font-extrabold leading-tight flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1 text-center transition ${
-              solapa === 'ventas'
-                ? 'bg-petroleo text-white shadow-sm'
-                : 'text-slate-600 hover:text-petroleo'
-            }`}
-          >
-            <span>Ventas</span>
-            <span className="opacity-80 text-[10px] sm:text-[11px]">({ventas.length})</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setSolapa('compras')}
-            className={`py-2 px-1.5 rounded-xl text-[11px] sm:text-xs font-extrabold leading-tight flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1 text-center transition ${
-              solapa === 'compras'
-                ? 'bg-ladrillo text-white shadow-sm'
-                : 'text-slate-600 hover:text-ladrillo'
-            }`}
-          >
-            <span>Compras y Gastos</span>
-            <span className="opacity-80 text-[10px] sm:text-[11px]">({comprasGastos.length})</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setSolapa('documentos')}
-            className={`py-2 px-1.5 rounded-xl text-[11px] sm:text-xs font-extrabold leading-tight flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1 text-center transition ${
-              solapa === 'documentos'
-                ? 'bg-petroleo text-white shadow-sm'
-                : 'text-slate-600 hover:text-petroleo'
-            }`}
-          >
-            <span>Documentos</span>
-            <span className="opacity-80 text-[10px] sm:text-[11px]">({solicitudesDocumentos.length})</span>
-          </button>
-        </div>
+        {/* 1. Tres solapas internas (ocultas si se muestra una sección fija) */}
+        {!soloSolapa && (
+          <div className="grid grid-cols-3 gap-1.5 p-1 bg-slate-100 rounded-2xl">
+            <button
+              type="button"
+              onClick={() => setSolapa('ventas')}
+              className={`py-2 px-1.5 rounded-xl text-[11px] sm:text-xs font-extrabold leading-tight flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1 text-center transition ${
+                solapa === 'ventas'
+                  ? 'bg-petroleo text-white shadow-sm'
+                  : 'text-slate-600 hover:text-petroleo'
+              }`}
+            >
+              <span>Ventas</span>
+              <span className="opacity-80 text-[10px] sm:text-[11px]">({ventas.length})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSolapa('compras')}
+              className={`py-2 px-1.5 rounded-xl text-[11px] sm:text-xs font-extrabold leading-tight flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1 text-center transition ${
+                solapa === 'compras'
+                  ? 'bg-ladrillo text-white shadow-sm'
+                  : 'text-slate-600 hover:text-ladrillo'
+              }`}
+            >
+              <span>Compras y Gastos</span>
+              <span className="opacity-80 text-[10px] sm:text-[11px]">({comprasGastos.length})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSolapa('documentos')}
+              className={`py-2 px-1.5 rounded-xl text-[11px] sm:text-xs font-extrabold leading-tight flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1 text-center transition ${
+                solapa === 'documentos'
+                  ? 'bg-petroleo text-white shadow-sm'
+                  : 'text-slate-600 hover:text-petroleo'
+              }`}
+            >
+              <span>Documentos</span>
+              <span className="opacity-80 text-[10px] sm:text-[11px]">({solicitudesDocumentos.length})</span>
+            </button>
+          </div>
+        )}
 
         {/* 2. Filtros según solapa */}
         {solapa === 'documentos' ? (
@@ -849,9 +857,19 @@ export default function HistorialTab({
       ) : filtrados.length === 0 ? (
         <div className="bg-white rounded-3xl p-8 text-center border border-slate-200/80 space-y-2">
           <FileText className="w-8 h-8 text-slate-300 mx-auto" />
-          <p className="text-sm font-extrabold text-slate-700">Sin comprobantes en este filtro</p>
+          <p className="text-sm font-extrabold text-slate-700">
+            {listaActual.length === 0
+              ? 'Todavía no hay comprobantes registrados'
+              : 'Sin comprobantes en este filtro'}
+          </p>
           <p className="text-xs text-slate-500">
-            Probá cambiando el período a “Todos los meses” o borrando el texto de búsqueda.
+            {periodo !== 'Todos' && busqueda.trim()
+              ? 'Probá cambiando el período a “Todos los meses” o borrando el texto de búsqueda.'
+              : periodo !== 'Todos'
+                ? 'Probá cambiando el período a “Todos los meses”.'
+                : busqueda.trim()
+                  ? 'Probá borrando el texto de búsqueda.'
+                  : 'Cuando cargues o emitas comprobantes, van a aparecer acá.'}
           </p>
         </div>
       ) : (
@@ -898,24 +916,28 @@ export default function HistorialTab({
                 {/* Detalles + Importe */}
                 <div className="flex items-end justify-between gap-3 bg-[#F8FAFC] rounded-2xl p-3 border border-slate-100">
                   <div className="min-w-0 space-y-0.5 text-[11px] text-slate-600">
-                    {item.numeroComprobante && (
-                      <p className="font-mono font-bold text-slate-800">
-                        N° {item.numeroComprobante}
-                      </p>
-                    )}
-                    {item.cae && (
-                      <p className="font-mono text-emerald-800 font-bold">CAE: {item.cae}</p>
-                    )}
                     {(item.descripcion || item.observacion) && (
-                      <p className="line-clamp-2 text-slate-600">
+                      <p className="line-clamp-2 text-xs font-semibold text-slate-800">
                         {item.descripcion || item.observacion}
                       </p>
                     )}
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-500">
+                      {item.numeroComprobante && (
+                        <span className="font-mono font-bold text-slate-700">
+                          N° {item.numeroComprobante}
+                        </span>
+                      )}
+                      {item.cae && (
+                        <span className="font-mono text-[10px] text-slate-400">
+                          CAE: {item.cae}
+                        </span>
+                      )}
+                    </div>
                   </div>
                   <div className="text-right shrink-0">
                     <span className="text-[10px] uppercase font-bold text-slate-400 block">Importe</span>
                     <strong
-                      className={`text-base font-black ${
+                      className={`text-base font-black tabular-nums ${
                         esNotaCredito ? 'text-ladrillo' : 'text-petroleo'
                       }`}
                     >

@@ -20,6 +20,13 @@ export const CLASIFICACIONES_COMPROBANTE = [
   'Ticket / Otro'
 ];
 
+export function obtenerClasificacionGastoPorUnidad(unidadActiva = null, cliente = null) {
+  const tipoUnidad = String(unidadActiva?.tipo || '').trim().toUpperCase();
+  if (tipoUnidad === 'COMERCIO') return 'Compra / Proveedor';
+  if (tipoUnidad === 'SERVICIOS') return 'Gasto operativo';
+  return cliente?.esVentaBienes ? 'Compra / Proveedor' : 'Gasto operativo';
+}
+
 export function normalizarClasificacionOcr(valor, contexto = {}) {
   const combinado = [
     valor,

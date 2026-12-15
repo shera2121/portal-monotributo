@@ -9,7 +9,6 @@ import {
   Pencil,
   Phone,
   Plus,
-  RefreshCw,
   Search,
   Trash2,
   UserPlus,
@@ -283,15 +282,6 @@ export default function ClientesTab({
             </p>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => refrescarAgenda()}
-              disabled={sincronizando}
-              title="Sincronizar clientes frecuentes"
-              className="p-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-petroleo transition"
-            >
-              <RefreshCw className={`w-4 h-4 ${sincronizando ? 'animate-spin' : ''}`} />
-            </button>
             <button
               type="button"
               onClick={abrirNuevoContacto}

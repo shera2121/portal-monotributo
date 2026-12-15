@@ -26,14 +26,17 @@ import { detectarComprobanteDuplicado } from '../utils/antiDuplicate.js';
 import {
   formatARS,
   formatFechaAR,
+  formatearImporteInputAR,
   getHoyISO,
+  parseImporteInputAR,
   parseMontoSeguro
 } from '../utils/fiscalCalculations.js';
 import { comprimirImagenParaOcr, formatBytes } from '../utils/imageCompressor.js';
 import {
   CLASIFICACIONES_COMPROBANTE,
   DEFAULT_JURISDICCION_IIBB,
-  normalizarRespuestaOcr
+  normalizarRespuestaOcr,
+  obtenerClasificacionGastoPorUnidad
 } from '../utils/ocrMapper.js';
 import { consumirArchivoCompartido } from '../utils/shareTargetStore.js';
 import { parsearDictadoComprobante } from '../utils/voiceParser.js';
@@ -76,7 +79,9 @@ export default function CargarComprobanteTab({
   const [recibidoPorShareTarget, setRecibidoPorShareTarget] = useState(false);
 
   // Campos principales del comprobante
-  const [clasificacion, setClasificacion] = useState('');
+  const [clasificacion, setClasificacion] = useState(() =>
+    obtenerClasificacionGastoPorUnidad(unidadActiva, cliente)
+  );
   const [unidadImputadaId, setUnidadImputadaId] = useState(
     () => unidadActiva?.id || 'U-1'
   );
@@ -87,6 +92,16 @@ export default function CargarComprobanteTab({
       setUnidadImputadaId(unidadActiva.id);
     }
   }, [unidadActiva?.id, unidadImputadaId]);
+
+  useEffect(() => {
+    if (!camposEditadosRef.current.has('clasificacion')) {
+      setClasificacion((prev) =>
+        prev === 'Resumen Bancario / Mercado Pago'
+          ? prev
+          : obtenerClasificacionGastoPorUnidad(unidadActiva, cliente)
+      );
+    }
+  }, [unidadActiva, cliente]);
 
   const unidadImputadaObj = useMemo(() => {
     if (unidadImputadaId === 'COMPARTIDO') return null;
@@ -119,6 +134,7 @@ export default function CargarComprobanteTab({
   const [percepcionIVAStr, setPercepcionIVAStr] = useState('');
   const [retencionesDetectadas, setRetencionesDetectadas] = useState([]);
   const [mostrarDetallesIA, setMostrarDetallesIA] = useState(false);
+  const [mostrarManualesOpcionales, setMostrarManualesOpcionales] = useState(false);
 
   // Estados de lectura IA, voz, conciliación y envío
   const [analizandoIA, setAnalizandoIA] = useState(false);
@@ -161,8 +177,8 @@ export default function CargarComprobanteTab({
   const [alertaDuplicadoModal, setAlertaDuplicadoModal] = useState(null);
   const [confirmadoDistinto, setConfirmadoDistinto] = useState(false);
 
-  const importeNum = parseMontoSeguro(importeStr, 0);
-  const montoParcialNum = parseMontoSeguro(montoParcialStr, 0);
+  const importeNum = parseImporteInputAR(importeStr);
+  const montoParcialNum = parseImporteInputAR(montoParcialStr);
   const percepcionIIBBNum = parseMontoSeguro(percepcionIIBBStr, 0);
   const percepcionIVANum = parseMontoSeguro(percepcionIVAStr, 0);
   const totalRetencionesNum = useMemo(
@@ -213,13 +229,14 @@ export default function CargarComprobanteTab({
     cancelarOcrEnCurso();
     camposEditadosRef.current.clear();
     setArchivo(null);
-    setClasificacion('');
+    setClasificacion(obtenerClasificacionGastoPorUnidad(unidadActiva, cliente));
     setFecha(getHoyISO());
     setImporteStr('');
     setProveedor('');
     setCuitEmisor('');
     setNumeroComprobante('');
     setObservacion('');
+    setMostrarManualesOpcionales(false);
     setTipoComprobante('');
     setTipoOperacion('');
     setCae('');
@@ -912,22 +929,27 @@ export default function CargarComprobanteTab({
           )}
         </div>
 
-        {!permiteLecturaIa && (
+        {(!permiteLecturaIa || !permiteDictadoVoz) && (
           <button
             type="button"
             onClick={() =>
               onAbrirUpgradePlan?.({
                 motivo:
-                  'La lectura automática de tickets y facturas con IA está incluida en Plan Plus y Plan Elite. Igual podés cargar el archivo y completar los datos manualmente.',
-                recursoBloqueado: 'Lectura automática con IA'
+                  'La lectura automática con IA y el dictado por voz están incluidos en Plan Plus y Plan Elite. Igual podés cargar el archivo y completar los datos a mano.',
+                recursoBloqueado: 'Lectura automática con IA y Voz'
               })
             }
-            className="w-full text-left p-3 rounded-2xl bg-slate-50 hover:bg-hueso/60 border border-slate-200 text-xs text-slate-700 flex items-center justify-between gap-2 transition"
+            className="w-full text-left p-3 rounded-2xl bg-slate-50 hover:bg-hueso/60 border border-slate-200 text-xs text-slate-700 flex items-center justify-between gap-2.5 transition"
           >
-            <span className="inline-flex items-center gap-2 min-w-0">
-              <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-              <span className="truncate">
-                Lectura automática con IA (Plan Plus) — <strong>Carga manual habilitada</strong>
+            <span className="inline-flex items-start gap-2 min-w-0">
+              <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+              <span className="leading-snug">
+                {!permiteLecturaIa && !permiteDictadoVoz
+                  ? 'Lectura automática con IA y dictado por voz disponibles en Plan Plus. '
+                  : !permiteLecturaIa
+                    ? 'Lectura automática con IA disponible en Plan Plus. '
+                    : 'Dictado por voz disponible en Plan Plus. '}
+                <strong className="text-petroleo">Igual podés cargar el archivo ahora.</strong>
               </span>
             </span>
             <span className="text-[11px] font-extrabold text-ladrillo shrink-0 underline">
@@ -1045,7 +1067,9 @@ export default function CargarComprobanteTab({
                     <Camera className="w-5 h-5" />
                   </div>
                   <span className="text-xs font-black">Sacar foto</span>
-                  <span className="text-[10px] text-slate-500 font-semibold">Lectura automática IA</span>
+                  <span className="text-[10px] text-slate-500 font-semibold">
+                    {permiteLecturaIa ? 'Lectura automática IA' : 'Desde la cámara'}
+                  </span>
                 </button>
 
                 <button
@@ -1191,33 +1215,14 @@ export default function CargarComprobanteTab({
             )}
           </div>
 
-          {/* 2. DICTADO RÁPIDO POR VOZ (SE OCULTA SI ESTÁ EN MODO CONCILIACIÓN PARA SIMPLIFICAR) */}
-          {!esModoConciliacion && (
+          {/* 2. DICTADO RÁPIDO POR VOZ (solo cuando está habilitado y fuera de Modo Conciliación) */}
+          {!esModoConciliacion && permiteDictadoVoz && (
             <div className="space-y-2">
-              {permiteDictadoVoz ? (
-                <VoiceInputButton
-                  titulo="Dictar datos del ticket por voz"
-                  ejemplo="Ej: Gasto de EDESA, 45.800 pesos, hoy, factura 0012-00458912"
-                  onResultadoFinal={handleDictadoComprobante}
-                />
-              ) : (
-                <button
-                  type="button"
-                  onClick={() =>
-                    onAbrirUpgradePlan?.({
-                      motivo: 'El dictado rápido por voz está disponible en Plan Plus y Plan Elite.',
-                      recursoBloqueado: 'Dictado por voz'
-                    })
-                  }
-                  className="w-full py-3 px-4 rounded-2xl border border-dashed border-slate-300 bg-slate-50 hover:bg-hueso/60 text-slate-600 text-xs font-extrabold flex items-center justify-between gap-2 transition"
-                >
-                  <span className="inline-flex items-center gap-2">
-                    <Lock className="w-4 h-4 text-amber-600 shrink-0" />
-                    <span>Dictar datos del ticket por voz (Plan Plus)</span>
-                  </span>
-                  <span className="text-[11px] text-ladrillo underline">Ver planes</span>
-                </button>
-              )}
+              <VoiceInputButton
+                titulo="Dictar datos del ticket por voz"
+                ejemplo="Ej: Gasto de EDESA, 45.800 pesos, hoy, factura 0012-00458912"
+                onResultadoFinal={handleDictadoComprobante}
+              />
               {avisoVoz && (
                 <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-300 text-xs font-bold text-emerald-900 flex items-start gap-2">
                   <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
@@ -1227,14 +1232,14 @@ export default function CargarComprobanteTab({
             </div>
           )}
 
-          {/* 3. CLASIFICACIÓN (SE AUTOCOMPLETA CON IA / EXTENSIÓN CSV) */}
+          {/* 3. CLASIFICACIÓN (SE AUTOCOMPLETA SEGÚN ACTIVIDAD / IA / EXTENSIÓN CSV) */}
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
               <label className="block text-xs font-extrabold uppercase tracking-wide text-petroleo">
                 2. Clasificación
               </label>
               <span className="text-[10px] font-semibold text-slate-400">
-                Autocompletada por IA (opcional)
+                {permiteLecturaIa ? 'Autocompletada por IA (opcional)' : 'Elegí una opción (opcional)'}
               </span>
             </div>
             <div className="grid grid-cols-2 gap-2">
@@ -1454,95 +1459,47 @@ export default function CargarComprobanteTab({
                         value={importeStr}
                         onChange={(e) => {
                           marcarCampoEditado('importe');
-                          setImporteStr(e.target.value);
+                          setImporteStr(formatearImporteInputAR(e.target.value));
                           setConfirmadoDistinto(false);
                         }}
-                        placeholder="45800"
-                        className="w-full pl-7 pr-3 py-2.5 rounded-xl border-2 border-slate-200 bg-slate-50 text-sm font-black text-petroleo focus:outline-none focus:border-petroleo"
+                        placeholder="45.800"
+                        className="w-full pl-7 pr-3 py-2.5 rounded-xl border-2 border-slate-200 bg-slate-50 text-sm font-black text-petroleo tabular-nums focus:outline-none focus:border-petroleo"
                       />
                     </div>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                      Proveedor / Emisor
-                    </label>
-                    <input
-                      type="text"
-                      value={proveedor}
-                      onChange={(e) => {
-                        marcarCampoEditado('proveedor');
-                        setProveedor(e.target.value);
-                        setConfirmadoDistinto(false);
-                      }}
-                      placeholder="Ej: EDESA S.A. o CUIT"
-                      className="w-full px-3.5 py-2.5 rounded-xl border-2 border-slate-200 bg-slate-50 text-sm font-semibold focus:outline-none focus:border-petroleo"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                      N° de Comprobante
-                    </label>
-                    <input
-                      type="text"
-                      value={numeroComprobante}
-                      onChange={(e) => {
-                        marcarCampoEditado('numeroComprobante');
-                        setNumeroComprobante(e.target.value);
-                        setConfirmadoDistinto(false);
-                      }}
-                      placeholder="Ej: 0012-00458912"
-                      className="w-full px-3.5 py-2.5 rounded-xl border-2 border-slate-200 bg-slate-50 text-sm font-mono font-semibold focus:outline-none focus:border-petroleo"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                    Observación (opcional)
-                  </label>
-                  <input
-                    type="text"
-                    value={observacion}
-                    onChange={(e) => {
-                      marcarCampoEditado('observacion');
-                      setObservacion(e.target.value);
-                    }}
-                    placeholder="Ej: Servicio eléctrico estudio, compra de insumos..."
-                    className="w-full px-3.5 py-2.5 rounded-xl border-2 border-slate-200 bg-slate-50 text-sm focus:outline-none focus:border-petroleo"
-                  />
-                </div>
-
-                {/* Selector de estado financiero del gasto (Pagado / Pendiente de Pago / Pago Parcial) */}
+                {/* ¿Ya lo pagaste? */}
                 <div className="rounded-2xl bg-[#F8FAFC] border border-slate-200 p-3.5 space-y-2.5">
                   <label className="text-xs font-extrabold text-slate-700 flex items-center gap-1.5">
                     <Wallet className="w-3.5 h-3.5 text-petroleo" />
-                    Estado financiero del gasto
+                    ¿Ya lo pagaste?
                   </label>
                   <div className="grid grid-cols-3 gap-1.5">
-                    {['Pagado', 'Pendiente de Pago', 'Pago Parcial'].map((opt) => (
+                    {[
+                      { value: 'Pagado', label: 'Sí, ya pagué' },
+                      { value: 'Pendiente de Pago', label: 'Todavía no' },
+                      { value: 'Pago Parcial', label: 'Una parte' }
+                    ].map((opt) => (
                       <button
-                        key={opt}
+                        key={opt.value}
                         type="button"
                         onClick={() => {
-                          setEstadoPago(opt);
-                          if (opt !== 'Pago Parcial') setMontoParcialStr('');
+                          setEstadoPago(opt.value);
+                          if (opt.value !== 'Pago Parcial') setMontoParcialStr('');
                           if (errorForm) setErrorForm('');
                         }}
                         className={`py-2 px-1.5 rounded-xl text-[11px] font-extrabold border-2 transition leading-tight ${
-                          estadoPago === opt
-                            ? opt === 'Pagado'
+                          estadoPago === opt.value
+                            ? opt.value === 'Pagado'
                               ? 'bg-emerald-50 border-emerald-600 text-emerald-800'
-                              : opt === 'Pendiente de Pago'
+                              : opt.value === 'Pendiente de Pago'
                                 ? 'bg-amber-50 border-amber-500 text-amber-900'
                                 : 'bg-petroleo-50 border-petroleo text-petroleo'
                             : 'bg-white border-slate-200 text-slate-600'
                         }`}
                       >
-                        {opt}
+                        {opt.label}
                       </button>
                     ))}
                   </div>
@@ -1558,10 +1515,10 @@ export default function CargarComprobanteTab({
                         required
                         value={montoParcialStr}
                         onChange={(e) => {
-                          setMontoParcialStr(e.target.value);
+                          setMontoParcialStr(formatearImporteInputAR(e.target.value));
                           if (errorForm) setErrorForm('');
                         }}
-                        placeholder={importeNum > 0 ? `Menor a ${importeNum}` : 'Ej: 25000'}
+                        placeholder={importeNum > 0 ? `Menor a ${formatearImporteInputAR(importeNum)}` : 'Ej: 25.000'}
                         className="w-full px-3 py-2.5 rounded-xl border-2 border-petroleo/30 bg-white text-sm font-black text-petroleo focus:outline-none focus:border-petroleo"
                       />
                       {importeNum > 0 && montoParcialNum > 0 && montoParcialNum <= importeNum && (
@@ -1572,6 +1529,85 @@ export default function CargarComprobanteTab({
                           </strong>
                         </p>
                       )}
+                    </div>
+                  )}
+                </div>
+
+                {/* Campos manuales opcionales colapsados para acercar el botón de envío */}
+                <div className="rounded-2xl border border-slate-200 bg-[#F8FAFC] overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => setMostrarManualesOpcionales((p) => !p)}
+                    className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs font-extrabold text-petroleo hover:bg-slate-100/70 transition"
+                  >
+                    <span className="inline-flex items-center gap-1.5 flex-wrap text-left">
+                      <span>Completar datos a mano (opcional)</span>
+                      {(proveedor || numeroComprobante || observacion) && (
+                        <span className="text-[10px] font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-200 px-2 py-0.5 rounded-full">
+                          Con datos
+                        </span>
+                      )}
+                    </span>
+                    {mostrarManualesOpcionales ? (
+                      <ChevronUp className="w-4 h-4 shrink-0" />
+                    ) : (
+                      <ChevronDown className="w-4 h-4 shrink-0" />
+                    )}
+                  </button>
+
+                  {mostrarManualesOpcionales && (
+                    <div className="p-3.5 pt-2 border-t border-slate-200/80 space-y-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                            Proveedor / Emisor
+                          </label>
+                          <input
+                            type="text"
+                            value={proveedor}
+                            onChange={(e) => {
+                              marcarCampoEditado('proveedor');
+                              setProveedor(e.target.value);
+                              setConfirmadoDistinto(false);
+                            }}
+                            placeholder="Ej: EDESA S.A. o CUIT"
+                            className="w-full px-3.5 py-2.5 rounded-xl border-2 border-slate-200 bg-white text-sm font-semibold focus:outline-none focus:border-petroleo"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                            N° de Comprobante
+                          </label>
+                          <input
+                            type="text"
+                            value={numeroComprobante}
+                            onChange={(e) => {
+                              marcarCampoEditado('numeroComprobante');
+                              setNumeroComprobante(e.target.value);
+                              setConfirmadoDistinto(false);
+                            }}
+                            placeholder="Ej: 0012-00458912"
+                            className="w-full px-3.5 py-2.5 rounded-xl border-2 border-slate-200 bg-white text-sm font-mono font-semibold focus:outline-none focus:border-petroleo"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                          Observación (opcional)
+                        </label>
+                        <input
+                          type="text"
+                          value={observacion}
+                          onChange={(e) => {
+                            marcarCampoEditado('observacion');
+                            setObservacion(e.target.value);
+                          }}
+                          placeholder="Ej: Servicio eléctrico estudio, compra de insumos..."
+                          className="w-full px-3.5 py-2.5 rounded-xl border-2 border-slate-200 bg-white text-sm focus:outline-none focus:border-petroleo"
+                        />
+                      </div>
                     </div>
                   )}
                 </div>

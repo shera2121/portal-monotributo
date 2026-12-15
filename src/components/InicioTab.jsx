@@ -15,6 +15,8 @@ import InstallPwaBanner from './InstallPwaBanner.jsx';
 
 export default function InicioTab({
   cliente,
+  planInfo = null,
+  esSesionDemo = false,
   calculos,
   reglasMixtas = null,
   hasComercio = true,
@@ -24,6 +26,8 @@ export default function InicioTab({
   onIrAMiMonotributo,
   onEjecutarAccionAlerta
 }) {
+  const planActivo = planInfo || cliente?.planInfo || null;
+  const tieneIaGastos = Boolean(esSesionDemo) || planActivo?.features?.lecturaIaGastos !== false;
   const porcentajeConsumido = Math.max(
     0,
     Math.round(
@@ -37,6 +41,7 @@ export default function InicioTab({
     0;
   const topeCategoria =
     reglasMixtas?.topeCat ?? calculos?.topeCat ?? 1;
+  const margenDisponible = Math.max(0, topeCategoria - ventasAcumuladas);
 
   const superaTope = ventasAcumuladas > topeCategoria || calculos?.alertaExclusionGastos;
   const enPrecaucion = !superaTope && (porcentajeConsumido >= 80 || calculos?.alertaPrecaucionGastos);
@@ -85,7 +90,7 @@ export default function InicioTab({
 
         <div className="space-y-2">
           <h2 className="text-lg sm:text-xl font-black leading-snug text-white">
-            Categoría {cliente?.Categoria_Actual || 'A'} · Vas al {porcentajeConsumido.toFixed(1)}% del tope — {textoEstado}
+            Vas al {porcentajeConsumido.toFixed(1)}% del tope — {textoEstado}
           </h2>
 
           <div className="w-full h-3.5 rounded-full bg-white/20 overflow-hidden border border-white/15">
@@ -95,13 +100,20 @@ export default function InicioTab({
             />
           </div>
 
-          <div className="flex items-center justify-between gap-2 text-[11px] text-hueso/90 font-semibold pt-0.5">
+          <div className="flex items-center justify-between gap-2 text-[11px] text-hueso/90 font-semibold pt-0.5 flex-wrap">
             <span>
               Últimos 12 meses: <strong className="text-white">{formatARS(ventasAcumuladas)}</strong>
             </span>
             <span className="whitespace-nowrap">
               Tope: <strong className="text-white">{formatARS(topeCategoria)}</strong>
             </span>
+          </div>
+
+          <div className="rounded-xl bg-white/10 border border-white/15 px-3 py-1.5 flex items-center justify-between gap-2 text-xs">
+            <span className="text-hueso/90 font-bold">Disponible antes de subir de categoría</span>
+            <strong className="text-white font-black whitespace-nowrap tabular-nums">
+              {formatARS(margenDisponible)}
+            </strong>
           </div>
         </div>
 
@@ -127,9 +139,13 @@ export default function InicioTab({
               <PlusCircle className="w-3.5 h-3.5" />
               Mis Ventas
             </span>
-            <p className="text-lg font-black leading-tight">+ Anotar Venta / Facturar</p>
+            <p className="text-lg font-black leading-tight">
+              {hasComercio ? '+ Anotar Venta / Facturar' : '+ Hacer Factura C'}
+            </p>
             <p className="text-xs text-white/90 font-medium">
-              {hasComercio ? 'Caja rápida, presupuestos o Factura C' : 'Factura C o presupuestos'}
+              {hasComercio
+                ? 'Caja rápida, presupuestos o Factura C'
+                : 'Facturar en ARCA o armar presupuestos'}
             </p>
           </div>
           <div className="w-12 h-12 rounded-2xl bg-white/20 flex items-center justify-center shrink-0">
@@ -149,7 +165,9 @@ export default function InicioTab({
             </span>
             <p className="text-lg font-black leading-tight">+ Cargar Gasto</p>
             <p className="text-xs text-white/90 font-medium">
-              Sacar foto, leer ticket o subir PDF
+              {tieneIaGastos
+                ? 'Sacar foto, leer ticket con IA o subir PDF'
+                : 'Sacar foto o subir PDF'}
             </p>
           </div>
           <div className="w-12 h-12 rounded-2xl bg-white/15 flex items-center justify-center shrink-0">
@@ -196,7 +214,7 @@ export default function InicioTab({
                     <div className="min-w-0">
                       <p className="text-xs font-black leading-snug">{alerta.titulo}</p>
                       {alerta.subtitulo && (
-                        <p className="text-[11px] font-semibold opacity-80 truncate">
+                        <p className="text-[11px] font-semibold opacity-80 leading-snug">
                           {alerta.subtitulo}
                         </p>
                       )}

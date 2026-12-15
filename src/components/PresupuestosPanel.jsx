@@ -2,16 +2,28 @@ import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRightCircle,
+  Calendar,
   CheckCircle2,
   Download,
   FileText,
   Palette,
   Plus,
   Share2,
-  Trash2
+  Trash2,
+  Users
 } from 'lucide-react';
+import { leerAgendaCacheLocal } from '../services/api.js';
+import { combinarAgendaClientes, leerContactosManuales } from '../utils/agendaClientes.js';
 import { compartirDocumento, descargarBlob } from '../utils/documentHelpers.js';
-import { formatARS, formatFechaAR, getHoyISO, parseMontoSeguro } from '../utils/fiscalCalculations.js';
+import {
+  formatARS,
+  formatCUIT,
+  formatFechaAR,
+  formatearImporteInputAR,
+  getHoyISO,
+  parseImporteInputAR,
+  parseMontoSeguro
+} from '../utils/fiscalCalculations.js';
 import {
   consumirSiguienteNumeroPresupuesto,
   eliminarPresupuestoCliente,
@@ -51,6 +63,9 @@ export default function PresupuestosPanel({
   const [receptorNombre, setReceptorNombre] = useState('');
   const [receptorDocumento, setReceptorDocumento] = useState('');
   const [receptorDomicilio, setReceptorDomicilio] = useState('');
+  const [mostrarFechaValidez, setMostrarFechaValidez] = useState(false);
+  const [mostrarCuitDomicilio, setMostrarCuitDomicilio] = useState(false);
+  const [clienteAgendaSel, setClienteAgendaSel] = useState('');
   const [items, setItems] = useState(() => [crearItemVacio()]);
   const [observaciones, setObservaciones] = useState(
     'Forma de pago: transferencia bancaria o efectivo. Precios expresados en Pesos Argentinos.'
@@ -60,11 +75,20 @@ export default function PresupuestosPanel({
   const [overlayMsg, setOverlayMsg] = useState('');
   const [ultimoGenerado, setUltimoGenerado] = useState(null); // { presupuesto, blob, filename }
 
+  const clientesAgenda = useMemo(
+    () =>
+      combinarAgendaClientes(
+        leerAgendaCacheLocal(cuitCliente).clientesFrecuentes,
+        leerContactosManuales(cuitCliente)
+      ),
+    [cuitCliente]
+  );
+
   const itemsCalculados = useMemo(
     () =>
       items.map((it) => {
         const cant = Math.max(0, parseMontoSeguro(it.cantidad, 0));
-        const pu = Math.max(0, parseMontoSeguro(it.precioUnitario, 0));
+        const pu = Math.max(0, parseImporteInputAR(it.precioUnitario));
         return {
           ...it,
           cantidadNum: cant,
@@ -166,6 +190,8 @@ export default function PresupuestosPanel({
       setReceptorNombre('');
       setReceptorDocumento('');
       setReceptorDomicilio('');
+      setClienteAgendaSel('');
+      setMostrarCuitDomicilio(false);
       setItems([crearItemVacio()]);
     } catch (err) {
       setErrorForm(err?.message || 'No se pudo generar el PDF del presupuesto.');
@@ -312,41 +338,98 @@ export default function PresupuestosPanel({
         </div>
 
         <form onSubmit={handleGenerarPresupuesto} className="space-y-4">
-          {/* Fecha y Validez */}
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-extrabold text-slate-700 mb-1">
-                Fecha de emisión
-              </label>
-              <input
-                type="date"
-                required
-                value={fecha}
-                onChange={(e) => setFecha(e.target.value)}
-                className="w-full px-3 py-2.5 rounded-xl border-2 border-slate-200 bg-slate-50 text-xs sm:text-sm font-semibold focus:outline-none focus:border-petroleo"
-              />
+          {/* Fecha y Validez compactos en 1 línea */}
+          <div className="bg-[#F8FAFC] px-3.5 py-2.5 rounded-2xl border border-slate-200 space-y-2.5">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="inline-flex items-center gap-1.5 font-bold text-slate-700 min-w-0">
+                <Calendar className="w-3.5 h-3.5 text-petroleo shrink-0" />
+                <span className="leading-snug">
+                  {fecha === getHoyISO() ? `Hoy ${formatFechaAR(fecha)}` : formatFechaAR(fecha)} ·{' '}
+                  <strong className="text-petroleo">Válido {validezDias || 15} días</strong>
+                </span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setMostrarFechaValidez((p) => !p)}
+                className="text-[11px] font-extrabold text-petroleo hover:text-ladrillo underline shrink-0"
+              >
+                {mostrarFechaValidez ? 'Listo' : 'Cambiar'}
+              </button>
             </div>
-            <div>
-              <label className="block text-xs font-extrabold text-slate-700 mb-1">
-                Validez (días)
-              </label>
-              <input
-                type="number"
-                min="1"
-                max="180"
-                required
-                value={validezDias}
-                onChange={(e) => setValidezDias(e.target.value)}
-                className="w-full px-3 py-2.5 rounded-xl border-2 border-slate-200 bg-slate-50 text-xs sm:text-sm font-bold text-petroleo focus:outline-none focus:border-petroleo"
-              />
-            </div>
+
+            {mostrarFechaValidez && (
+              <div className="grid grid-cols-2 gap-3 pt-2 border-t border-slate-200/80">
+                <div>
+                  <label className="block text-[11px] font-extrabold text-slate-600 mb-1">
+                    Fecha de emisión
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={fecha}
+                    onChange={(e) => setFecha(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold focus:outline-none focus:border-petroleo"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-extrabold text-slate-600 mb-1">
+                    Validez (días)
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    max="180"
+                    required
+                    value={validezDias}
+                    onChange={(e) => setValidezDias(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold text-petroleo focus:outline-none focus:border-petroleo"
+                  />
+                </div>
+              </div>
+            )}
           </div>
 
-          {/* Datos del Receptor */}
+          {/* ¿Para quién es? */}
           <div className="space-y-2.5 p-3.5 rounded-2xl bg-[#F8FAFC] border border-slate-200">
-            <span className="text-[11px] font-extrabold uppercase tracking-wide text-petroleo block">
-              Datos del Cliente Receptor
-            </span>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-extrabold text-petroleo block">
+                ¿Para quién es?
+              </span>
+            </div>
+
+            {clientesAgenda.length > 0 && (
+              <div className="relative">
+                <Users className="w-3.5 h-3.5 text-ladrillo absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <select
+                  value={clienteAgendaSel}
+                  onChange={(e) => {
+                    const idx = e.target.value;
+                    setClienteAgendaSel(idx);
+                    if (idx === '') return;
+                    const elegido = clientesAgenda[Number(idx)];
+                    if (!elegido) return;
+                    setReceptorNombre(elegido.razonSocial || '');
+                    const doc = elegido.cuit || elegido.dni || elegido.documento || '';
+                    setReceptorDocumento(doc);
+                    setReceptorDomicilio(elegido.domicilio || '');
+                    if (doc || elegido.domicilio) {
+                      setMostrarCuitDomicilio(true);
+                    }
+                  }}
+                  aria-label="Elegir cliente de tu agenda"
+                  className="w-full pl-8 pr-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700 focus:outline-none focus:border-petroleo"
+                >
+                  <option value="">Elegir cliente de tu agenda (opcional)...</option>
+                  {clientesAgenda.map((cf, idx) => (
+                    <option key={cf.id || idx} value={String(idx)}>
+                      {cf.razonSocial}
+                      {cf.cuit ? ` · ${formatCUIT(cf.cuit)}` : cf.dni ? ` · DNI ${cf.dni}` : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             <input
               type="text"
               required
@@ -355,22 +438,37 @@ export default function PresupuestosPanel({
               placeholder="Nombre y Apellido o Razón Social *"
               className="w-full px-3.5 py-2.5 rounded-xl border-2 border-slate-200 bg-white text-sm font-bold focus:outline-none focus:border-petroleo"
             />
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <input
-                type="text"
-                inputMode="numeric"
-                value={receptorDocumento}
-                onChange={(e) => setReceptorDocumento(e.target.value)}
-                placeholder="CUIT o DNI (opcional)"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold focus:outline-none focus:border-petroleo"
-              />
-              <input
-                type="text"
-                value={receptorDomicilio}
-                onChange={(e) => setReceptorDomicilio(e.target.value)}
-                placeholder="Domicilio (opcional)"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold focus:outline-none focus:border-petroleo"
-              />
+
+            <div>
+              <button
+                type="button"
+                onClick={() => setMostrarCuitDomicilio((p) => !p)}
+                className="text-[11px] font-extrabold text-petroleo hover:text-ladrillo underline"
+              >
+                {mostrarCuitDomicilio
+                  ? 'Ocultar CUIT o domicilio'
+                  : '+ Agregar CUIT o domicilio (opcional)'}
+              </button>
+
+              {mostrarCuitDomicilio && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mt-2">
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={receptorDocumento}
+                    onChange={(e) => setReceptorDocumento(e.target.value)}
+                    placeholder="CUIT o DNI (opcional)"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold focus:outline-none focus:border-petroleo"
+                  />
+                  <input
+                    type="text"
+                    value={receptorDomicilio}
+                    onChange={(e) => setReceptorDomicilio(e.target.value)}
+                    placeholder="Domicilio (opcional)"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold focus:outline-none focus:border-petroleo"
+                  />
+                </div>
+              )}
             </div>
           </div>
 
@@ -441,9 +539,11 @@ export default function PresupuestosPanel({
                         inputMode="decimal"
                         required
                         value={it.precioUnitario}
-                        onChange={(e) => actualizarItem(it.id, 'precioUnitario', e.target.value)}
-                        placeholder="Ej: 85000"
-                        className="w-full px-2.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold focus:outline-none focus:border-petroleo"
+                        onChange={(e) =>
+                          actualizarItem(it.id, 'precioUnitario', formatearImporteInputAR(e.target.value))
+                        }
+                        placeholder="Ej: 85.000"
+                        className="w-full px-2.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold tabular-nums focus:outline-none focus:border-petroleo"
                       />
                     </div>
                     <div className="col-span-4 text-right">

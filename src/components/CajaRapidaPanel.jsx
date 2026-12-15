@@ -446,7 +446,7 @@ export default function CajaRapidaPanel({
             className="py-2 px-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white font-extrabold text-[11px] flex items-center justify-center gap-1.5 border border-white/20 transition"
           >
             <Banknote className="w-3.5 h-3.5 text-hueso shrink-0" />
-            <span className="truncate">± Cambio / Retiro de efectivo</span>
+            <span>± Cambio / Retiro</span>
           </button>
           <button
             type="button"
@@ -579,18 +579,18 @@ export default function CajaRapidaPanel({
                   }}
                   placeholder="0"
                   aria-label="Importe de la venta"
-                  className="w-full pl-10 pr-4 py-3.5 rounded-2xl border-2 border-petroleo/30 bg-[#F8FAFC] focus:bg-white text-2xl font-black text-petroleo text-right tabular-nums focus:outline-none focus:border-petroleo"
+                  className="w-full pl-10 pr-4 py-2.5 rounded-2xl border-2 border-petroleo/30 bg-[#F8FAFC] focus:bg-white text-xl sm:text-2xl font-black text-petroleo text-right tabular-nums focus:outline-none focus:border-petroleo"
                 />
               </div>
 
-              {/* Teclado numérico táctil grande */}
+              {/* Teclado numérico táctil compacto */}
               <div className="grid grid-cols-3 gap-1.5">
                 {['1', '2', '3', '4', '5', '6', '7', '8', '9', '00', '0', 'BACK'].map((t) => (
                   <button
                     key={t}
                     type="button"
                     onClick={() => handleTecla(t)}
-                    className="py-3 rounded-xl bg-slate-100 hover:bg-slate-200 active:scale-95 text-petroleo font-black text-base flex items-center justify-center transition"
+                    className="py-2 sm:py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 active:scale-95 text-petroleo font-black text-sm sm:text-base flex items-center justify-center transition"
                   >
                     {t === 'BACK' ? <Delete className="w-5 h-5 text-ladrillo" /> : t}
                   </button>

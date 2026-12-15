@@ -269,6 +269,7 @@ export default function VentasTab({
           comprasGastos={comprasGastos}
           solicitudesDocumentos={solicitudesDocumentos}
           solapaInicial="ventas"
+          soloSolapa="ventas"
           actualizando={actualizando}
           onRefrescar={onRefrescar}
           onToast={onToast}

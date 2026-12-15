@@ -33,7 +33,7 @@ export default function SelectorUnidadesBar({
               key={u.id}
               type="button"
               onClick={() => onSeleccionarUnidad?.(u)}
-              className={`rounded-2xl px-3 py-2.5 border-2 text-left transition active:scale-[0.98] flex items-center gap-2 min-w-0 ${
+              className={`rounded-2xl px-2.5 py-2 border-2 text-left transition active:scale-[0.98] flex items-center gap-1.5 min-w-0 ${
                 activa
                   ? esComercio
                     ? 'bg-ladrillo text-white border-ladrillo shadow-sm'
@@ -42,18 +42,18 @@ export default function SelectorUnidadesBar({
               }`}
             >
               <span
-                className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
+                className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
                   activa ? 'bg-white/20 text-white' : 'bg-white text-petroleo border border-slate-200'
                 }`}
               >
-                <Icono className="w-4 h-4" />
+                <Icono className="w-3.5 h-3.5" />
               </span>
               <div className="min-w-0 flex-1">
-                <p className="text-xs font-black truncate leading-tight">
-                  {esComercio ? '🛍️' : '🔧'} {u.nombreComercial}
+                <p className="text-[11px] sm:text-xs font-black leading-tight whitespace-normal break-words">
+                  {u.nombreComercial}
                 </p>
                 <p
-                  className={`text-[10px] font-semibold truncate ${
+                  className={`text-[10px] font-semibold mt-0.5 leading-tight ${
                     activa ? 'text-hueso' : 'text-slate-500'
                   }`}
                 >

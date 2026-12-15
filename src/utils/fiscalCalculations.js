@@ -19,6 +19,63 @@ export const parseMontoSeguro = (val, fallback = 0) => {
   return Number.isNaN(n) ? fallback : n;
 };
 
+export const formatearImporteInputAR = (valorRaw) => {
+  if (valorRaw === null || valorRaw === undefined || valorRaw === '') return '';
+  if (typeof valorRaw === 'number') {
+    if (!Number.isFinite(valorRaw) || valorRaw <= 0) return '';
+    const redondeado = Math.round(valorRaw * 100) / 100;
+    const [ent, dec] = redondeado.toFixed(2).split('.');
+    const entFmt = ent.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+    if (dec && dec !== '00') {
+      return `${entFmt},${dec.replace(/0+$/, '')}`;
+    }
+    return entFmt;
+  }
+
+  let s = String(valorRaw).replace(/[^\d.,]/g, '');
+  if (!s) return '';
+
+  const tieneComa = s.includes(',');
+  if (tieneComa) {
+    const idx = s.indexOf(',');
+    const entRaw = s.slice(0, idx).replace(/\D/g, '');
+    const decRaw = s.slice(idx + 1).replace(/\D/g, '').slice(0, 2);
+    const entLimpio = entRaw.replace(/^0+(?=\d)/, '') || (entRaw ? '0' : '0');
+    const entFmt = entLimpio.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+    return `${entFmt},${decRaw}`;
+  }
+
+  const soloDigitos = s.replace(/\D/g, '');
+  if (!soloDigitos) return '';
+  const entLimpio = soloDigitos.replace(/^0+(?=\d)/, '') || '0';
+  return entLimpio.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+};
+
+export const parseImporteInputAR = (valorRaw) => {
+  if (typeof valorRaw === 'number') return Number.isFinite(valorRaw) ? valorRaw : 0;
+  if (!valorRaw) return 0;
+  const s = String(valorRaw).replace(/[^\d.,-]/g, '').trim();
+  if (!s) return 0;
+  if (/^-?\d{1,3}(\.\d{3})+(,\d+)?$/.test(s)) {
+    const n = parseFloat(s.replace(/\./g, '').replace(',', '.'));
+    return Number.isNaN(n) ? 0 : n;
+  }
+  return parseMontoSeguro(s, 0);
+};
+
+export const getMesAnioActualTexto = (fechaRef = new Date()) => {
+  try {
+    const texto = new Intl.DateTimeFormat('es-AR', {
+      month: 'long',
+      year: 'numeric'
+    }).format(fechaRef);
+    const limpio = String(texto || '').replace(/\s+de\s+/i, ' ').trim();
+    return limpio ? limpio.charAt(0).toUpperCase() + limpio.slice(1) : '';
+  } catch {
+    return '';
+  }
+};
+
 export const parseInputSimulador = (valorTexto) => {
   const limpio = String(valorTexto || '').replace(/\D/g, '');
   if (!limpio) return 0;
@@ -623,6 +680,69 @@ export function normalizarPlanInfo(rawPlanInfo = null, rawCliente = {}) {
   };
 }
 
+/**
+ * Reconcilia el importe total de cuota con el desglose oficial (Impuesto + SIPA + Obra Social + IIBB)
+ * según `aplicaIibbUnificado` ('SI' | 'NO'), evitando contradicciones cuando un origen
+ * informa la cuota sin sumar el componente IIBB Unificado.
+ */
+export function reconciliarCuotaYDesglose({
+  cuotaDesgloseRaw = null,
+  importeCuotaRaw = 0,
+  aplicaIibbUnificado = 'SI',
+  calcPerfil = null
+} = {}) {
+  const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+  const aplicaIibb = normalizarAplicaIibbUnificado(aplicaIibbUnificado) === 'SI';
+  const base = calcPerfil?.cuotaDesglose || {
+    impuesto: 0,
+    sipa: 0,
+    obraSocial: 0,
+    iibb: 0,
+    total: 0
+  };
+  const src = cuotaDesgloseRaw && typeof cuotaDesgloseRaw === 'object' ? cuotaDesgloseRaw : null;
+
+  const impuesto = r2(src ? parseMontoSeguro(src.impuesto, base.impuesto) : base.impuesto);
+  const sipa = r2(src ? parseMontoSeguro(src.sipa, base.sipa) : base.sipa);
+  const obraSocial = r2(src ? parseMontoSeguro(src.obraSocial, base.obraSocial) : base.obraSocial);
+  const iibb = aplicaIibb
+    ? r2(src ? parseMontoSeguro(src.iibb, base.iibb) : base.iibb)
+    : 0;
+
+  const sumaSinIibb = r2(impuesto + sipa + obraSocial);
+  const sumaConIibb = r2(sumaSinIibb + iibb);
+  const cuotaNum = r2(parseMontoSeguro(importeCuotaRaw, 0));
+
+  let importeCuotaFinal = 0;
+  if (sumaConIibb <= 0) {
+    importeCuotaFinal = 0;
+  } else if (aplicaIibb && iibb > 0) {
+    if (cuotaNum > 0 && Math.abs(cuotaNum - sumaConIibb) <= 1) {
+      importeCuotaFinal = cuotaNum;
+    } else if (cuotaNum > 0 && Math.abs(cuotaNum - sumaSinIibb) <= 1) {
+      importeCuotaFinal = r2(cuotaNum + iibb);
+    } else {
+      importeCuotaFinal = sumaConIibb;
+    }
+  } else if (cuotaNum > 0 && Math.abs(cuotaNum - sumaSinIibb) <= 1) {
+    importeCuotaFinal = cuotaNum;
+  } else {
+    importeCuotaFinal = sumaSinIibb;
+  }
+
+  return {
+    cuotaDesglose: {
+      impuesto,
+      sipa,
+      obraSocial,
+      iibb,
+      total: sumaConIibb
+    },
+    importeCuotaFinal,
+    esExentoCuota: sumaConIibb <= 0
+  };
+}
+
 export const normalizarCliente = (raw = {}, index = 0) => {
   const catExtraida = extraerCategoriaMonotributo(raw);
   const cat = catExtraida || 'A';
@@ -660,32 +780,6 @@ export const normalizarCliente = (raw = {}, index = 0) => {
     tablaCategoriasDesglose
   });
 
-  const cuotaDesgloseRaw = raw.cuotaDesglose && typeof raw.cuotaDesglose === 'object'
-    ? {
-        impuesto: parseMontoSeguro(raw.cuotaDesglose.impuesto, calcPerfil.cuotaDesglose.impuesto),
-        sipa: parseMontoSeguro(raw.cuotaDesglose.sipa, calcPerfil.cuotaDesglose.sipa),
-        obraSocial: parseMontoSeguro(raw.cuotaDesglose.obraSocial, calcPerfil.cuotaDesglose.obraSocial),
-        iibb: parseMontoSeguro(raw.cuotaDesglose.iibb, calcPerfil.cuotaDesglose.iibb),
-        total: parseMontoSeguro(raw.cuotaDesglose.total, calcPerfil.cuotaDesglose.total)
-      }
-    : calcPerfil.cuotaDesglose;
-
-  const exencionesActivas = Array.isArray(raw.exencionesActivas)
-    ? raw.exencionesActivas
-    : calcPerfil.exencionesActivas;
-  const esExentoCuota = cuotaDesgloseRaw.total <= 0;
-
-  const topeRaw = parseMontoSeguro(
-    raw.Tope_Categoria_Actual ??
-      raw.topeCategoria ??
-      raw.tope_categoria ??
-      raw['Tope Anual Proyectado c/ IPC ($)'],
-    0
-  );
-  const tieneCuotaExplicita =
-    raw.Importe_Cuota !== undefined &&
-    raw.Importe_Cuota !== null &&
-    String(raw.Importe_Cuota).trim() !== '';
   const cuotaRaw = parseMontoSeguro(
     raw.Importe_Cuota ??
       raw.cuotaMensual ??
@@ -695,13 +789,26 @@ export const normalizarCliente = (raw = {}, index = 0) => {
       raw['Importe Cuota Mensual ($)'],
     0
   );
-  const importeCuotaFinal = esExentoCuota
-    ? 0
-    : cuotaRaw > 0
-      ? cuotaRaw
-      : tieneCuotaExplicita && cuotaRaw === 0 && esExentoCuota
-        ? 0
-        : cuotaDesgloseRaw.total;
+  const reconciliada = reconciliarCuotaYDesglose({
+    cuotaDesgloseRaw: raw.cuotaDesglose,
+    importeCuotaRaw: cuotaRaw,
+    aplicaIibbUnificado,
+    calcPerfil
+  });
+  const cuotaDesgloseRaw = reconciliada.cuotaDesglose;
+  const exencionesActivas = Array.isArray(raw.exencionesActivas)
+    ? raw.exencionesActivas
+    : calcPerfil.exencionesActivas;
+  const esExentoCuota = reconciliada.esExentoCuota;
+
+  const topeRaw = parseMontoSeguro(
+    raw.Tope_Categoria_Actual ??
+      raw.topeCategoria ??
+      raw.tope_categoria ??
+      raw['Tope Anual Proyectado c/ IPC ($)'],
+    0
+  );
+  const importeCuotaFinal = reconciliada.importeCuotaFinal;
   const limiteComprasRaw = parseMontoSeguro(
     raw.Limite_Compras_Art20_CatK ||
       raw['Límite Anual Compras 40% / 80% s/ Cat. K ($)'] ||
@@ -929,27 +1036,22 @@ export function calcularEstadoMonotributo(cliente, montoSimuladoVentas = 0, mont
   };
 
   const perfilActual = calcularCuotaPersonalizada(catActualStr, perfilOpts);
-  const cuotaActualDesglose =
-    cli?.cuotaDesglose && typeof cli.cuotaDesglose === 'object'
-      ? {
-          impuesto: parseMontoSeguro(cli.cuotaDesglose.impuesto, perfilActual.cuotaDesglose.impuesto),
-          sipa: parseMontoSeguro(cli.cuotaDesglose.sipa, perfilActual.cuotaDesglose.sipa),
-          obraSocial: parseMontoSeguro(cli.cuotaDesglose.obraSocial, perfilActual.cuotaDesglose.obraSocial),
-          iibb: parseMontoSeguro(cli.cuotaDesglose.iibb, perfilActual.cuotaDesglose.iibb),
-          total: parseMontoSeguro(cli.cuotaDesglose.total, perfilActual.cuotaDesglose.total)
-        }
-      : perfilActual.cuotaDesglose;
+  const reconciliadaEstado = reconciliarCuotaYDesglose({
+    cuotaDesgloseRaw: cli?.cuotaDesglose,
+    importeCuotaRaw: cli?.Importe_Cuota,
+    aplicaIibbUnificado,
+    calcPerfil: perfilActual
+  });
+  const cuotaActualDesglose = reconciliadaEstado.cuotaDesglose;
   const exencionesActivas = Array.isArray(cli?.exencionesActivas)
     ? cli.exencionesActivas
     : perfilActual.exencionesActivas;
-  const esExentoCuota = cuotaActualDesglose.total <= 0;
+  const esExentoCuota = reconciliadaEstado.esExentoCuota;
 
   // Categoría sugerida según Ventas + nueva cuota mensual personalizada (Col V + Col W)
   const escalaSugeridaVentas = ESCALA_MONOTRIBUTO.find((e) => ventasTotales <= e.tope);
   const categoriaProyectadaVentas = escalaSugeridaVentas ? escalaSugeridaVentas.cat : 'EXCLUSIÓN (Régimen General)';
-  const cuotaActual = esExentoCuota
-    ? 0
-    : parseMontoSeguro(cli?.Importe_Cuota, cuotaActualDesglose.total);
+  const cuotaActual = esExentoCuota ? 0 : reconciliadaEstado.importeCuotaFinal;
   const perfilProyectado = escalaSugeridaVentas
     ? calcularCuotaPersonalizada(escalaSugeridaVentas.cat, perfilOpts)
     : null;

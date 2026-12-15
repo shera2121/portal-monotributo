@@ -10,7 +10,6 @@ import {
   Lock,
   MessageCircle,
   Pencil,
-  RefreshCw,
   Wallet,
   X
 } from 'lucide-react';
@@ -361,69 +360,64 @@ export default function PendientesTab({
   return (
     <div className="space-y-4">
       {/* Cabecera y totales de resumen */}
-      <section className="bg-white rounded-3xl shadow-sm border border-slate-200/80 p-4 sm:p-5 space-y-4">
-        <div className="flex items-start justify-between gap-2">
-          <div>
-            <div className="flex items-center gap-2">
-              <Wallet className="w-5 h-5 text-petroleo" />
-              <h2 className="text-lg font-black text-petroleo leading-tight">
-                Cobros y Pagos Pendientes
-              </h2>
-            </div>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Cancelá saldos en 1 toque o reclamá cobros directo por WhatsApp.
-            </p>
+      <section className="bg-white rounded-3xl shadow-sm border border-slate-200/80 p-4 sm:p-5 space-y-3.5">
+        <div>
+          <div className="flex items-center gap-2">
+            <Wallet className="w-5 h-5 text-petroleo" />
+            <h2 className="text-lg font-black text-petroleo leading-tight">
+              Cobros y Pagos Pendientes
+            </h2>
           </div>
-          <button
-            type="button"
-            onClick={() => cargarPendientes()}
-            disabled={cargando}
-            title="Actualizar bandeja"
-            className="p-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-petroleo transition shrink-0"
-          >
-            <RefreshCw className={`w-4 h-4 ${cargando ? 'animate-spin' : ''}`} />
-          </button>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Cancelá saldos en 1 toque o reclamá cobros directo por WhatsApp.
+          </p>
         </div>
 
-        {/* Tarjetas de resumen */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-          <div className="rounded-2xl bg-emerald-50 border border-emerald-200 p-3">
-            <p className="text-[10px] font-extrabold uppercase text-emerald-800 flex items-center gap-1">
-              <ArrowDownLeft className="w-3.5 h-3.5" />
-              Total A Cobrar
-            </p>
-            <p className="text-base sm:text-lg font-black text-emerald-900 mt-1">
-              {formatARS(datos.totalACobrar)}
-            </p>
-            <p className="text-[10px] font-semibold text-emerald-700">
-              {aCobrar.length} {aCobrar.length === 1 ? 'comprobante' : 'comprobantes'}
-            </p>
+        {/* Tarjetas de resumen: 2 columnas A Cobrar / A Pagar + tira compacta Saldo Neto */}
+        <div className="space-y-2">
+          <div className="grid grid-cols-2 gap-2.5">
+            <div className="rounded-2xl bg-emerald-50 border border-emerald-200 p-3">
+              <p className="text-[10px] font-extrabold uppercase text-emerald-800 flex items-center gap-1">
+                <ArrowDownLeft className="w-3.5 h-3.5 shrink-0" />
+                Total A Cobrar
+              </p>
+              <p className="text-base sm:text-lg font-black text-emerald-900 mt-1 tabular-nums">
+                {formatARS(datos.totalACobrar)}
+              </p>
+              <p className="text-[10px] font-semibold text-emerald-700">
+                {aCobrar.length} {aCobrar.length === 1 ? 'comprobante' : 'comprobantes'}
+              </p>
+            </div>
+
+            <div className="rounded-2xl bg-amber-50 border border-amber-200 p-3">
+              <p className="text-[10px] font-extrabold uppercase text-amber-900 flex items-center gap-1">
+                <ArrowUpRight className="w-3.5 h-3.5 shrink-0" />
+                Total A Pagar
+              </p>
+              <p className="text-base sm:text-lg font-black text-ladrillo-dark mt-1 tabular-nums">
+                {formatARS(datos.totalAPagar)}
+              </p>
+              <p className="text-[10px] font-semibold text-amber-800">
+                {aPagar.length} {aPagar.length === 1 ? 'comprobante' : 'comprobantes'}
+              </p>
+            </div>
           </div>
 
-          <div className="rounded-2xl bg-amber-50 border border-amber-200 p-3">
-            <p className="text-[10px] font-extrabold uppercase text-amber-900 flex items-center gap-1">
-              <ArrowUpRight className="w-3.5 h-3.5" />
-              Total A Pagar
-            </p>
-            <p className="text-base sm:text-lg font-black text-ladrillo-dark mt-1">
-              {formatARS(datos.totalAPagar)}
-            </p>
-            <p className="text-[10px] font-semibold text-amber-800">
-              {aPagar.length} {aPagar.length === 1 ? 'comprobante' : 'comprobantes'}
-            </p>
-          </div>
-
-          <div className="rounded-2xl bg-petroleo text-white p-3">
-            <p className="text-[10px] font-extrabold uppercase text-hueso flex items-center gap-1">
-              <Banknote className="w-3.5 h-3.5" />
-              Saldo Neto Pendiente
-            </p>
-            <p className="text-base sm:text-lg font-black text-white mt-1">
-              {formatARS(datos.saldoNetoPendiente)}
-            </p>
-            <p className="text-[10px] font-semibold text-petroleo-100">
-              {datos.saldoNetoPendiente >= 0 ? 'A tu favor' : 'Saldo a cubrir'}
-            </p>
+          <div className="rounded-2xl bg-petroleo text-white px-3.5 py-2.5 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <Banknote className="w-4 h-4 text-hueso shrink-0" />
+              <span className="text-[11px] font-extrabold uppercase tracking-wide text-hueso truncate">
+                Saldo Neto Pendiente
+              </span>
+            </div>
+            <div className="text-right shrink-0">
+              <strong className="text-sm sm:text-base font-black text-white tabular-nums">
+                {formatARS(datos.saldoNetoPendiente)}
+              </strong>
+              <span className="text-[10px] font-semibold text-petroleo-100 ml-1.5">
+                ({datos.saldoNetoPendiente >= 0 ? 'A tu favor' : 'A cubrir'})
+              </span>
+            </div>
           </div>
         </div>
 
