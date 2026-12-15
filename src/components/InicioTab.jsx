@@ -1,16 +1,22 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
+  Banknote,
   BellRing,
-  CheckCircle2,
+  ChevronRight,
+  Clock,
+  Landmark,
+  Lightbulb,
   PlusCircle,
   Receipt,
   ShieldAlert,
   ShieldCheck,
-  ShoppingBag
+  ShoppingBag,
+  TrendingDown
 } from 'lucide-react';
 import { formatARS } from '../utils/fiscalCalculations.js';
+import { calcularResumenFinancieroInicio } from '../utils/resumenFinancieroInicio.js';
 import InstallPwaBanner from './InstallPwaBanner.jsx';
 import NovedadesBanner from './NovedadesBanner.jsx';
 
@@ -21,10 +27,16 @@ export default function InicioTab({
   calculos,
   reglasMixtas = null,
   hasComercio = true,
+  ventas = [],
+  comprasGastos = [],
+  movimientosCuaderno = [],
+  pendientesACobrarBackend = null,
   alertasAccionables = [],
   novedades = [],
   onIrAVentas,
   onIrAGastos,
+  onIrAMisGastos,
+  onIrACobros,
   onIrAMiMonotributo,
   onEjecutarAccionAlerta
 }) {
@@ -32,26 +44,23 @@ export default function InicioTab({
   const tieneIaGastos = Boolean(esSesionDemo) || planActivo?.features?.lecturaIaGastos !== false;
   const porcentajeConsumido = Math.max(
     0,
-    Math.round(
-      ((reglasMixtas?.pctTopeCategoria ?? calculos?.porcentaje ?? 0) * 10)
-    ) / 10
+    Math.round(((reglasMixtas?.pctTopeCategoria ?? calculos?.porcentaje ?? 0) * 10)) / 10
   );
   const ventasAcumuladas =
     reglasMixtas?.facturacion12mOficial ??
     reglasMixtas?.totalIngresosUnificado ??
     calculos?.ventasTotales ??
     0;
-  const topeCategoria =
-    reglasMixtas?.topeCat ?? calculos?.topeCat ?? 1;
-  const margenDisponible = Math.max(0, topeCategoria - ventasAcumuladas);
+  const topeCategoria = reglasMixtas?.topeCat ?? calculos?.topeCat ?? 1;
 
   const superaTope = ventasAcumuladas > topeCategoria || calculos?.alertaExclusionGastos;
-  const enPrecaucion = !superaTope && (porcentajeConsumido >= 80 || calculos?.alertaPrecaucionGastos);
+  const enPrecaucion =
+    !superaTope && (porcentajeConsumido >= 80 || calculos?.alertaPrecaucionGastos);
 
-  const textoEstado = superaTope
-    ? 'Superaste el tope — Revisar con el estudio'
+  const textoEstadoCorto = superaTope
+    ? 'Superaste el tope'
     : enPrecaucion
-      ? 'Cerca del límite — Conviene revisar'
+      ? 'Cerca del tope'
       : 'Todo en regla';
 
   const barraColor = superaTope
@@ -61,10 +70,23 @@ export default function InicioTab({
       : 'bg-emerald-400';
 
   const estiloBadge = superaTope
-    ? 'bg-red-500/20 text-red-100 border-red-300/40'
+    ? 'bg-red-500/25 text-red-100 border-red-300/40'
     : enPrecaucion
       ? 'bg-amber-400/25 text-hueso border-amber-300/40'
       : 'bg-emerald-400/20 text-hueso border-emerald-300/40';
+
+  const resumenFinanciero = useMemo(
+    () =>
+      calcularResumenFinancieroInicio({
+        cliente,
+        ventas,
+        comprasGastos,
+        movimientosCuaderno,
+        pendientesACobrarBackend,
+        hasComercio
+      }),
+    [cliente, ventas, comprasGastos, movimientosCuaderno, pendientesACobrarBackend, hasComercio]
+  );
 
   const iconoAlerta = (tipo) => {
     if (tipo === 'critica' || tipo === 'radar') return ShieldAlert;
@@ -73,75 +95,54 @@ export default function InicioTab({
     return AlertTriangle;
   };
 
+  const { barra, recomendacion } = resumenFinanciero;
+
   return (
     <div className="space-y-4">
       <InstallPwaBanner />
 
-      {/* BLOQUE 1 — TARJETA SUPERIOR: SEMÁFORO DE MONOTRIBUTO */}
-      <section className="bg-gradient-to-br from-petroleo to-petroleo-dark text-white rounded-3xl shadow-md border-2 border-petroleo-light/30 p-5 space-y-4">
-        <div className="flex items-center justify-between gap-2 flex-wrap">
-          <span className="inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider bg-white/15 text-hueso px-2.5 py-1 rounded-full border border-white/20">
-            <ShieldCheck className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
-            Supervisado por GR Estudio
-          </span>
-          <span className={`inline-flex items-center gap-1 text-[11px] font-extrabold px-2.5 py-1 rounded-full border ${estiloBadge}`}>
-            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-            Cat. {cliente?.Categoria_Actual || 'A'}
-          </span>
-        </div>
-
-        <div className="space-y-2">
-          <h2 className="text-lg sm:text-xl font-black leading-snug text-white">
-            Vas al {porcentajeConsumido.toFixed(1)}% del tope — {textoEstado}
-          </h2>
-
-          <div className="w-full h-3.5 rounded-full bg-white/20 overflow-hidden border border-white/15">
-            <div
-              className={`h-full rounded-full transition-all duration-500 ${barraColor}`}
-              style={{ width: `${Math.min(100, Math.max(3, porcentajeConsumido))}%` }}
-            />
-          </div>
-
-          <div className="flex items-center justify-between gap-2 text-[11px] text-hueso/90 font-semibold pt-0.5 flex-wrap">
-            <span>
-              Últimos 12 meses: <strong className="text-white">{formatARS(ventasAcumuladas)}</strong>
+      {/* 1. TIRA COMPACTA DE MONOTRIBUTO (SEMÁFORO MÍNIMO CLICABLE) */}
+      <button
+        type="button"
+        onClick={onIrAMiMonotributo}
+        aria-label="Ver detalle de Mi Monotributo"
+        className="w-full text-left bg-petroleo hover:bg-petroleo-dark text-white rounded-2xl px-3.5 py-2.5 shadow-sm border border-petroleo-light/30 space-y-1.5 transition active:scale-[0.99]"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <span
+              className={`inline-flex items-center gap-1 text-[11px] font-black px-2 py-0.5 rounded-full border shrink-0 ${estiloBadge}`}
+            >
+              Cat. {cliente?.Categoria_Actual || 'A'}
             </span>
-            <span className="whitespace-nowrap">
-              Tope: <strong className="text-white">{formatARS(topeCategoria)}</strong>
+            <span className="text-xs font-extrabold truncate">
+              {porcentajeConsumido.toFixed(1).replace('.', ',')}% del tope · {textoEstadoCorto}
             </span>
           </div>
-
-          <div className="rounded-xl bg-white/10 border border-white/15 px-3 py-1.5 flex items-center justify-between gap-2 text-xs">
-            <span className="text-hueso/90 font-bold">Disponible antes de subir de categoría</span>
-            <strong className="text-white font-black whitespace-nowrap tabular-nums">
-              {formatARS(margenDisponible)}
-            </strong>
-          </div>
+          <ChevronRight className="w-4 h-4 text-hueso/80 shrink-0" />
         </div>
 
-        <button
-          type="button"
-          onClick={onIrAMiMonotributo}
-          className="w-full py-2 px-3 rounded-xl bg-white/10 hover:bg-white/20 text-hueso text-xs font-extrabold flex items-center justify-between transition"
-        >
-          <span>¿Cuánto puedo facturar? Ver Mi Monotributo</span>
-          <ArrowRight className="w-4 h-4 shrink-0" />
-        </button>
-      </section>
+        <div className="w-full h-1.5 rounded-full bg-white/20 overflow-hidden">
+          <div
+            className={`h-full rounded-full transition-all duration-500 ${barraColor}`}
+            style={{ width: `${Math.min(100, Math.max(2, porcentajeConsumido))}%` }}
+          />
+        </div>
+      </button>
 
-      {/* BLOQUE 2 — CENTRO: 2 BOTONES GRANDES DE ACCIÓN RÁPIDA */}
+      {/* 2. BOTONES RÁPIDOS PRINCIPALES */}
       <section className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <button
           type="button"
           onClick={onIrAVentas}
-          className="rounded-3xl bg-ladrillo hover:bg-ladrillo-dark text-white p-5 shadow-md flex items-center justify-between gap-3 transition active:scale-[0.98] text-left min-h-[104px]"
+          className="rounded-3xl bg-ladrillo hover:bg-ladrillo-dark text-white p-4 sm:p-5 shadow-md flex items-center justify-between gap-3 transition active:scale-[0.98] text-left min-h-[92px]"
         >
-          <div className="space-y-1">
+          <div className="space-y-0.5">
             <span className="inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider text-hueso/90">
               <PlusCircle className="w-3.5 h-3.5" />
               Mis Ventas
             </span>
-            <p className="text-lg font-black leading-tight">
+            <p className="text-base sm:text-lg font-black leading-tight">
               {hasComercio ? '+ Anotar Venta / Facturar' : '+ Hacer Factura C'}
             </p>
             <p className="text-xs text-white/90 font-medium">
@@ -150,35 +151,237 @@ export default function InicioTab({
                 : 'Facturar en ARCA o armar presupuestos'}
             </p>
           </div>
-          <div className="w-12 h-12 rounded-2xl bg-white/20 flex items-center justify-center shrink-0">
-            <Receipt className="w-6 h-6 text-white" />
+          <div className="w-11 h-11 rounded-2xl bg-white/20 flex items-center justify-center shrink-0">
+            <Receipt className="w-5 h-5 text-white" />
           </div>
         </button>
 
         <button
           type="button"
           onClick={onIrAGastos}
-          className="rounded-3xl bg-petroleo hover:bg-petroleo-dark text-white p-5 shadow-md flex items-center justify-between gap-3 transition active:scale-[0.98] text-left min-h-[104px]"
+          className="rounded-3xl bg-petroleo hover:bg-petroleo-dark text-white p-4 sm:p-5 shadow-md flex items-center justify-between gap-3 transition active:scale-[0.98] text-left min-h-[92px]"
         >
-          <div className="space-y-1">
+          <div className="space-y-0.5">
             <span className="inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider text-hueso/90">
               <PlusCircle className="w-3.5 h-3.5" />
               Mis Gastos
             </span>
-            <p className="text-lg font-black leading-tight">+ Cargar Gasto</p>
+            <p className="text-base sm:text-lg font-black leading-tight">+ Cargar Gasto</p>
             <p className="text-xs text-white/90 font-medium">
               {tieneIaGastos
                 ? 'Sacar foto, leer ticket con IA o subir PDF'
                 : 'Sacar foto o subir PDF'}
             </p>
           </div>
-          <div className="w-12 h-12 rounded-2xl bg-white/15 flex items-center justify-center shrink-0">
-            <ShoppingBag className="w-6 h-6 text-hueso" />
+          <div className="w-11 h-11 rounded-2xl bg-white/15 flex items-center justify-center shrink-0">
+            <ShoppingBag className="w-5 h-5 text-hueso" />
           </div>
         </button>
       </section>
 
-      {/* BLOQUE 3 — INFERIOR: ALERTAS ACCIONABLES (SOLO VISIBLE SI HAY PENDIENTES) */}
+      {/* 3. TABLERO FINANCIERO MENSUAL: TU PLATA ESTE MES */}
+      <section
+        aria-label="Tu plata este mes"
+        className="bg-white rounded-3xl shadow-sm border border-slate-200/90 p-4 sm:p-5 space-y-4"
+      >
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <h2 className="text-base sm:text-lg font-black text-petroleo leading-tight">
+              Tu plata este mes
+            </h2>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              Según los movimientos registrados este mes
+            </p>
+          </div>
+          {resumenFinanciero.totalCobradoMes > 0 && (
+            <span className="text-[11px] font-extrabold bg-petroleo-50 text-petroleo border border-petroleo/20 px-2.5 py-1 rounded-full shrink-0 tabular-nums">
+              Cobrado: {formatARS(resumenFinanciero.totalCobradoMes)}
+            </span>
+          )}
+        </div>
+
+        {/* Grilla 2x2 con los 4 indicadores clave */}
+        <div className="grid grid-cols-2 gap-2.5">
+          <div className="rounded-2xl bg-[#F8FAFC] border border-slate-200 p-3 space-y-1">
+            <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase text-slate-500">
+              <Banknote className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+              Efectivo en caja
+            </span>
+            <strong className="text-sm sm:text-base font-black text-petroleo block tabular-nums">
+              {formatARS(resumenFinanciero.efectivoEnCaja)}
+            </strong>
+          </div>
+
+          <div className="rounded-2xl bg-[#F8FAFC] border border-slate-200 p-3 space-y-1">
+            <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase text-slate-500">
+              <Landmark className="w-3.5 h-3.5 text-petroleo shrink-0" />
+              Banco / Billetera
+            </span>
+            <strong className="text-sm sm:text-base font-black text-petroleo block tabular-nums">
+              {formatARS(resumenFinanciero.bancoBilletera)}
+            </strong>
+          </div>
+
+          <button
+            type="button"
+            onClick={onIrACobros || onIrAVentas}
+            className="rounded-2xl bg-amber-50/70 hover:bg-amber-50 border border-amber-200 p-3 space-y-1 text-left transition active:scale-[0.99]"
+          >
+            <span className="inline-flex items-center justify-between w-full text-[10px] font-extrabold uppercase text-amber-900">
+              <span className="inline-flex items-center gap-1">
+                <Clock className="w-3.5 h-3.5 text-ladrillo shrink-0" />
+                Te deben
+              </span>
+              <ChevronRight className="w-3.5 h-3.5 opacity-70" />
+            </span>
+            <strong className="text-sm sm:text-base font-black text-ladrillo-dark block tabular-nums">
+              {formatARS(resumenFinanciero.teDeben)}
+            </strong>
+          </button>
+
+          <button
+            type="button"
+            onClick={onIrAMisGastos || onIrAGastos}
+            className="rounded-2xl bg-[#F8FAFC] hover:bg-slate-100 border border-slate-200 p-3 space-y-1 text-left transition active:scale-[0.99]"
+          >
+            <span className="inline-flex items-center justify-between w-full text-[10px] font-extrabold uppercase text-slate-600">
+              <span className="inline-flex items-center gap-1">
+                <TrendingDown className="w-3.5 h-3.5 text-ladrillo shrink-0" />
+                Tus gastos
+              </span>
+              <ChevronRight className="w-3.5 h-3.5 opacity-70" />
+            </span>
+            <strong className="text-sm sm:text-base font-black text-slate-900 block tabular-nums">
+              {formatARS(resumenFinanciero.gastosMes)}
+            </strong>
+          </button>
+        </div>
+
+        {/* Gráfico horizontal simple apilado (3 tramos) + Colchón 15% + Límite libre */}
+        <div className="space-y-2.5 pt-1 border-t border-slate-100">
+          {resumenFinanciero.totalCobradoMes > 0 ? (
+            <>
+              <div
+                role="img"
+                aria-label="Distribución mensual de gastos, reserva y disponible"
+                className="w-full h-3.5 rounded-full bg-slate-100 border border-slate-200 overflow-hidden flex"
+              >
+                {barra.pctGastos > 0 && (
+                  <div
+                    className={`${barra.alertaRojo ? 'bg-red-500' : 'bg-ladrillo'} h-full transition-all duration-500`}
+                    style={{ width: `${barra.pctGastos}%` }}
+                  />
+                )}
+                {barra.pctReservaColchon > 0 && (
+                  <div
+                    className="bg-petroleo h-full transition-all duration-500"
+                    style={{ width: `${barra.pctReservaColchon}%` }}
+                  />
+                )}
+                {barra.pctLibre > 0 && (
+                  <div
+                    className="bg-emerald-500 h-full transition-all duration-500"
+                    style={{ width: `${barra.pctLibre}%` }}
+                  />
+                )}
+              </div>
+
+              <div className="grid grid-cols-3 gap-1.5 text-[10px]">
+                <div className="flex items-start gap-1.5 min-w-0">
+                  <span
+                    className={`w-2.5 h-2.5 rounded-full shrink-0 mt-0.5 ${
+                      barra.alertaRojo ? 'bg-red-500' : 'bg-ladrillo'
+                    }`}
+                  />
+                  <div className="min-w-0">
+                    <span className="text-slate-500 font-bold block">Gastos</span>
+                    <strong className="text-slate-900 font-black tabular-nums">
+                      {formatARS(resumenFinanciero.gastosMes)}
+                    </strong>
+                  </div>
+                </div>
+
+                <div className="flex items-start gap-1.5 min-w-0">
+                  <span className="w-2.5 h-2.5 rounded-full bg-petroleo shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <span className="text-slate-500 font-bold block">Reserva + Colchón 15%</span>
+                    <strong className="text-petroleo font-black tabular-nums">
+                      {formatARS(resumenFinanciero.reservaYColchon)}
+                    </strong>
+                  </div>
+                </div>
+
+                <div className="flex items-start gap-1.5 min-w-0">
+                  <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <span className="text-slate-500 font-bold block">Disponible</span>
+                    <strong className="text-emerald-700 font-black tabular-nums">
+                      {formatARS(resumenFinanciero.limiteLibre)}
+                    </strong>
+                  </div>
+                </div>
+              </div>
+
+              {resumenFinanciero.gastosSuperanCobrado ? (
+                <p className="text-xs font-extrabold text-red-800 bg-red-50 border border-red-200 rounded-2xl px-3 py-2">
+                  Faltan <strong>{formatARS(resumenFinanciero.faltanteParaCubrir)}</strong> por cobrar para cubrir gastos y cuota del mes.
+                </p>
+              ) : (
+                <p className="text-xs font-extrabold text-emerald-900 bg-emerald-50 border border-emerald-200 rounded-2xl px-3 py-2">
+                  Podés gastar o retirar hasta{' '}
+                  <strong className="text-emerald-950">{formatARS(resumenFinanciero.limiteLibre)}</strong>{' '}
+                  sin tocar tus pagos ni tu colchón.
+                </p>
+              )}
+            </>
+          ) : (
+            <p className="text-xs font-semibold text-slate-600 bg-slate-50 border border-slate-200/80 rounded-2xl px-3 py-2.5">
+              Al registrar tu primera venta o factura del mes se calculará tu límite disponible y tu colchón del 15%.
+            </p>
+          )}
+        </div>
+
+        {/* Franja inferior — Recomendación automática GR Estudio ($0 IA) */}
+        <div
+          className={`rounded-2xl p-3 border text-xs space-y-2 ${
+            recomendacion.tono === 'alerta'
+              ? 'bg-red-50/80 border-red-200 text-red-950'
+              : recomendacion.tono === 'ok'
+                ? 'bg-hueso/75 border-hueso-border text-petroleo'
+                : 'bg-petroleo-50/60 border-petroleo/20 text-petroleo'
+          }`}
+        >
+          <div className="flex items-start gap-2">
+            <div className="w-6 h-6 rounded-lg bg-petroleo text-hueso flex items-center justify-center shrink-0 mt-0.5">
+              {recomendacion.tono === 'alerta' ? (
+                <ShieldAlert className="w-3.5 h-3.5 text-amber-300" />
+              ) : (
+                <Lightbulb className="w-3.5 h-3.5 text-hueso" />
+              )}
+            </div>
+            <div className="space-y-0.5 min-w-0">
+              <span className="inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-wider opacity-80">
+                <ShieldCheck className="w-3 h-3" />
+                Consejo GR Estudio
+              </span>
+              <p className="font-bold leading-snug">{recomendacion.texto}</p>
+            </div>
+          </div>
+
+          {recomendacion.accion?.tipo === 'cobros' && (onIrACobros || onIrAVentas) && (
+            <button
+              type="button"
+              onClick={onIrACobros || onIrAVentas}
+              className="inline-flex items-center gap-1 text-[11px] font-black text-ladrillo hover:underline pl-8"
+            >
+              <span>{recomendacion.accion.label}</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      </section>
+
+      {/* 4. ALERTAS ACCIONABLES: PARA REVISAR HOY */}
       {Array.isArray(alertasAccionables) && alertasAccionables.length > 0 && (
         <section className="bg-white rounded-3xl shadow-sm border-2 border-ladrillo/30 p-4 space-y-2.5">
           <div className="flex items-center justify-between gap-2">
@@ -230,7 +433,7 @@ export default function InicioTab({
         </section>
       )}
 
-      {/* BLOQUE 4 — CARRUSEL AUTOMÁTICO INFO ARCA */}
+      {/* 5. CARRUSEL AUTOMÁTICO INFO ARCA */}
       <NovedadesBanner novedades={novedades} />
     </div>
   );

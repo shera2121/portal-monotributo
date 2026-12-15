@@ -226,6 +226,7 @@ function ClientPortalApp() {
   const [movimientosCuaderno, setMovimientosCuaderno] = useState([]);
   const alertaRadarEnviadaRef = useRef('');
   const [cantidadPendientes, setCantidadPendientes] = useState(0);
+  const [totalACobrarBackend, setTotalACobrarBackend] = useState(null);
   const [sharedFileNonce, setSharedFileNonce] = useState(() =>
     parametrosUrl.sharedParam === '1' ? 1 : 0
   );
@@ -655,13 +656,19 @@ function ClientPortalApp() {
     const cuitCli = cleanCUIT(clienteActual?.CUIT || '');
     if (!cuitCli || consentimientoActual.requerido) {
       setCantidadPendientes(0);
+      setTotalACobrarBackend(null);
       return undefined;
     }
     let cancelado = false;
     obtenerPendientesCliente({ cuit: cuitCli, pin: sesion?.pin || '' })
       .then((res) => {
-        if (!cancelado && Array.isArray(res?.pendientes)) {
-          setCantidadPendientes(res.pendientes.length);
+        if (!cancelado) {
+          if (Array.isArray(res?.pendientes)) {
+            setCantidadPendientes(res.pendientes.length);
+          }
+          if (res?.totalACobrar !== undefined && res?.totalACobrar !== null) {
+            setTotalACobrarBackend(Number(res.totalACobrar) || 0);
+          }
         }
       })
       .catch(() => {});
@@ -1639,6 +1646,10 @@ function ClientPortalApp() {
                 calculos={calculosReales}
                 reglasMixtas={reglasMixtas}
                 hasComercio={unidades.some((u) => u.tipo === 'COMERCIO')}
+                ventas={portalData?.ventas || []}
+                comprasGastos={portalData?.comprasGastos || []}
+                movimientosCuaderno={movimientosCuaderno}
+                pendientesACobrarBackend={totalACobrarBackend}
                 alertasAccionables={alertasAccionables}
                 novedades={portalData?.novedades || []}
                 onIrAVentas={() => {
@@ -1650,6 +1661,22 @@ function ClientPortalApp() {
                   setGastosSubTabExterna('cargar');
                   setGastosSubTabNonce((n) => n + 1);
                   setTabActiva('gastos');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                onIrAMisGastos={() => {
+                  setGastosSubTabExterna('mis-gastos');
+                  setGastosSubTabNonce((n) => n + 1);
+                  setTabActiva('gastos');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                onIrACobros={() => {
+                  const tieneComercioConFiados =
+                    unidades.some((u) => u.tipo === 'COMERCIO') &&
+                    tableroDiaGlobal.fiadosPendientesCount > 0 &&
+                    !(totalACobrarBackend > 0);
+                  setVentasSubTabExterna(tieneComercioConFiados ? 'fiados' : 'pendientes');
+                  setVentasSubTabNonce((n) => n + 1);
+                  setTabActiva('ventas');
                   window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
                 onIrAMiMonotributo={() => {
@@ -1707,6 +1734,9 @@ function ClientPortalApp() {
                 onPendientesActualizados={(res) => {
                   if (Array.isArray(res?.pendientes)) {
                     setCantidadPendientes(res.pendientes.length);
+                  }
+                  if (res?.totalACobrar !== undefined && res?.totalACobrar !== null) {
+                    setTotalACobrarBackend(Number(res.totalACobrar) || 0);
                   }
                 }}
                 onRefrescar={handleRefrescar}
