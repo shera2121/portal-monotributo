@@ -519,6 +519,8 @@ export function calcularResumenFinancieroInicio({
     gastosFijosSinComprobanteBanco,
     gastosFijosSinComprobanteEfectivo,
     ingresoPrestamosMes,
+    ingresoPrestamosBanco: r2(ingresoPrestamosBancoMes),
+    ingresoPrestamosEfectivo: r2(ingresoPrestamosEfectivoMes),
     ingresoPrestamosBancoMes: r2(ingresoPrestamosBancoMes),
     ingresoPrestamosEfectivoMes: r2(ingresoPrestamosEfectivoMes),
     pagosCuotasMes,

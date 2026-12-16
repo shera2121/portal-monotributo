@@ -10,7 +10,6 @@ import {
   Clock,
   Landmark,
   Lightbulb,
-  PlusCircle,
   Receipt,
   ShieldAlert,
   ShieldCheck,
@@ -162,50 +161,38 @@ export default function InicioTab({
       </button>
 
       {/* 2. BOTONES RÁPIDOS PRINCIPALES */}
-      <section className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <section className="grid grid-cols-2 gap-2.5 items-stretch">
         <button
           type="button"
           onClick={onIrAVentas}
-          className="rounded-3xl bg-ladrillo hover:bg-ladrillo-dark text-white p-4 sm:p-5 shadow-md flex items-center justify-between gap-3 transition active:scale-[0.98] text-left min-h-[92px]"
+          className="h-full rounded-2xl bg-ladrillo hover:bg-ladrillo-dark text-white p-3 sm:p-3.5 shadow-md flex items-center justify-between gap-2 transition active:scale-[0.98] text-left"
         >
-          <div className="space-y-0.5">
-            <span className="inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider text-hueso/90">
-              <PlusCircle className="w-3.5 h-3.5" />
-              Mis Ventas
-            </span>
-            <p className="text-base sm:text-lg font-black leading-tight">
-              {hasComercio ? '+ Anotar Venta / Facturar' : '+ Hacer Factura C'}
+          <div className="min-w-0 space-y-0.5">
+            <p className="text-[13px] sm:text-sm font-black leading-tight truncate">
+              {hasComercio ? '+ Vender / Facturar' : '+ Factura C'}
             </p>
-            <p className="text-xs text-white/90 font-medium">
-              {hasComercio
-                ? 'Caja rápida, presupuestos o Factura C'
-                : 'Facturar en ARCA o armar presupuestos'}
+            <p className="text-[11px] text-white/90 font-medium leading-tight truncate">
+              {hasComercio ? 'Caja, presup. o ARCA' : 'ARCA o presupuestos'}
             </p>
           </div>
-          <div className="w-11 h-11 rounded-2xl bg-white/20 flex items-center justify-center shrink-0">
-            <Receipt className="w-5 h-5 text-white" />
+          <div className="w-8 h-8 rounded-xl bg-white/20 flex items-center justify-center shrink-0">
+            <Receipt className="w-4 h-4 text-white" />
           </div>
         </button>
 
         <button
           type="button"
           onClick={onIrAGastos}
-          className="rounded-3xl bg-petroleo hover:bg-petroleo-dark text-white p-4 sm:p-5 shadow-md flex items-center justify-between gap-3 transition active:scale-[0.98] text-left min-h-[92px]"
+          className="h-full rounded-2xl bg-petroleo hover:bg-petroleo-dark text-white p-3 sm:p-3.5 shadow-md flex items-center justify-between gap-2 transition active:scale-[0.98] text-left"
         >
-          <div className="space-y-0.5">
-            <span className="inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider text-hueso/90">
-              <PlusCircle className="w-3.5 h-3.5" />
-              Mis Gastos
-            </span>
-            <p className="text-base sm:text-lg font-black leading-tight">+ Cargar Gasto</p>
-            <p className="text-xs text-white/90 font-medium">
-              {tieneIaGastos
-                ? 'Sacar foto, leer ticket con IA o subir PDF'
-                : 'Sacar foto o subir PDF'}
+          <div className="min-w-0 space-y-0.5">
+            <p className="text-[13px] sm:text-sm font-black leading-tight truncate">+ Cargar Gasto</p>
+            <p className="text-[11px] text-white/90 font-medium leading-tight truncate">
+              {tieneIaGastos ? 'Foto, ticket o PDF' : 'Foto o subir PDF'}
             </p>
           </div>
-          <div className="w-11 h-11 rounded-2xl bg-white/15 flex items-center justify-center shrink-0">
-            <ShoppingBag className="w-5 h-5 text-hueso" />
+          <div className="w-8 h-8 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
+            <ShoppingBag className="w-4 h-4 text-hueso" />
           </div>
         </button>
       </section>
@@ -232,7 +219,7 @@ export default function InicioTab({
         </div>
 
         {resumenFinanciero.ingresoPrestamosMes > 0 && (
-          <div className="inline-flex items-center gap-1.5 text-[11px] font-extrabold bg-hueso/85 text-petroleo border border-hueso-border px-3 py-1.5 rounded-2xl">
+          <div className="inline-flex items-center gap-1.5 text-[11px] font-extrabold bg-hueso/85 text-petroleo border border-hueso-border px-2.5 py-1 rounded-xl">
             <Banknote className="w-3.5 h-3.5 text-ladrillo shrink-0" />
             <span>
               Ingreso préstamo: +{formatARS(resumenFinanciero.ingresoPrestamosMes)} · No suma a Monotributo
@@ -250,6 +237,11 @@ export default function InicioTab({
             <strong className="text-sm sm:text-base font-black text-petroleo block tabular-nums">
               {formatARS(resumenFinanciero.efectivoEnCaja)}
             </strong>
+            {resumenFinanciero.ingresoPrestamosEfectivo > 0 && (
+              <span className="text-[10px] font-bold text-petroleo/80 block leading-tight">
+                Incluye +{formatARS(resumenFinanciero.ingresoPrestamosEfectivo)} de préstamo
+              </span>
+            )}
           </div>
 
           <div className="rounded-2xl bg-[#F8FAFC] border border-slate-200 p-3 space-y-1">
@@ -260,6 +252,11 @@ export default function InicioTab({
             <strong className="text-sm sm:text-base font-black text-petroleo block tabular-nums">
               {formatARS(resumenFinanciero.bancoBilletera)}
             </strong>
+            {resumenFinanciero.ingresoPrestamosBanco > 0 && (
+              <span className="text-[10px] font-bold text-petroleo/80 block leading-tight">
+                Incluye +{formatARS(resumenFinanciero.ingresoPrestamosBanco)} de préstamo
+              </span>
+            )}
           </div>
 
           <button
@@ -473,6 +470,24 @@ export default function InicioTab({
                 <p className="text-xs font-extrabold text-red-800 bg-red-50 border border-red-200 rounded-2xl px-3 py-2">
                   Faltan <strong>{formatARS(resumenFinanciero.faltanteParaCubrir)}</strong> por cobrar para cubrir gastos, fijos y obligaciones del mes.
                 </p>
+              ) : resumenFinanciero.ingresoPrestamosMes > 0 ? (
+                <div className="text-xs font-extrabold text-emerald-900 bg-emerald-50 border border-emerald-200 rounded-2xl px-3 py-2 space-y-0.5">
+                  <p>
+                    De tus ventas podés gastar o retirar hasta{' '}
+                    <strong className="text-emerald-950">{formatARS(resumenFinanciero.limiteLibre)}</strong>{' '}
+                    sin tocar tus pagos ni tu colchón.
+                  </p>
+                  <p className="text-[11px] font-semibold text-emerald-800">
+                    Aparte tenés <strong>{formatARS(resumenFinanciero.ingresoPrestamosMes)}</strong> del préstamo acreditado{' '}
+                    {resumenFinanciero.ingresoPrestamosBanco > 0 &&
+                    resumenFinanciero.ingresoPrestamosEfectivo > 0
+                      ? 'en Banco y Efectivo'
+                      : resumenFinanciero.ingresoPrestamosBanco > 0
+                        ? 'en Banco'
+                        : 'en Efectivo'}
+                    .
+                  </p>
+                </div>
               ) : (
                 <p className="text-xs font-extrabold text-emerald-900 bg-emerald-50 border border-emerald-200 rounded-2xl px-3 py-2">
                   Podés gastar o retirar hasta{' '}

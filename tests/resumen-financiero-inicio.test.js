@@ -302,6 +302,15 @@ test('InicioTab respeta jerarquía vertical: semáforo compacto -> botones -> Tu
   assert.match(inicioSrc, /Banco \/ Billetera/);
   assert.match(inicioSrc, /Te deben/);
   assert.match(inicioSrc, /Tus gastos/);
+  assert.match(inicioSrc, /grid-cols-2 gap-2\.5 items-stretch/);
+  assert.match(inicioSrc, /\+ Vender \/ Facturar/);
+  assert.match(inicioSrc, /\+ Factura C/);
+  assert.match(inicioSrc, /Foto, ticket o PDF/);
+  assert.match(inicioSrc, /Foto o subir PDF/);
+  assert.match(inicioSrc, /Incluye \+/);
+  assert.match(inicioSrc, /De tus ventas podés gastar o retirar hasta/);
+  assert.match(inicioSrc, /Aparte tenés/);
+  assert.match(inicioSrc, /en Banco y Efectivo/);
   assert.match(inicioSrc, /Monotributo \+ Colchón 15%/);
   assert.match(inicioSrc, /sin tocar tus pagos ni tu colchón/);
   assert.match(inicioSrc, /Tu plata · \{resumenFinanciero\.nombreMes\}/);
@@ -364,6 +373,8 @@ test('Ingreso de préstamo en BANCO o EFECTIVO aumenta el saldo elegido sin cont
   // Colchón 15% solo sobre los 500k cobrados = 75k
   assert.equal(res.colchonFinanciero, 75000);
   assert.equal(res.ingresoPrestamosMes, 1250000);
+  assert.equal(res.ingresoPrestamosBanco, 1000000);
+  assert.equal(res.ingresoPrestamosEfectivo, 250000);
   // Ninguna cuota pagada todavía => ambas cuotas (100k + 60k) están en reservaPrestamos
   assert.equal(res.pagosCuotasMes, 0);
   assert.equal(res.reservaPrestamos, 160000);
