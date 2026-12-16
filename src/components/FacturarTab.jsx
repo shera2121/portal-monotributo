@@ -639,6 +639,18 @@ export default function FacturarTab({
     setAvisoVoz(`Datos completados por voz, revisá y confirmá antes de enviar${resumenCampos}.`);
   };
 
+  useEffect(() => {
+    if (!modalConfirmacion && !solicitudEstudioExito) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        if (modalConfirmacion && !enviando && !verificandoBio) setModalConfirmacion(false);
+        if (solicitudEstudioExito) setSolicitudEstudioExito(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [modalConfirmacion, solicitudEstudioExito, enviando, verificandoBio]);
+
   const importeNum = parseImporteInputAR(importeStr);
   const montoParcialNum = parseImporteInputAR(montoParcialStr);
   const montoCanceladoFinal =
@@ -1018,6 +1030,11 @@ export default function FacturarTab({
       const fchServDesdeArca = fechaDesdeFinal ? fechaDesdeFinal.replace(/-/g, '') : '';
       const fchServHastaArca = fechaHastaFinal ? fechaHastaFinal.replace(/-/g, '') : '';
 
+      const condicionVentaFinal =
+        preVal.cbteTipo !== 13 && estadoPago === 'Pendiente de Cobro'
+          ? 'Cuenta Corriente'
+          : condicionVenta;
+
       const res = await onSolicitarFactura({
         tipoComprobante: preVal.tipoComprobante,
         cbteTipo: preVal.cbteTipo,
@@ -1041,8 +1058,8 @@ export default function FacturarTab({
         CondicionIVAReceptorId: preVal.CondicionIVAReceptorId || preVal.condicionIvaReceptorId,
         docTipo: preVal.docTipo,
         docNro: preVal.docNro,
-        condicionVenta,
-        medioCobro: prefillMedioCobro || condicionVenta,
+        condicionVenta: condicionVentaFinal,
+        medioCobro: prefillMedioCobro || condicionVentaFinal,
         unidadId: unidadActiva?.id || '',
         unidadExplotacion: unidadActiva?.nombreComercial || '',
         tipoUnidad:
@@ -1348,9 +1365,9 @@ export default function FacturarTab({
           onToast={onToast}
         />
       ) : (
-        <>
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-6 items-start">
           {/* Cabecera simplificada Hacer Factura C */}
-          <section className="bg-white rounded-3xl shadow-sm border border-slate-200/80 p-4 sm:p-5 space-y-4">
+          <section className="lg:col-span-7 bg-white rounded-3xl shadow-sm border border-slate-200/80 p-4 sm:p-5 space-y-4">
             <div className="flex items-start justify-between gap-2">
               <div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -1644,10 +1661,10 @@ export default function FacturarTab({
             </div>
           )}
 
-          {/* 1. ¿Cuánto cobraste? (arriba de todo con separador visual de miles en vivo) */}
+          {/* 1. Monto total de la venta (arriba de todo con separador visual de miles en vivo) */}
           <div>
             <label className="block text-xs font-extrabold text-slate-700 mb-1">
-              ¿Cuánto cobraste? *
+              Monto total de la venta *
             </label>
             <div className="relative">
               <span className="absolute left-4 top-1/2 -translate-y-1/2 text-petroleo font-black text-xl">
@@ -1670,10 +1687,10 @@ export default function FacturarTab({
             )}
           </div>
 
-          {/* 2. ¿Qué cobraste? */}
+          {/* 2. ¿Qué vendiste o qué servicio hiciste? */}
           <div>
             <label className="block text-xs font-extrabold text-slate-700 mb-1">
-              ¿Qué cobraste? *
+              ¿Qué vendiste o qué servicio hiciste? *
             </label>
             <textarea
               rows={2}
@@ -1689,23 +1706,7 @@ export default function FacturarTab({
             />
           </div>
 
-          {/* 3. ¿Cómo te pagaron? */}
-          <div>
-            <label className="block text-xs font-extrabold text-slate-700 mb-1">
-              ¿Cómo te pagaron?
-            </label>
-            <select
-              value={condicionVenta}
-              onChange={(e) => setCondicionVenta(e.target.value)}
-              className="w-full px-3.5 py-3 rounded-xl border-2 border-slate-200 bg-slate-50 text-sm font-semibold focus:outline-none focus:border-petroleo"
-            >
-              {CONDICIONES_VENTA.map((cv) => (
-                <option key={cv} value={cv}>{cv}</option>
-              ))}
-            </select>
-          </div>
-
-          {/* 4. ¿A quién le facturás? (solo 2 botones: Consumidor Final | Con CUIT o DNI) */}
+          {/* 3. ¿A quién le facturás? (solo 2 botones: Consumidor Final | Con CUIT o DNI) */}
           <div className="space-y-2.5">
             <label className="block text-xs font-extrabold text-slate-700">
               ¿A quién le facturás?
@@ -2008,18 +2009,18 @@ export default function FacturarTab({
             )}
           </div>
 
-          {/* 6. ¿Ya te pagaron? */}
-          {tipoComprobante === 'Factura C' && (
-            <div className="rounded-2xl bg-[#F8FAFC] border border-slate-200 p-3.5 space-y-2.5">
+          {/* 6. ¿Ya te pagaron? (incluye selector condicional de medio de pago / seña) */}
+          {tipoComprobante === 'Factura C' ? (
+            <div className="rounded-2xl bg-[#F8FAFC] border border-slate-200 p-3.5 space-y-3">
               <label className="text-xs font-extrabold text-slate-700 flex items-center gap-1.5">
                 <Wallet className="w-3.5 h-3.5 text-petroleo" />
                 ¿Ya te pagaron?
               </label>
               <div className="grid grid-cols-3 gap-1.5">
                 {[
-                  { value: 'Cobrada', label: 'Sí, ya cobré' },
+                  { value: 'Cobrada', label: 'Sí, el total' },
                   { value: 'Pendiente de Cobro', label: 'Todavía no' },
-                  { value: 'Pago Parcial', label: 'Una parte' }
+                  { value: 'Pago Parcial', label: 'Solo una seña / parte' }
                 ].map((opt) => (
                   <button
                     key={opt.value}
@@ -2027,6 +2028,9 @@ export default function FacturarTab({
                     onClick={() => {
                       setEstadoPago(opt.value);
                       if (opt.value !== 'Pago Parcial') setMontoParcialStr('');
+                      if (opt.value !== 'Pendiente de Cobro' && condicionVenta === 'Cuenta Corriente') {
+                        setCondicionVenta('Transferencia / Mercado Pago');
+                      }
                       if (errorForm) setErrorForm('');
                     }}
                     className={`py-2 px-1.5 rounded-xl text-[11px] font-extrabold border-2 transition leading-tight ${
@@ -2044,33 +2048,88 @@ export default function FacturarTab({
                 ))}
               </div>
 
-              {estadoPago === 'Pago Parcial' && (
-                <div className="space-y-1">
-                  <label className="block text-[11px] font-extrabold text-slate-600">
-                    Monto ya cobrado ($) *
+              {estadoPago === 'Cobrada' && (
+                <div>
+                  <label className="block text-xs font-extrabold text-slate-700 mb-1">
+                    ¿Cómo te pagaron?
                   </label>
-                  <input
-                    type="text"
-                    inputMode="decimal"
-                    required
-                    value={montoParcialStr}
-                    onChange={(e) => {
-                      setMontoParcialStr(formatearImporteInputAR(e.target.value));
-                      if (errorForm) setErrorForm('');
-                    }}
-                    placeholder={importeNum > 0 ? `Menor a ${formatearImporteInputAR(importeNum)}` : 'Ej: 150.000'}
-                    className="w-full px-3 py-2.5 rounded-xl border-2 border-petroleo/30 bg-white text-sm font-black text-petroleo focus:outline-none focus:border-petroleo"
-                  />
-                  {importeNum > 0 && montoParcialNum > 0 && montoParcialNum <= importeNum && (
-                    <p className="text-[11px] font-bold text-slate-600">
-                      Quedará en Pendientes por:{' '}
-                      <strong className="text-ladrillo">
-                        {formatARS(Math.max(0, importeNum - montoParcialNum))}
-                      </strong>
-                    </p>
-                  )}
+                  <select
+                    value={condicionVenta}
+                    onChange={(e) => setCondicionVenta(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl border-2 border-slate-200 bg-white text-sm font-semibold focus:outline-none focus:border-petroleo"
+                  >
+                    {CONDICIONES_VENTA.map((cv) => (
+                      <option key={cv} value={cv}>{cv}</option>
+                    ))}
+                  </select>
                 </div>
               )}
+
+              {estadoPago === 'Pago Parcial' && (
+                <div className="space-y-2.5">
+                  <div className="space-y-1">
+                    <label className="block text-[11px] font-extrabold text-slate-600">
+                      ¿Cuánto te adelantaron hoy? ($) *
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      required
+                      value={montoParcialStr}
+                      onChange={(e) => {
+                        setMontoParcialStr(formatearImporteInputAR(e.target.value));
+                        if (errorForm) setErrorForm('');
+                      }}
+                      placeholder={importeNum > 0 ? `Menor a ${formatearImporteInputAR(importeNum)}` : 'Ej: 150.000'}
+                      className="w-full px-3 py-2.5 rounded-xl border-2 border-petroleo/30 bg-white text-sm font-black text-petroleo tabular-nums focus:outline-none focus:border-petroleo"
+                    />
+                    {importeNum > 0 && montoParcialNum >= 0 && montoParcialNum <= importeNum && (
+                      <p className="text-[11px] font-bold text-slate-600">
+                        Queda pendiente de cobro:{' '}
+                        <strong className="text-ladrillo tabular-nums">
+                          {formatARS(Math.max(0, importeNum - montoParcialNum))}
+                        </strong>
+                      </p>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-extrabold text-slate-700 mb-1">
+                      ¿Cómo te pagaron esa seña?
+                    </label>
+                    <select
+                      value={condicionVenta}
+                      onChange={(e) => setCondicionVenta(e.target.value)}
+                      className="w-full px-3.5 py-2.5 rounded-xl border-2 border-slate-200 bg-white text-sm font-semibold focus:outline-none focus:border-petroleo"
+                    >
+                      {CONDICIONES_VENTA.map((cv) => (
+                        <option key={cv} value={cv}>{cv}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              )}
+
+              {estadoPago === 'Pendiente de Cobro' && (
+                <p className="text-xs font-bold text-amber-900 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+                  Se anotará en "Te deben" para reclamarlo después.
+                </p>
+              )}
+            </div>
+          ) : (
+            <div>
+              <label className="block text-xs font-extrabold text-slate-700 mb-1">
+                Condición de venta original
+              </label>
+              <select
+                value={condicionVenta}
+                onChange={(e) => setCondicionVenta(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl border-2 border-slate-200 bg-slate-50 text-sm font-semibold focus:outline-none focus:border-petroleo"
+              >
+                {CONDICIONES_VENTA.map((cv) => (
+                  <option key={cv} value={cv}>{cv}</option>
+                ))}
+              </select>
             </div>
           )}
 
@@ -2140,6 +2199,82 @@ export default function FacturarTab({
           </div>
         </form>
       </section>
+
+      {/* COLUMNA DERECHA PC: VISTA PREVIA EN VIVO + ATAJOS + ÚLTIMAS 3 SOLICITUDES */}
+      <div className="lg:col-span-5 space-y-4 lg:sticky lg:top-6">
+        <section className="hidden lg:block bg-white rounded-3xl shadow-sm border border-slate-200/80 p-5 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <span className="text-[10px] font-extrabold uppercase tracking-wider text-ladrillo block">
+                Vista previa en vivo
+              </span>
+              <h3 className="text-sm font-black text-petroleo">
+                {cbteInfo.etiqueta} · PV {String(puntoVentaActivo).padStart(4, '0')}
+              </h3>
+            </div>
+            <span className="text-[11px] font-bold text-slate-500 bg-slate-100 px-2.5 py-1 rounded-full">
+              {formatFechaAR(fecha)}
+            </span>
+          </div>
+
+          <div className="bg-[#F8FAFC] rounded-2xl border border-slate-200 p-3.5 space-y-2 text-xs">
+            <FilaResumen
+              label="Receptor"
+              valor={
+                docDigitosActual
+                  ? `${receptorNombre.trim() || 'Comprador'} (${
+                      docDigitosActual.length === 11
+                        ? `CUIT ${formatCUIT(docDigitosActual)}`
+                        : `DNI ${docDigitosActual}`
+                    })`
+                  : receptorNombre.trim() || 'Consumidor Final'
+              }
+            />
+            <FilaResumen label="Condición IVA" valor={condicionIvaEfectivaDesc || 'Consumidor Final'} />
+            <FilaResumen
+              label="Detalle"
+              valor={descripcion.trim() || 'Completá qué vendiste o qué servicio hiciste'}
+            />
+            {cbteInfo.cbteTipo !== 13 && (
+              <>
+                <FilaResumen
+                  label="Cobro"
+                  valor={
+                    estadoPago === 'Pendiente de Cobro'
+                      ? 'Todavía no (Te deben)'
+                      : estadoPago === 'Pago Parcial'
+                        ? `Seña ${formatARS(montoCanceladoFinal)} · Pendiente ${formatARS(
+                            Math.max(0, importeNum - montoCanceladoFinal)
+                          )}`
+                        : 'Sí, el total'
+                  }
+                />
+                {estadoPago !== 'Pendiente de Cobro' && (
+                  <FilaResumen label="Medio" valor={condicionVenta} />
+                )}
+              </>
+            )}
+            <div className="pt-2 border-t border-slate-200 flex items-center justify-between">
+              <span className="font-extrabold text-slate-700">Monto total</span>
+              <span className="text-lg font-black text-petroleo tabular-nums">
+                {formatARS(importeNum)}
+              </span>
+            </div>
+          </div>
+
+          {tipoComprobante === 'Factura C' && agendaData.ultimasFacturas.length > 0 && (
+            <button
+              type="button"
+              onClick={() => handleRepetirFactura(agendaData.ultimasFacturas[0])}
+              className="w-full py-2.5 px-3 rounded-xl bg-petroleo-50 hover:bg-petroleo/10 border border-petroleo/20 text-petroleo font-extrabold text-xs flex items-center justify-center gap-1.5 transition"
+            >
+              <Repeat className="w-3.5 h-3.5 text-ladrillo shrink-0" />
+              <span className="truncate">
+                Atajo: Repetir última ({agendaData.ultimasFacturas[0].razonSocial})
+              </span>
+            </button>
+          )}
+        </section>
 
       {/* 3. ÚLTIMAS 3 SOLICITUDES */}
       <section className="bg-white rounded-3xl shadow-sm border border-slate-200/80 p-4 sm:p-5 space-y-3">
@@ -2229,11 +2364,18 @@ export default function FacturarTab({
           </button>
         )}
       </section>
+      </div>
 
       {/* MODAL CONFIRMACIÓN SEGURA */}
       {modalConfirmacion && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="bg-white w-full max-w-md rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden">
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => !enviando && !verificandoBio && setModalConfirmacion(false)}
+        >
+          <div
+            className="bg-white w-full max-w-md lg:max-w-2xl rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="bg-petroleo text-white px-5 py-4 flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <FileCheck2 className="w-5 h-5 text-hueso" />
@@ -2310,14 +2452,25 @@ export default function FacturarTab({
                 {receptorDomicilio.trim() && (
                   <FilaResumen label="Domicilio" valor={receptorDomicilio.trim()} />
                 )}
-                <FilaResumen label="Condición venta" valor={condicionVenta} />
+                <FilaResumen
+                  label="Condición venta"
+                  valor={
+                    cbteInfo.cbteTipo !== 13 && estadoPago === 'Pendiente de Cobro'
+                      ? 'Cuenta Corriente (Te deben)'
+                      : condicionVenta
+                  }
+                />
                 {cbteInfo.cbteTipo !== 13 && (
                   <FilaResumen
                     label="Estado de cobro"
                     valor={
                       estadoPago === 'Pago Parcial'
-                        ? `Pago Parcial (${formatARS(montoCanceladoFinal)} cobrados)`
-                        : estadoPago
+                        ? `Solo una seña / parte (${formatARS(montoCanceladoFinal)} cobrados · Pendiente ${formatARS(
+                            Math.max(0, importeNum - montoCanceladoFinal)
+                          )})`
+                        : estadoPago === 'Pendiente de Cobro'
+                          ? 'Todavía no (Te deben)'
+                          : 'Sí, el total'
                     }
                   />
                 )}
@@ -2362,13 +2515,19 @@ export default function FacturarTab({
           </div>
         </div>
       )}
-        </>
+        </div>
       )}
 
       {/* MODAL ÉXITO COLA_ESTUDIO (EMISIÓN ASISTIDA) */}
       {solicitudEstudioExito && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="bg-white w-full max-w-md rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden">
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => setSolicitudEstudioExito(null)}
+        >
+          <div
+            className="bg-white w-full max-w-md lg:max-w-2xl rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="bg-emerald-700 text-white px-5 py-4 flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <CheckCircle2 className="w-5 h-5 text-emerald-100" />

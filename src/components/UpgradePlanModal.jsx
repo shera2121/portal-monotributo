@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Check, Crown, Lock, MessageCircle, Sparkles, X } from 'lucide-react';
 import { ESTUDIO_INFO } from '../config.js';
 import { cleanCUIT, formatCUIT } from '../utils/fiscalCalculations.js';
@@ -32,6 +32,15 @@ export default function UpgradePlanModal({
   recursoBloqueado = '',
   onCerrar
 }) {
+  useEffect(() => {
+    if (!abierto) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') onCerrar?.();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [abierto, onCerrar]);
+
   if (!abierto) return null;
 
   const codigoActual = String(planActual?.codigo || cliente?.planInfo?.codigo || 'BASICO').toUpperCase();
@@ -54,8 +63,14 @@ export default function UpgradePlanModal({
     : `https://wa.me/?text=${encodeURIComponent(textoWhatsapp)}`;
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-      <div className="bg-white w-full max-w-md rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden max-h-[92vh] flex flex-col">
+    <div
+      className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+      onClick={() => onCerrar?.()}
+    >
+      <div
+        className="bg-white w-full max-w-md lg:max-w-2xl rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden max-h-[92vh] flex flex-col"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="bg-petroleo text-white px-5 py-4 flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-9 h-9 rounded-2xl bg-white/15 flex items-center justify-center shrink-0">

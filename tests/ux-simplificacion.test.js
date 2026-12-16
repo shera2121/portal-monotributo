@@ -115,7 +115,7 @@ test('Formateo y parseo de miles en vivo para importes argentinos', () => {
 test('Estructura UX: 3 sub-pestañas en MiMonotributoTab, 2 en GastosTab, sin RefreshCw internos y RG 5866 condicional en FacturarTab', () => {
   const miMonoSrc = leerComp('MiMonotributoTab.jsx');
   assert.match(miMonoSrc, /id:\s*'cuota',\s*label:\s*'Cuota \/ VEP'/);
-  assert.match(miMonoSrc, /id:\s*'cuanto',\s*label:\s*'¿Cuánto\?'/);
+  assert.match(miMonoSrc, /id:\s*'cuanto',\s*label:\s*'Mis Topes'/);
   assert.match(miMonoSrc, /id:\s*'actividad',\s*label:\s*'Mi Actividad'/);
   assert.doesNotMatch(miMonoSrc, /RefreshCw/);
   assert.match(miMonoSrc, /rm\.esMixto\s*&&/);
@@ -126,7 +126,8 @@ test('Estructura UX: 3 sub-pestañas en MiMonotributoTab, 2 en GastosTab, sin Re
   assert.match(gastosSrc, /soloSolapa="compras"/);
 
   const facturarSrc = leerComp('FacturarTab.jsx');
-  assert.match(facturarSrc, /¿Cuánto cobraste\?/);
+  assert.match(facturarSrc, /Monto total de la venta/);
+  assert.match(facturarSrc, /¿Qué vendiste o qué servicio hiciste\?/);
   assert.match(facturarSrc, /¿A quién le facturás\?/);
   assert.match(facturarSrc, /Con CUIT o DNI/);
   assert.match(facturarSrc, /¿Te equivocaste en una factura\? Anularla \(Nota de Crédito C\)/);

@@ -1,10 +1,19 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { FileCheck2, Mail, MapPin, Shield, X } from 'lucide-react';
 
 export const PRIVACY_POLICY_VERSION = '2.1';
 export const PRIVACY_CONSENT_STORAGE_KEY = 'gr_privacy_consent_v21';
 
 export default function PrivacyPolicyModal({ abierto, onCerrar, onAceptar }) {
+  useEffect(() => {
+    if (!abierto) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') onCerrar?.();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [abierto, onCerrar]);
+
   if (!abierto) return null;
 
   return (
@@ -13,8 +22,12 @@ export default function PrivacyPolicyModal({ abierto, onCerrar, onAceptar }) {
       role="dialog"
       aria-modal="true"
       aria-labelledby="titulo-politica-privacidad"
+      onClick={() => onCerrar?.()}
     >
-      <div className="bg-white w-full max-w-lg rounded-t-3xl sm:rounded-3xl shadow-2xl max-h-[90vh] flex flex-col overflow-hidden">
+      <div
+        className="bg-white w-full max-w-lg lg:max-w-2xl rounded-t-3xl sm:rounded-2xl shadow-2xl max-h-[90vh] flex flex-col overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+      >
         {/* Cabecera */}
         <div className="bg-petroleo text-white px-5 py-4 flex items-center justify-between gap-3 shrink-0 border-b-4 border-ladrillo">
           <div className="flex items-center gap-2.5 min-w-0">

@@ -1,9 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AlertCircle, Mic, MicOff, Sparkles, Square } from 'lucide-react';
+import { AlertCircle, Check, Mic, MicOff, Sparkles, X } from 'lucide-react';
+import { crearControladorDictadoVoz } from '../utils/voiceDictation.js';
 
 /**
- * Botón reutilizable de dictado por voz en Español Argentina (es-AR)
- * usando la Web Speech API nativa y gratuita del navegador.
+ * Botón reutilizable de dictado continuo por voz en Español Argentina (es-AR)
+ * con interacción Push-to-Talk ("Mantené apretado para hablar") y respaldo de
+ * toque rápido (< 400 ms) para hablar y confirmar con "Listo · Enviar a la IA".
  */
 export default function VoiceInputButton({
   titulo = 'Dictar por voz',
@@ -12,20 +14,18 @@ export default function VoiceInputButton({
   onResultadoFinal,
   className = ''
 }) {
-  const recognitionRef = useRef(null);
-  const textoFinalRef = useRef('');
+  const controladorRef = useRef(null);
+  const onResultadoFinalRef = useRef(onResultadoFinal);
+  onResultadoFinalRef.current = onResultadoFinal;
 
-  const [escuchando, setEscuchando] = useState(false);
+  const [estadoVoz, setEstadoVoz] = useState('idle'); // 'idle' | 'holding' | 'tap_open' | 'finalizing'
   const [textoEnVivo, setTextoEnVivo] = useState('');
   const [avisoCompat, setAvisoCompat] = useState('');
 
   useEffect(() => {
     return () => {
-      try {
-        recognitionRef.current?.stop();
-      } catch {
-        // Ignorar al desmontar
-      }
+      controladorRef.current?.destruir?.();
+      controladorRef.current = null;
     };
   }, []);
 
@@ -34,129 +34,148 @@ export default function VoiceInputButton({
     return window.SpeechRecognition || window.webkitSpeechRecognition || null;
   };
 
-  const detener = () => {
-    try {
-      recognitionRef.current?.stop();
-    } catch {
-      // Ignorar
-    }
-    setEscuchando(false);
-  };
-
-  const iniciar = () => {
-    setAvisoCompat('');
+  const asegurarControlador = () => {
     const SpeechRec = obtenerSpeechRecognition();
-
-    // 1. Verificar soporte del navegador
     if (!SpeechRec) {
       setAvisoCompat(
         'Tu navegador no soporta dictado integrado. Podés usar Chrome/Edge o el ícono de micrófono del teclado de tu celular.'
       );
-      return;
+      return null;
     }
 
-    // 2. Verificar contexto seguro (HTTPS o localhost)
     const esLocal =
       window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
     if (!window.isSecureContext && !esLocal) {
       setAvisoCompat(
         'El micrófono requiere conexión segura HTTPS (funcionará automáticamente al publicar en Vercel). Mientras tanto podés usar el dictado del teclado de tu celular.'
       );
-      return;
+      return null;
     }
 
-    try {
-      const recognition = new SpeechRec();
-      recognition.lang = 'es-AR';
-      recognition.interimResults = true;
-      recognition.continuous = false;
-      recognition.maxAlternatives = 1;
-
-      textoFinalRef.current = '';
-      setTextoEnVivo('');
-
-      recognition.onstart = () => {
-        setEscuchando(true);
-      };
-
-      recognition.onresult = (event) => {
-        let finalStr = '';
-        let interimStr = '';
-        for (let i = 0; i < event.results.length; i += 1) {
-          const transcript = event.results[i][0]?.transcript || '';
-          if (event.results[i].isFinal) {
-            finalStr += `${transcript} `;
-          } else {
-            interimStr += transcript;
-          }
+    if (!controladorRef.current) {
+      controladorRef.current = crearControladorDictadoVoz({
+        SpeechRecognitionCtor: SpeechRec,
+        lang: 'es-AR',
+        onStateChange: (nuevoEstado) => setEstadoVoz(nuevoEstado),
+        onTranscriptChange: (texto) => setTextoEnVivo(texto),
+        onFinalResult: (textoFinal) => {
+          onResultadoFinalRef.current?.(textoFinal);
+        },
+        onError: (mensaje) => {
+          setAvisoCompat(mensaje);
         }
-        const combinado = `${finalStr}${interimStr}`.trim();
-        textoFinalRef.current = combinado;
-        setTextoEnVivo(combinado);
-      };
-
-      recognition.onerror = (event) => {
-        setEscuchando(false);
-        const err = event?.error || '';
-        if (err === 'not-allowed' || err === 'service-not-allowed') {
-          setAvisoCompat(
-            'Permiso de micrófono bloqueado o entorno HTTP sin HTTPS. En Vercel (HTTPS) funcionará directo; también podés usar el dictado del teclado.'
-          );
-        } else if (err === 'no-speech') {
-          setAvisoCompat('No escuchamos voz. Tocá el micrófono y hablá cerca del celular.');
-        } else if (err === 'network') {
-          setAvisoCompat(
-            'El reconocimiento de voz necesita conexión a internet. También podés usar el micrófono del teclado.'
-          );
-        } else if (err !== 'aborted') {
-          setAvisoCompat(
-            'No se pudo iniciar el micrófono en este dispositivo. Podés usar el dictado del teclado del celular.'
-          );
-        }
-      };
-
-      recognition.onend = () => {
-        setEscuchando(false);
-        const finalTranscript = textoFinalRef.current.trim();
-        if (finalTranscript && onResultadoFinal) {
-          onResultadoFinal(finalTranscript);
-        }
-      };
-
-      recognitionRef.current = recognition;
-      recognition.start();
-    } catch {
-      setEscuchando(false);
-      setAvisoCompat(
-        'No se pudo activar el micrófono (requiere HTTPS en producción). Podés usar el dictado del teclado de tu celular.'
-      );
+      });
     }
+    return controladorRef.current;
   };
+
+  const handlePointerDown = (e) => {
+    if (estadoVoz !== 'idle') return;
+    if (e.button !== undefined && e.button !== 0) return;
+    setAvisoCompat('');
+    const ctrl = asegurarControlador();
+    if (!ctrl) return;
+    try {
+      e.currentTarget?.setPointerCapture?.(e.pointerId);
+    } catch {
+      // Ignorar si no soporta pointer capture
+    }
+    ctrl.iniciarPresionando();
+  };
+
+  const handlePointerUp = () => {
+    if (estadoVoz !== 'holding') return;
+    controladorRef.current?.soltarPresion();
+  };
+
+  const handlePointerCancel = () => {
+    if (estadoVoz !== 'holding') return;
+    controladorRef.current?.soltarPresion();
+  };
+
+  const handleFinalizarTap = () => {
+    controladorRef.current?.finalizarYEnviar();
+  };
+
+  const handleCancelar = () => {
+    controladorRef.current?.cancelar();
+  };
+
+  const estaGrabando = estadoVoz === 'holding' || estadoVoz === 'tap_open';
+  const estaFinalizando = estadoVoz === 'finalizing';
 
   if (compact) {
     return (
       <div className={`space-y-1.5 ${className}`}>
-        <button
-          type="button"
-          onClick={escuchando ? detener : iniciar}
-          className={`w-full py-2.5 px-3 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 border transition active:scale-[0.98] ${
-            escuchando
-              ? 'bg-red-600 hover:bg-red-700 text-white border-red-600 shadow-sm'
-              : 'bg-hueso/80 hover:bg-hueso text-petroleo border-hueso-border'
-          }`}
-        >
-          {escuchando ? (
-            <>
-              <Square className="w-3.5 h-3.5 fill-current shrink-0" />
-              <span className="truncate">Listo · Escuchando</span>
-            </>
-          ) : (
-            <>
-              <Mic className="w-3.5 h-3.5 text-ladrillo shrink-0" />
-              <span className="truncate">{titulo}</span>
-            </>
-          )}
-        </button>
+        {estadoVoz === 'tap_open' ? (
+          <div className="rounded-xl border-2 border-ladrillo bg-ladrillo-50 p-2 space-y-2">
+            <p className="text-[11px] font-extrabold text-ladrillo-dark flex items-center gap-1.5">
+              <span className="w-2 h-2 rounded-full bg-ladrillo animate-ping shrink-0" />
+              <span>Escuchando... hablá tranquilo</span>
+            </p>
+            <div className="grid grid-cols-1 gap-1.5">
+              <button
+                type="button"
+                onClick={handleFinalizarTap}
+                className="w-full py-2 px-2.5 rounded-lg bg-ladrillo hover:bg-ladrillo-dark text-white text-[11px] font-black flex items-center justify-center gap-1 transition"
+              >
+                <Check className="w-3.5 h-3.5 shrink-0" />
+                <span>Listo · Enviar a la IA</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleCancelar}
+                className="w-full py-1.5 px-2.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-[11px] font-extrabold flex items-center justify-center gap-1 transition"
+              >
+                <X className="w-3.5 h-3.5 shrink-0" />
+                <span>Cancelar</span>
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-1.5">
+            <button
+              type="button"
+              onPointerDown={handlePointerDown}
+              onPointerUp={handlePointerUp}
+              onPointerCancel={handlePointerCancel}
+              onContextMenu={(e) => e.preventDefault()}
+              disabled={estaFinalizando}
+              title="Mantené apretado para hablar y soltá para enviar"
+              className={`w-full py-2.5 px-3 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 border transition select-none touch-none ${
+                estadoVoz === 'holding'
+                  ? 'bg-[#E36414] text-white border-[#E36414] shadow-md animate-pulse'
+                  : estaFinalizando
+                    ? 'bg-amber-100 text-amber-900 border-amber-300'
+                    : 'bg-hueso/80 hover:bg-hueso text-petroleo border-hueso-border active:scale-[0.98]'
+              }`}
+            >
+              <Mic
+                className={`w-3.5 h-3.5 shrink-0 ${
+                  estadoVoz === 'holding' ? 'text-white' : 'text-ladrillo'
+                }`}
+              />
+              <span className="truncate">
+                {estadoVoz === 'holding'
+                  ? 'Escuchando... soltá para enviar'
+                  : estaFinalizando
+                    ? 'Procesando audio...'
+                    : `${titulo} (mantené apretado)`}
+              </span>
+            </button>
+
+            {estadoVoz === 'holding' && (
+              <button
+                type="button"
+                onClick={handleCancelar}
+                className="w-full py-1.5 px-2.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-[11px] font-extrabold flex items-center justify-center gap-1 transition"
+              >
+                <X className="w-3 h-3" />
+                <span>Cancelar</span>
+              </button>
+            )}
+          </div>
+        )}
 
         {textoEnVivo && (
           <p className="text-[11px] font-semibold italic text-slate-700 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5">
@@ -178,56 +197,104 @@ export default function VoiceInputButton({
     <div className={`space-y-2 ${className}`}>
       <div
         className={`rounded-2xl border-2 p-3 transition ${
-          escuchando
-            ? 'bg-ladrillo-50 border-ladrillo shadow-md'
+          estaGrabando
+            ? 'bg-ladrillo-50 border-[#E36414] shadow-md'
             : 'bg-hueso/65 border-hueso-border'
         }`}
       >
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5">
               <Sparkles className="w-3.5 h-3.5 text-ladrillo shrink-0" />
               <span className="text-xs font-black text-petroleo leading-tight">{titulo}</span>
             </div>
-            {ejemplo && !escuchando && (
+            {ejemplo && !estaGrabando && !estaFinalizando && (
               <p className="text-[11px] text-slate-600 mt-0.5 leading-snug">{ejemplo}</p>
             )}
-            {escuchando && (
+            {estadoVoz === 'holding' && (
               <p className="text-[11px] font-bold text-ladrillo-dark mt-0.5 flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-red-600 animate-ping shrink-0" />
-                Escuchando en español (AR)... hablá con normalidad.
+                <span className="w-2 h-2 rounded-full bg-[#E36414] animate-ping shrink-0" />
+                Escuchando... soltá para enviar a la IA.
+              </p>
+            )}
+            {estadoVoz === 'tap_open' && (
+              <p className="text-[11px] font-bold text-ladrillo-dark mt-0.5 flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-[#E36414] animate-ping shrink-0" />
+                Escuchando en español (AR)... tocá Listo cuando termines.
+              </p>
+            )}
+            {estaFinalizando && (
+              <p className="text-[11px] font-bold text-petroleo mt-0.5">
+                Procesando últimas palabras...
               </p>
             )}
           </div>
 
-          <button
-            type="button"
-            onClick={escuchando ? detener : iniciar}
-            className={`relative shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-extrabold shadow-sm transition active:scale-95 ${
-              escuchando
-                ? 'bg-red-600 hover:bg-red-700 text-white'
-                : 'bg-petroleo hover:bg-petroleo-dark text-white'
-            }`}
-          >
-            {escuchando ? (
-              <>
-                <Square className="w-3.5 h-3.5 fill-current" />
-                <span>Listo</span>
-              </>
-            ) : (
-              <>
-                <Mic className="w-4 h-4 text-hueso" />
-                <span>Dictar</span>
-              </>
-            )}
-          </button>
+          {estadoVoz === 'tap_open' ? (
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={handleFinalizarTap}
+                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-black bg-[#E36414] hover:bg-ladrillo-dark text-white shadow-sm transition"
+              >
+                <Check className="w-4 h-4" />
+                <span>Listo · Enviar a la IA</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleCancelar}
+                className="inline-flex items-center justify-center gap-1 px-3 py-2.5 rounded-xl text-xs font-extrabold bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 transition"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>Cancelar</span>
+              </button>
+            </div>
+          ) : (
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onPointerDown={handlePointerDown}
+                onPointerUp={handlePointerUp}
+                onPointerCancel={handlePointerCancel}
+                onContextMenu={(e) => e.preventDefault()}
+                disabled={estaFinalizando}
+                className={`relative shrink-0 inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-extrabold shadow-sm transition select-none touch-none ${
+                  estadoVoz === 'holding'
+                    ? 'bg-[#E36414] text-white animate-pulse'
+                    : estaFinalizando
+                      ? 'bg-amber-200 text-amber-950'
+                      : 'bg-petroleo hover:bg-petroleo-dark text-white active:scale-95'
+                }`}
+              >
+                <Mic className="w-4 h-4 text-hueso shrink-0" />
+                <span>
+                  {estadoVoz === 'holding'
+                    ? 'Escuchando... soltá para enviar'
+                    : estaFinalizando
+                      ? 'Procesando...'
+                      : 'Mantené apretado para hablar'}
+                </span>
+              </button>
+
+              {estadoVoz === 'holding' && (
+                <button
+                  type="button"
+                  onClick={handleCancelar}
+                  className="inline-flex items-center gap-1 px-3 py-2.5 rounded-xl text-xs font-extrabold bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 transition"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  <span>Cancelar</span>
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Transcripción en vivo */}
         {textoEnVivo && (
-          <div className="mt-2.5 pt-2 border-t border-black/10 text-xs text-slate-800 bg-white/80 rounded-xl px-3 py-2">
+          <div className="mt-2.5 pt-2 border-t border-black/10 text-xs text-slate-800 bg-white/85 rounded-xl px-3 py-2">
             <span className="text-[10px] font-extrabold uppercase tracking-wider text-petroleo block mb-0.5">
-              {escuchando ? 'Transcribiendo en vivo:' : 'Último dictado escuchado:'}
+              {estaGrabando ? 'Transcribiendo en vivo:' : 'Último dictado escuchado:'}
             </span>
             <p className="font-semibold italic text-slate-800">“{textoEnVivo}”</p>
           </div>

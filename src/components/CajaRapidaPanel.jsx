@@ -552,6 +552,7 @@ export default function CajaRapidaPanel({
         </section>
       ) : (
         <>
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 lg:gap-6 items-start">
           {/* 2. CARGA RÁPIDA EN 3 TOQUES */}
           <section className="bg-white rounded-3xl shadow-sm border border-slate-200/80 p-4 space-y-3.5">
             <div className="flex items-center justify-between gap-2">
@@ -884,6 +885,7 @@ export default function CajaRapidaPanel({
               </button>
             </div>
           </section>
+          </div>
         </>
       )}
 

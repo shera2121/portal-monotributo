@@ -96,6 +96,15 @@ export default function EvaluadorPrestamoModal({
     }
   }, [abierto, solapaInicial]);
 
+  useEffect(() => {
+    if (!abierto) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') onCerrar?.();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [abierto, onCerrar]);
+
   const montoNum = parseImporteInputAR(montoStr);
   const cuotasNum = Math.max(0, Math.round(parseMontoSeguro(cuotasStr, 0)));
   const cuotaValorNum = parseImporteInputAR(cuotaValorStr);
@@ -221,7 +230,7 @@ export default function EvaluadorPrestamoModal({
         role="dialog"
         aria-modal="true"
         aria-label="Evaluador de Préstamos y CFT"
-        className="bg-[#F8FAFC] w-full max-w-lg rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden max-h-[92vh] flex flex-col"
+        className="bg-[#F8FAFC] w-full max-w-lg lg:max-w-2xl rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden max-h-[92vh] flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
         {/* CABECERA */}

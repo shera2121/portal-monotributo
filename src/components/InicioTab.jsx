@@ -131,7 +131,9 @@ export default function InicioTab({
     <div className="space-y-4">
       <InstallPwaBanner />
 
-      {/* 1. TIRA COMPACTA DE MONOTRIBUTO (SEMÁFORO MÍNIMO CLICABLE) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-6 items-start">
+        <div className="lg:col-span-8 space-y-4">
+          {/* 1. TIRA COMPACTA DE MONOTRIBUTO (SEMÁFORO MÍNIMO CLICABLE) */}
       <button
         type="button"
         onClick={onIrAMiMonotributo}
@@ -227,8 +229,8 @@ export default function InicioTab({
           </div>
         )}
 
-        {/* Grilla 2x2 con los 4 indicadores clave */}
-        <div className="grid grid-cols-2 gap-2.5">
+        {/* Grilla 2x2 en móvil, 4 columnas en PC con los 4 indicadores clave */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
           <div className="rounded-2xl bg-[#F8FAFC] border border-slate-200 p-3 space-y-1">
             <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase text-slate-500">
               <Banknote className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
@@ -311,7 +313,7 @@ export default function InicioTab({
                 )}
                 {barra.pctGastosFijos > 0 && (
                   <div
-                    className="bg-amber-600 h-full transition-all duration-500"
+                    className="bg-[#7C3AED] h-full transition-all duration-500"
                     style={{ width: `${barra.pctGastosFijos}%` }}
                   />
                 )}
@@ -381,7 +383,7 @@ export default function InicioTab({
                       <span
                         className={`w-2.5 h-2.5 rounded-full shrink-0 ${
                           resumenFinanciero.gastosFijosPendientesCount > 0
-                            ? 'bg-amber-600'
+                            ? 'bg-[#7C3AED]'
                             : 'bg-emerald-600'
                         }`}
                       />
@@ -396,7 +398,7 @@ export default function InicioTab({
                         </span>
                       )}
                     </span>
-                    <strong className="font-black text-amber-700 tabular-nums shrink-0">
+                    <strong className="font-black text-[#7C3AED] tabular-nums shrink-0">
                       {formatARS(resumenFinanciero.gastosFijosPendientes)}
                     </strong>
                   </button>
@@ -550,7 +552,7 @@ export default function InicioTab({
             className="py-2.5 px-3 rounded-2xl bg-[#F8FAFC] hover:bg-petroleo-50 border border-slate-200 text-petroleo font-extrabold text-xs flex items-center justify-between gap-1.5 transition"
           >
             <span className="inline-flex items-center gap-1.5 min-w-0">
-              <CalendarClock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+              <CalendarClock className="w-3.5 h-3.5 text-[#7C3AED] shrink-0" />
               <span className="text-left leading-tight">
                 Gastos fijos
                 {resumenFinanciero.gastosFijosPendientesCount > 0
@@ -586,8 +588,10 @@ export default function InicioTab({
           </button>
         </div>
       </section>
+        </div>
 
-      {/* 4. ALERTAS ACCIONABLES: PARA REVISAR HOY */}
+        <div className="lg:col-span-4 space-y-4">
+          {/* 4. ALERTAS ACCIONABLES: PARA REVISAR HOY */}
       {Array.isArray(alertasAccionables) && alertasAccionables.length > 0 && (
         <section className="bg-white rounded-3xl shadow-sm border-2 border-ladrillo/30 p-4 space-y-2.5">
           <div className="flex items-center justify-between gap-2">
@@ -641,6 +645,8 @@ export default function InicioTab({
 
       {/* 5. CARRUSEL AUTOMÁTICO INFO ARCA */}
       <NovedadesBanner novedades={novedades} />
+        </div>
+      </div>
 
       <EvaluadorPrestamoModal
         abierto={modalPrestamosAbierto}

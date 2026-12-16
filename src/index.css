@@ -39,6 +39,13 @@ input[type='range'] {
   padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
 }
 
+/* Espacio inferior para la barra fija móvil; en escritorio >= 1024px no aplica */
+@media (max-width: 1023px) {
+  .pb-mobile-nav {
+    padding-bottom: calc(8rem + env(safe-area-inset-bottom, 0px));
+  }
+}
+
 @keyframes pulse-alert {
   0%, 100% { transform: scale(1); }
   50% { transform: scale(1.01); }

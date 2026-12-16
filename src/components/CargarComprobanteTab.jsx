@@ -75,14 +75,22 @@ export default function CargarComprobanteTab({
   const gastosMesActual = Number(planActivo?.usoActual?.gastosMes ?? 0);
   const limiteGastosAlcanzado =
     !modoDemo && limiteGastosMes !== null && gastosMesActual >= Number(limiteGastosMes);
+
+  // 1. Refs
   const inputCamaraRef = useRef(null);
   const inputGaleriaRef = useRef(null);
+  const camposEditadosRef = useRef(new Set());
+  const ocrAbortRef = useRef(null);
+  const ocrRequestIdRef = useRef(0);
+  const observacionRef = useRef('');
+  const procesarArchivoRef = useRef(null);
 
+  // 2. States
   const [archivo, setArchivo] = useState(null);
   const [procesandoArchivo, setProcesandoArchivo] = useState(false);
+  const [arrastrandoArchivo, setArrastrandoArchivo] = useState(false);
   const [recibidoPorShareTarget, setRecibidoPorShareTarget] = useState(false);
 
-  // Campos principales del comprobante
   const [clasificacion, setClasificacion] = useState(() =>
     obtenerClasificacionGastoPorUnidad(unidadActiva, cliente)
   );
@@ -90,57 +98,6 @@ export default function CargarComprobanteTab({
     () => unidadActiva?.id || 'U-1'
   );
   const [medioCobroGasto, setMedioCobroGasto] = useState('Transferencia / QR');
-
-  useEffect(() => {
-    if (unidadActiva?.id && unidadImputadaId !== 'COMPARTIDO') {
-      setUnidadImputadaId(unidadActiva.id);
-    }
-  }, [unidadActiva?.id, unidadImputadaId]);
-
-  useEffect(() => {
-    if (!gastoFijoOrigen) {
-      setClasificacion((prev) =>
-        prev === 'Resumen Bancario / Mercado Pago'
-          ? prev
-          : obtenerClasificacionGastoPorUnidad(unidadActiva, cliente)
-      );
-    }
-  }, [unidadActiva, cliente, gastoFijoOrigen]);
-
-  useEffect(() => {
-    if (!gastoFijoPrecargado?.gastoFijoOrigenId) return;
-    camposEditadosRef.current.clear();
-    camposEditadosRef.current.add('clasificacion');
-    camposEditadosRef.current.add('observacion');
-    camposEditadosRef.current.add('proveedor');
-    camposEditadosRef.current.add('importe');
-
-    const clasif = normalizarClasificacionGastoFijo(gastoFijoPrecargado.clasificacionGasto);
-    setClasificacion(clasif);
-    const montoRaw = parseMontoSeguro(gastoFijoPrecargado.monto, 0);
-    setImporteStr(
-      montoRaw > 0 ? formatearImporteInputAR(String(montoRaw).replace('.', ',')) : ''
-    );
-    const nom = String(gastoFijoPrecargado.nombre || '').trim();
-    setProveedor(nom);
-    setObservacion(nom ? `Gasto fijo mensual: ${nom}` : 'Gasto fijo mensual');
-    setEstadoPago('Pagado');
-    setMontoParcialStr('');
-    setMostrarManualesOpcionales(true);
-    setGastoFijoOrigen({
-      id: gastoFijoPrecargado.gastoFijoOrigenId,
-      nombre: nom || 'Gasto fijo'
-    });
-  }, [gastoFijoPrecargado?.nonce]);
-
-  const unidadImputadaObj = useMemo(() => {
-    if (unidadImputadaId === 'COMPARTIDO') return null;
-    return (
-      (Array.isArray(unidades) ? unidades : []).find((u) => u.id === unidadImputadaId) ||
-      unidadActiva ||
-      null
-    );
-  }, [unidadImputadaId, unidades, unidadActiva]);
 
   const [fecha, setFecha] = useState(getHoyISO());
   const [importeStr, setImporteStr] = useState('');
@@ -178,35 +135,21 @@ export default function CargarComprobanteTab({
   const [resultadoConciliacion, setResultadoConciliacion] = useState(null);
   const [gastoFijoOrigen, setGastoFijoOrigen] = useState(null);
 
-  // Control de edición manual (para no pisar campos editados por el usuario) y cancelación OCR
-  const camposEditadosRef = useRef(new Set());
-  const ocrAbortRef = useRef(null);
-  const ocrRequestIdRef = useRef(0);
-  const observacionRef = useRef('');
-  observacionRef.current = observacion;
-
-  const marcarCampoEditado = useCallback((campo) => {
-    if (campo) camposEditadosRef.current.add(campo);
-  }, []);
-
-  const cancelarOcrEnCurso = useCallback(() => {
-    ocrRequestIdRef.current += 1;
-    if (ocrAbortRef.current) {
-      try {
-        ocrAbortRef.current.abort();
-      } catch {
-        // Ignorar
-      }
-      ocrAbortRef.current = null;
-    }
-    setAnalizandoIA(false);
-  }, []);
-
-  useEffect(() => () => cancelarOcrEnCurso(), [cancelarOcrEnCurso]);
-
   // Estado del validador anti-duplicados
   const [alertaDuplicadoModal, setAlertaDuplicadoModal] = useState(null);
   const [confirmadoDistinto, setConfirmadoDistinto] = useState(false);
+
+  observacionRef.current = observacion;
+
+  // 3. Memos y derivados
+  const unidadImputadaObj = useMemo(() => {
+    if (unidadImputadaId === 'COMPARTIDO') return null;
+    return (
+      (Array.isArray(unidades) ? unidades : []).find((u) => u.id === unidadImputadaId) ||
+      unidadActiva ||
+      null
+    );
+  }, [unidadImputadaId, unidades, unidadActiva]);
 
   const importeNum = parseImporteInputAR(importeStr);
   const montoParcialNum = parseImporteInputAR(montoParcialStr);
@@ -255,6 +198,36 @@ export default function CargarComprobanteTab({
       listaComprasSegura
     );
   }, [esModoConciliacion, archivo, fecha, importeNum, proveedor, cuitEmisor, numeroComprobante, listaComprasSegura]);
+
+  const tieneDatosFiscalesIA = Boolean(
+    tipoComprobante ||
+      tipoOperacion ||
+      cuitEmisor ||
+      cae ||
+      netoGravadoStr ||
+      iva21Str ||
+      iva105Str ||
+      otrosTributosStr ||
+      tienePercepcionesORetenciones
+  );
+
+  // 4. Callbacks y helpers
+  const marcarCampoEditado = useCallback((campo) => {
+    if (campo) camposEditadosRef.current.add(campo);
+  }, []);
+
+  const cancelarOcrEnCurso = useCallback(() => {
+    ocrRequestIdRef.current += 1;
+    if (ocrAbortRef.current) {
+      try {
+        ocrAbortRef.current.abort();
+      } catch {
+        // Ignorar
+      }
+      ocrAbortRef.current = null;
+    }
+    setAnalizandoIA(false);
+  }, []);
 
   const limpiarFormulario = ({ mantenerResultadoConciliacion = false } = {}) => {
     cancelarOcrEnCurso();
@@ -581,10 +554,88 @@ export default function CargarComprobanteTab({
     await procesarArchivoSeleccionado(file);
   };
 
-  // Consumir archivo compartido desde WhatsApp / Android (Web Share Target API)
-  const procesarArchivoRef = useRef(null);
+  const handleDragOverArchivo = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!procesandoArchivo && !enviando) {
+      setArrastrandoArchivo(true);
+    }
+  };
+
+  const handleDragLeaveArchivo = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setArrastrandoArchivo(false);
+  };
+
+  const handleDropArchivo = async (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setArrastrandoArchivo(false);
+    if (procesandoArchivo || enviando) return;
+    const file = e?.dataTransfer?.files?.[0];
+    if (file) {
+      await procesarArchivoSeleccionado(file);
+    }
+  };
+
   procesarArchivoRef.current = procesarArchivoSeleccionado;
 
+  // 5. Effects (siempre declarados al final, después de states, memos y callbacks)
+  useEffect(() => () => cancelarOcrEnCurso(), [cancelarOcrEnCurso]);
+
+  useEffect(() => {
+    if (unidadActiva?.id && unidadImputadaId !== 'COMPARTIDO') {
+      setUnidadImputadaId(unidadActiva.id);
+    }
+  }, [unidadActiva?.id, unidadImputadaId]);
+
+  useEffect(() => {
+    if (!gastoFijoOrigen) {
+      setClasificacion((prev) =>
+        prev === 'Resumen Bancario / Mercado Pago'
+          ? prev
+          : obtenerClasificacionGastoPorUnidad(unidadActiva, cliente)
+      );
+    }
+  }, [unidadActiva, cliente, gastoFijoOrigen]);
+
+  useEffect(() => {
+    if (!gastoFijoPrecargado?.gastoFijoOrigenId) return;
+    camposEditadosRef.current.clear();
+    camposEditadosRef.current.add('clasificacion');
+    camposEditadosRef.current.add('observacion');
+    camposEditadosRef.current.add('proveedor');
+    camposEditadosRef.current.add('importe');
+
+    const clasif = normalizarClasificacionGastoFijo(gastoFijoPrecargado.clasificacionGasto);
+    setClasificacion(clasif);
+    const montoRaw = parseMontoSeguro(gastoFijoPrecargado.monto, 0);
+    setImporteStr(
+      montoRaw > 0 ? formatearImporteInputAR(String(montoRaw).replace('.', ',')) : ''
+    );
+    const nom = String(gastoFijoPrecargado.nombre || '').trim();
+    setProveedor(nom);
+    setObservacion(nom ? `Gasto fijo mensual: ${nom}` : 'Gasto fijo mensual');
+    setEstadoPago('Pagado');
+    setMontoParcialStr('');
+    setMostrarManualesOpcionales(true);
+    setGastoFijoOrigen({
+      id: gastoFijoPrecargado.gastoFijoOrigenId,
+      nombre: nom || 'Gasto fijo'
+    });
+  }, [gastoFijoPrecargado?.nonce]);
+
+  useEffect(() => {
+    if (!alertaDuplicadoModal) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setAlertaDuplicadoModal(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [alertaDuplicadoModal]);
+
+  // Consumir archivo compartido desde WhatsApp / Android (Web Share Target API)
   useEffect(() => {
     let cancelado = false;
     consumirArchivoCompartido()
@@ -797,18 +848,6 @@ export default function CargarComprobanteTab({
 
     await ejecutarEnvioReal(confirmadoDistinto);
   };
-
-  const tieneDatosFiscalesIA = Boolean(
-    tipoComprobante ||
-      tipoOperacion ||
-      cuitEmisor ||
-      cae ||
-      netoGravadoStr ||
-      iva21Str ||
-      iva105Str ||
-      otrosTributosStr ||
-      tienePercepcionesORetenciones
-  );
 
   // Nunca mostrar overlay bloqueante durante la lectura IA en segundo plano
   const mensajeOverlayCarga = procesandoArchivo
@@ -1090,7 +1129,8 @@ export default function CargarComprobanteTab({
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form onSubmit={handleSubmit} className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-6 items-start">
+          <div className="lg:col-span-5 space-y-4">
           {/* 1. CAPTURA: SACAR FOTO / SUBIR PDF, CSV O GALERÍA */}
           <div className="space-y-2.5">
             <label className="block text-xs font-extrabold uppercase tracking-wide text-petroleo">
@@ -1115,35 +1155,72 @@ export default function CargarComprobanteTab({
             />
 
             {!archivo ? (
-              <div className="grid grid-cols-2 gap-3">
-                <button
-                  type="button"
-                  disabled={procesandoArchivo || enviando}
-                  onClick={() => inputCamaraRef.current?.click()}
-                  className="py-5 px-3 rounded-2xl border-2 border-dashed border-ladrillo/60 bg-ladrillo-50/70 hover:bg-ladrillo-50 disabled:opacity-50 text-ladrillo-dark flex flex-col items-center justify-center gap-2 transition active:scale-[0.98]"
-                >
-                  <div className="w-11 h-11 rounded-2xl bg-ladrillo text-white flex items-center justify-center shadow-sm">
-                    <Camera className="w-5 h-5" />
-                  </div>
-                  <span className="text-xs font-black">Sacar foto</span>
-                  <span className="text-[10px] text-slate-500 font-semibold">
-                    {permiteLecturaIa ? 'Lectura automática IA' : 'Desde la cámara'}
-                  </span>
-                </button>
+              <>
+                <div className="grid grid-cols-2 gap-3 lg:hidden">
+                  <button
+                    type="button"
+                    disabled={procesandoArchivo || enviando}
+                    onClick={() => inputCamaraRef.current?.click()}
+                    className="py-5 px-3 rounded-2xl border-2 border-dashed border-ladrillo/60 bg-ladrillo-50/70 hover:bg-ladrillo-50 disabled:opacity-50 text-ladrillo-dark flex flex-col items-center justify-center gap-2 transition active:scale-[0.98]"
+                  >
+                    <div className="w-11 h-11 rounded-2xl bg-ladrillo text-white flex items-center justify-center shadow-sm">
+                      <Camera className="w-5 h-5" />
+                    </div>
+                    <span className="text-xs font-black">Sacar foto</span>
+                    <span className="text-[10px] text-slate-500 font-semibold">
+                      {permiteLecturaIa ? 'Lectura automática IA' : 'Desde la cámara'}
+                    </span>
+                  </button>
 
-                <button
-                  type="button"
-                  disabled={procesandoArchivo || enviando}
-                  onClick={() => inputGaleriaRef.current?.click()}
-                  className="py-5 px-3 rounded-2xl border-2 border-dashed border-petroleo/40 bg-petroleo-50/60 hover:bg-petroleo-50 disabled:opacity-50 text-petroleo flex flex-col items-center justify-center gap-2 transition active:scale-[0.98]"
-                >
-                  <div className="w-11 h-11 rounded-2xl bg-petroleo text-white flex items-center justify-center shadow-sm">
-                    <ImagePlus className="w-5 h-5" />
-                  </div>
-                  <span className="text-xs font-black">Subir PDF / Galería</span>
-                  <span className="text-[10px] text-slate-500 font-semibold">PDF, CSV, JPG o PNG</span>
-                </button>
-              </div>
+                  <button
+                    type="button"
+                    disabled={procesandoArchivo || enviando}
+                    onClick={() => inputGaleriaRef.current?.click()}
+                    className="py-5 px-3 rounded-2xl border-2 border-dashed border-petroleo/40 bg-petroleo-50/60 hover:bg-petroleo-50 disabled:opacity-50 text-petroleo flex flex-col items-center justify-center gap-2 transition active:scale-[0.98]"
+                  >
+                    <div className="w-11 h-11 rounded-2xl bg-petroleo text-white flex items-center justify-center shadow-sm">
+                      <ImagePlus className="w-5 h-5" />
+                    </div>
+                    <span className="text-xs font-black">Subir PDF / Galería</span>
+                    <span className="text-[10px] text-slate-500 font-semibold">PDF, CSV, JPG o PNG</span>
+                  </button>
+                </div>
+
+                {/* Zona PC con Drag & Drop prioritaria */}
+                <div className="hidden lg:flex lg:flex-col gap-2.5">
+                  <button
+                    type="button"
+                    disabled={procesandoArchivo || enviando}
+                    onClick={() => inputGaleriaRef.current?.click()}
+                    onDragOver={handleDragOverArchivo}
+                    onDragLeave={handleDragLeaveArchivo}
+                    onDrop={handleDropArchivo}
+                    className={`w-full py-8 px-4 rounded-2xl border-2 border-dashed disabled:opacity-50 flex flex-col items-center justify-center gap-2 transition ${
+                      arrastrandoArchivo
+                        ? 'border-ladrillo bg-ladrillo-50 text-ladrillo-dark scale-[1.01]'
+                        : 'border-petroleo/40 bg-petroleo-50/50 hover:bg-petroleo-50 text-petroleo'
+                    }`}
+                  >
+                    <div className="w-12 h-12 rounded-2xl bg-petroleo text-white flex items-center justify-center shadow-sm">
+                      <UploadCloud className="w-6 h-6 text-hueso" />
+                    </div>
+                    <span className="text-sm font-black">Subir o arrastrar PDF / Imagen / CSV</span>
+                    <span className="text-[11px] text-slate-500 font-semibold">
+                      Soltá tu factura, ticket o extracto acá · {permiteLecturaIa ? 'Lectura automática IA' : 'Carga directa'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={procesandoArchivo || enviando}
+                    onClick={() => inputCamaraRef.current?.click()}
+                    className="w-full py-2.5 px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-ladrillo-50/70 text-slate-700 hover:text-ladrillo-dark text-xs font-extrabold flex items-center justify-center gap-2 transition"
+                  >
+                    <Camera className="w-4 h-4 text-ladrillo shrink-0" />
+                    <span>Usar cámara</span>
+                  </button>
+                </div>
+              </>
             ) : (
               <div className="rounded-2xl border-2 border-petroleo/30 bg-[#F8FAFC] p-3 space-y-2.5">
                 <div className="flex items-center gap-3">
@@ -1290,7 +1367,9 @@ export default function CargarComprobanteTab({
               )}
             </div>
           )}
+          </div>
 
+          <div className="lg:col-span-7 space-y-4">
           {/* 3. CLASIFICACIÓN (SE AUTOCOMPLETA SEGÚN ACTIVIDAD / IA / EXTENSIÓN CSV) */}
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
@@ -1929,13 +2008,20 @@ export default function CargarComprobanteTab({
                   : 'Enviar Comprobante al Estudio'}
             </span>
           </button>
+          </div>
         </form>
       </section>
 
       {/* MODAL BLOQUEANTE ANTI-DUPLICADOS AL INTENTAR ENVIAR */}
       {alertaDuplicadoModal && !esModoConciliacion && (
-        <div className="fixed inset-0 z-50 bg-slate-900/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="bg-white w-full max-w-md rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden border-t-4 border-red-600">
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => setAlertaDuplicadoModal(null)}
+        >
+          <div
+            className="bg-white w-full max-w-md lg:max-w-2xl rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden border-t-4 border-red-600"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="bg-red-600 text-white px-5 py-4 flex items-center gap-2.5">
               <ShieldAlert className="w-6 h-6 shrink-0" />
               <div>

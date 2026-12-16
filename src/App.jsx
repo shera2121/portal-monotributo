@@ -5,13 +5,18 @@ import {
   Crown,
   Database,
   Fingerprint,
+  Home,
   Lock,
   LogOut,
   MessageCircle,
+  Receipt,
   RefreshCw,
   RotateCcw,
   Share2,
   Shield,
+  ShieldCheck,
+  ShoppingBag,
+  Wrench,
   X
 } from 'lucide-react';
 import { ESTUDIO_INFO } from './config.js';
@@ -269,6 +274,18 @@ function ClientPortalApp() {
   // Política de Privacidad y Términos (Ley 25.326) y Modal Legal / Perfil
   const [modalPrivacidad, setModalPrivacidad] = useState(false);
   const [modalLegalPerfil, setModalLegalPerfil] = useState(false);
+
+  useEffect(() => {
+    if (!modalLegalPerfil && !modalEstudio) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        if (modalLegalPerfil) setModalLegalPerfil(false);
+        if (modalEstudio) setModalEstudio(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [modalLegalPerfil, modalEstudio]);
   const [upgradeModal, setUpgradeModal] = useState({
     abierto: false,
     motivo: '',
@@ -1630,7 +1647,7 @@ function ClientPortalApp() {
           {/* BANNER SUPERIOR FIJO MODO DEMO */}
           {esSesionDemo && (
             <div className="sticky top-0 z-40 bg-amber-400 text-slate-950 border-b border-amber-500 shadow-sm">
-              <div className="max-w-xl mx-auto px-4 py-1.5 flex items-center justify-between gap-2 text-xs font-black">
+              <div className="max-w-xl lg:max-w-none mx-auto px-4 lg:px-6 py-1.5 flex items-center justify-between gap-2 text-xs font-black">
                 <span className="truncate tracking-wide">MODO DEMO · VISTA PREVIA</span>
                 <button
                   type="button"
@@ -1643,8 +1660,185 @@ function ClientPortalApp() {
             </div>
           )}
 
-          {/* BARRA SUPERIOR FIJA (CENTRADA PARA MÓVIL Y PROLIJA EN PC) */}
-          <header className={`sticky ${esSesionDemo ? 'top-[37px]' : 'top-0'} z-30 bg-petroleo text-white border-b-4 border-ladrillo shadow-md`}>
+          {/* BARRA LATERAL FIJA EN MODO PC (>= 1024px) */}
+          <aside
+            aria-label="Navegación lateral escritorio"
+            className={`hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:left-0 lg:bottom-0 ${
+              esSesionDemo ? 'lg:top-[37px]' : 'lg:top-0'
+            } z-30 bg-white border-r border-slate-200/90 shadow-sm`}
+          >
+            {/* Marca GR Estudio */}
+            <div className="bg-petroleo text-white px-4 py-4 border-b-4 border-ladrillo flex items-center gap-2.5">
+              <div className="w-10 h-10 rounded-full bg-white p-0.5 flex items-center justify-center shadow-sm ring-2 ring-white/25 shrink-0 overflow-hidden">
+                <img
+                  src="/logo-gr.png"
+                  alt="GR Estudio Digital"
+                  className="w-full h-full object-contain rounded-full"
+                />
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-sm font-black tracking-tight truncate">
+                    {ESTUDIO_INFO.nombreCorto}
+                  </span>
+                  {esSesionDemo && (
+                    <span className="text-[9px] font-black uppercase bg-hueso text-petroleo px-1.5 py-0.5 rounded-md shrink-0">
+                      Demo
+                    </span>
+                  )}
+                </div>
+                <p className="text-[10px] text-petroleo-100 truncate">Portal de Autogestión</p>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto px-3 py-4 space-y-4">
+              {/* Datos del contribuyente */}
+              <div className="rounded-2xl bg-[#F8FAFC] border border-slate-200/90 p-3 space-y-1">
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-petroleo bg-petroleo-50 px-2 py-0.5 rounded-full">
+                    Cat. {clienteActual.Categoria_Actual || 'A'}
+                  </span>
+                  <span className="text-[10px] font-bold text-slate-500 truncate">
+                    {clienteActual?.planInfo?.nombre || 'Plan Básico'}
+                  </span>
+                </div>
+                <p className="text-xs font-black text-slate-900 truncate pt-0.5">
+                  {clienteActual.Cliente}
+                </p>
+                <p className="text-[11px] font-mono text-slate-500">
+                  CUIT {formatCUIT(clienteActual.CUIT)}
+                </p>
+              </div>
+
+              {/* Selector de unidad activa (Servicios / Comercio) */}
+              {Array.isArray(unidades) && unidades.length > 1 && (
+                <div className="space-y-1.5">
+                  <span className="px-1 text-[10px] font-extrabold uppercase tracking-wider text-slate-400 block">
+                    Unidad activa
+                  </span>
+                  <div className="space-y-1">
+                    {unidades.map((u) => {
+                      const activa = u.id === (unidadActiva?.id || '');
+                      const esComercio = u.tipo === 'COMERCIO';
+                      const Icono = esComercio ? ShoppingBag : Wrench;
+                      return (
+                        <button
+                          key={u.id}
+                          type="button"
+                          onClick={() => setUnidadActivaId(u.id)}
+                          className={`w-full px-2.5 py-2 rounded-xl text-left border text-[11px] font-extrabold flex items-center gap-2 transition ${
+                            activa
+                              ? esComercio
+                                ? 'bg-ladrillo text-white border-ladrillo shadow-sm'
+                                : 'bg-petroleo text-white border-petroleo shadow-sm'
+                              : 'bg-slate-50 hover:bg-hueso/60 text-slate-700 border-slate-200'
+                          }`}
+                        >
+                          <Icono className="w-3.5 h-3.5 shrink-0" />
+                          <span className="truncate flex-1">{u.nombreComercial}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* 4 ítems de navegación */}
+              <nav aria-label="Menú principal de escritorio" className="space-y-1">
+                {[
+                  { id: 'inicio', label: 'Inicio', Icon: Home, badge: alertasAccionables.length },
+                  {
+                    id: 'ventas',
+                    label: 'Ventas',
+                    Icon: Receipt,
+                    badge:
+                      tableroDiaGlobal.sinFacturarDigitalesCount +
+                      tableroDiaGlobal.fiadosPendientesCount +
+                      cantidadPendientes
+                  },
+                  { id: 'gastos', label: 'Gastos', Icon: ShoppingBag, badge: 0 },
+                  { id: 'monotributo', label: 'Mi Monotributo', Icon: ShieldCheck, badge: 0 }
+                ].map(({ id, label, Icon, badge }) => {
+                  const activa = tabActiva === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => {
+                        setTabActiva(id);
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                      }}
+                      className={`w-full px-3 py-2.5 rounded-2xl text-xs font-extrabold flex items-center justify-between gap-2 transition ${
+                        activa
+                          ? 'bg-petroleo text-white shadow-sm'
+                          : 'text-slate-600 hover:bg-slate-100 hover:text-petroleo'
+                      }`}
+                    >
+                      <span className="inline-flex items-center gap-2.5 min-w-0">
+                        <Icon className="w-4 h-4 shrink-0" />
+                        <span className="truncate">{label}</span>
+                      </span>
+                      {badge > 0 && (
+                        <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-ladrillo text-white text-[10px] font-black flex items-center justify-center shrink-0">
+                          {badge > 99 ? '99+' : badge}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </nav>
+            </div>
+
+            {/* Pie de barra lateral PC: Consultar al Estudio + Actualizar + Cerrar sesión */}
+            <div className="p-3 border-t border-slate-200/80 space-y-2 bg-[#F8FAFC]">
+              <a
+                href={urlConsultarEstudio}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-sm transition"
+              >
+                <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+                <span>Consultar al Estudio</span>
+              </a>
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleRefrescar}
+                  disabled={cargando}
+                  title="Actualizar datos"
+                  className="p-2 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-petroleo transition"
+                >
+                  <RefreshCw className={`w-4 h-4 ${cargando ? 'animate-spin' : ''}`} />
+                </button>
+                {esSesionDemo && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const limpio = resetearDatosDemo();
+                      setPortalData(limpio);
+                      mostrarToast('Datos demo restaurados.');
+                    }}
+                    title="Restaurar datos demo iniciales"
+                    className="p-2 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-ladrillo transition"
+                  >
+                    <RotateCcw className="w-4 h-4" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleCerrarSesion}
+                  className="flex-1 py-2 px-3 rounded-xl bg-white hover:bg-red-50 border border-slate-200 text-slate-700 hover:text-red-700 text-xs font-extrabold flex items-center justify-center gap-1.5 transition"
+                >
+                  <LogOut className="w-3.5 h-3.5 shrink-0" />
+                  <span>Cerrar sesión</span>
+                </button>
+              </div>
+            </div>
+          </aside>
+
+          {/* BARRA SUPERIOR FIJA (SOLO MÓVIL < 1024px) */}
+          <header className={`lg:hidden sticky ${esSesionDemo ? 'top-[37px]' : 'top-0'} z-30 bg-petroleo text-white border-b-4 border-ladrillo shadow-md`}>
             <div className="max-w-xl mx-auto px-4 py-3 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2.5 min-w-0">
                 <div className="w-10 h-10 rounded-full bg-white p-0.5 flex items-center justify-center shadow-sm ring-2 ring-white/25 shrink-0 overflow-hidden">
@@ -1722,10 +1916,10 @@ function ClientPortalApp() {
             </div>
           </header>
 
-          {/* CONTENIDO PRINCIPAL (MOBILE-FIRST CENTRADO EN ESCRITORIO) */}
+          {/* CONTENIDO PRINCIPAL (MOBILE-FIRST CENTRADO; EN PC >= 1024px ANCHO COMPLETO CON SIDEBAR) */}
+          <div className="lg:pl-64 flex-1 flex flex-col min-w-0">
           <main
-            className="flex-1 w-full max-w-xl mx-auto px-4 pt-4 pb-36 sm:pb-32"
-            style={{ paddingBottom: 'calc(8rem + env(safe-area-inset-bottom, 0px))' }}
+            className="flex-1 w-full max-w-xl lg:max-w-6xl mx-auto px-4 lg:px-6 pt-4 lg:py-6 pb-28 lg:pb-8 pb-mobile-nav"
           >
             {/* BANNER PARA ACTIVAR HUELLA / ROSTRO / PIN DEL CELULAR TRAS INICIAR SESIÓN */}
             {biometriaDisponible &&
@@ -2021,8 +2215,9 @@ function ClientPortalApp() {
                 ))}
             </footer>
           </main>
+          </div>
 
-          {/* BARRA INFERIOR FIJA (4 PESTAÑAS) */}
+          {/* BARRA INFERIOR FIJA (4 PESTAÑAS MÓVIL) */}
           <BottomNav
             tabActiva={tabActiva}
             onChangeTab={(nueva) => {
@@ -2046,7 +2241,7 @@ function ClientPortalApp() {
           onClick={() => setModalLegalPerfil(false)}
         >
           <div
-            className="bg-[#F8FAFC] w-full max-w-md rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden max-h-[90vh] overflow-y-auto"
+            className="bg-[#F8FAFC] w-full max-w-md lg:max-w-2xl rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden max-h-[90vh] overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="bg-petroleo text-white px-5 py-4 flex items-center justify-between border-b-4 border-ladrillo">
@@ -2081,8 +2276,14 @@ function ClientPortalApp() {
 
       {/* MODAL MODO ESTUDIO (COMPATIBILIDAD CON CONTADOR / URL APPS SCRIPT) */}
       {modalEstudio && (
-        <div className="fixed inset-0 z-50 bg-slate-900/65 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="bg-white w-full max-w-md rounded-t-3xl sm:rounded-3xl shadow-2xl max-h-[90vh] overflow-y-auto">
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/65 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => setModalEstudio(false)}
+        >
+          <div
+            className="bg-white w-full max-w-md lg:max-w-2xl rounded-t-3xl sm:rounded-2xl shadow-2xl max-h-[90vh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="bg-petroleo text-white px-5 py-4 flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Database className="w-5 h-5 text-hueso" />

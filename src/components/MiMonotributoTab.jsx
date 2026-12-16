@@ -47,7 +47,7 @@ import SimuladorTab from './SimuladorTab.jsx';
 
 export const SUBTABS_MI_MONOTRIBUTO = [
   { id: 'cuota', label: 'Cuota / VEP' },
-  { id: 'cuanto', label: '¿Cuánto?' },
+  { id: 'cuanto', label: 'Mis Topes' },
   { id: 'actividad', label: 'Mi Actividad' }
 ];
 
@@ -89,7 +89,12 @@ export default function MiMonotributoTab({
 
   useEffect(() => {
     if (!subTabExterna) return;
-    if (subTabExterna === 'cuanto' || subTabExterna === 'estado') {
+    if (
+      subTabExterna === 'cuanto' ||
+      subTabExterna === 'estado' ||
+      subTabExterna === 'topes' ||
+      subTabExterna === 'mis-topes'
+    ) {
       setSubVista('cuanto');
       setSimuladorAbierto(false);
     } else if (subTabExterna === 'simulador') {
@@ -121,6 +126,18 @@ export default function MiMonotributoTab({
   useEffect(() => {
     setEstadoPush(obtenerEstadoPush(cliente?.CUIT));
   }, [cliente?.CUIT]);
+
+  useEffect(() => {
+    if (!modalVep && !modalConstancia) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        if (modalVep && !enviandoVep) setModalVep(false);
+        if (modalConstancia && !enviandoConstancia) setModalConstancia(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [modalVep, modalConstancia, enviandoVep, enviandoConstancia]);
 
   const planActivo = planInfo || cliente?.planInfo || null;
   const simuladorPermitido = esSesionDemo || planActivo?.features?.simulador !== false;
@@ -325,7 +342,7 @@ export default function MiMonotributoTab({
         </div>
       </section>
 
-      {/* 3 SUB-PESTAÑAS CLARAS: Cuota / VEP | ¿Cuánto? | Mi Actividad */}
+      {/* 3 SUB-PESTAÑAS CLARAS: Cuota / VEP | Mis Topes | Mi Actividad */}
       <div className="grid grid-cols-3 gap-1.5 p-1 bg-slate-100 rounded-2xl">
         {SUBTABS_MI_MONOTRIBUTO.map((t) => (
           <button
@@ -335,7 +352,7 @@ export default function MiMonotributoTab({
               setSubVista(t.id);
               if (t.id !== 'cuanto') setSimuladorAbierto(false);
             }}
-            className={`py-2.5 px-2 rounded-xl text-xs font-extrabold transition ${
+            className={`py-2.5 px-2 rounded-xl text-xs font-extrabold transition whitespace-nowrap ${
               subVista === t.id ? 'bg-petroleo text-white shadow-sm' : 'text-slate-600'
             }`}
           >
@@ -346,7 +363,8 @@ export default function MiMonotributoTab({
 
       {/* 1. SUB-PESTAÑA CUOTA / VEP */}
       {subVista === 'cuota' && (
-        <div className="space-y-4">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 lg:gap-6 items-start">
+          <div className="space-y-4">
           {/* ARRIBA DEL PLIEGUE: PRÓXIMO VENCIMIENTO + 2 BOTONES PRINCIPALES */}
           <section className="bg-white rounded-3xl shadow-sm border border-slate-200/80 p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">
@@ -476,6 +494,38 @@ export default function MiMonotributoTab({
             )}
           </section>
 
+          {estadoPush.soportado && !estadoPush.suscriptoEnEsteCelular && (
+            <section className="bg-white rounded-3xl shadow-sm border border-ladrillo/40 p-4 space-y-2.5">
+              <div className="flex items-start gap-3">
+                <div className="w-9 h-9 rounded-2xl bg-ladrillo-50 text-ladrillo flex items-center justify-center shrink-0">
+                  <BellRing className="w-5 h-5" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <h4 className="text-xs font-black text-petroleo">
+                    Activar notificaciones en este celular
+                  </h4>
+                  <p className="text-[11px] text-slate-600 leading-snug">
+                    {estadoPush.permiso === 'denied'
+                      ? 'Habilitá las notificaciones desde la configuración de tu navegador.'
+                      : 'Enterate apenas el estudio suba tus VEPs y comprobantes en PDF.'}
+                  </p>
+                </div>
+              </div>
+              {estadoPush.permiso !== 'denied' && (
+                <button
+                  type="button"
+                  disabled={activandoPush}
+                  onClick={handleActivarNotificaciones}
+                  className="w-full py-2.5 px-3 rounded-xl bg-ladrillo hover:bg-ladrillo-dark text-white font-extrabold text-xs"
+                >
+                  {activandoPush ? 'Activando...' : 'Activar notificaciones'}
+                </button>
+              )}
+            </section>
+          )}
+          </div>
+
+          <div className="space-y-4">
           {/* BUZÓN DE ALERTAS ARCA */}
           <section className="bg-white rounded-3xl shadow-sm border border-slate-200/80 p-4 space-y-2.5">
             <div className="flex items-center justify-between">
@@ -559,37 +609,6 @@ export default function MiMonotributoTab({
             )}
           </section>
 
-          {/* AL FINAL (COMPACTOS): NOTIFICACIONES Y PLAN ACTIVO */}
-          {estadoPush.soportado && !estadoPush.suscriptoEnEsteCelular && (
-            <section className="bg-white rounded-3xl shadow-sm border border-ladrillo/40 p-4 space-y-2.5">
-              <div className="flex items-start gap-3">
-                <div className="w-9 h-9 rounded-2xl bg-ladrillo-50 text-ladrillo flex items-center justify-center shrink-0">
-                  <BellRing className="w-5 h-5" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <h4 className="text-xs font-black text-petroleo">
-                    Activar notificaciones en este celular
-                  </h4>
-                  <p className="text-[11px] text-slate-600 leading-snug">
-                    {estadoPush.permiso === 'denied'
-                      ? 'Habilitá las notificaciones desde la configuración de tu navegador.'
-                      : 'Enterate apenas el estudio suba tus VEPs y comprobantes en PDF.'}
-                  </p>
-                </div>
-              </div>
-              {estadoPush.permiso !== 'denied' && (
-                <button
-                  type="button"
-                  disabled={activandoPush}
-                  onClick={handleActivarNotificaciones}
-                  className="w-full py-2.5 px-3 rounded-xl bg-ladrillo hover:bg-ladrillo-dark text-white font-extrabold text-xs"
-                >
-                  {activandoPush ? 'Activando...' : 'Activar notificaciones'}
-                </button>
-              )}
-            </section>
-          )}
-
           {planActivo && (
             <section className="bg-white rounded-3xl shadow-sm border border-slate-200/80 p-4 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
@@ -630,10 +649,11 @@ export default function MiMonotributoTab({
               </div>
             </section>
           )}
+          </div>
         </div>
       )}
 
-      {/* 2. SUB-PESTAÑA ¿CUÁNTO? (SEMÁFORO DE MONOTRIBUTO + SIMULADOR) */}
+      {/* 2. SUB-PESTAÑA MIS TOPES (SEMÁFORO DE MONOTRIBUTO + SIMULADOR) */}
       {subVista === 'cuanto' && (
         simuladorAbierto && simuladorPermitido ? (
           <div className="space-y-3">
@@ -649,6 +669,7 @@ export default function MiMonotributoTab({
           </div>
         ) : rm ? (
           <div className="space-y-4">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 lg:gap-6 items-stretch">
             {/* FACTURACIÓN ÚLTIMOS 12 MESES */}
             <section className="bg-white rounded-3xl shadow-sm border border-slate-200/80 p-4 space-y-3">
               <div className="flex items-center justify-between gap-2">
@@ -763,6 +784,7 @@ export default function MiMonotributoTab({
                 </div>
               </div>
             </section>
+            </div>
 
             {/* RADAR % COMERCIO vs % SERVICIOS (SOLO EN CLIENTES MIXTOS) */}
             {rm.esMixto && (
@@ -867,7 +889,7 @@ export default function MiMonotributoTab({
               </span>
             </div>
 
-            <div className="space-y-2.5">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5">
               {unidades.map((u) => (
                 <div
                   key={u.id}
@@ -986,8 +1008,14 @@ export default function MiMonotributoTab({
 
       {/* MODAL VEP */}
       {modalVep && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="bg-white w-full max-w-md rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden">
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => !enviandoVep && setModalVep(false)}
+        >
+          <div
+            className="bg-white w-full max-w-md lg:max-w-2xl rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="bg-petroleo text-white px-5 py-4 flex items-center justify-between">
               <h4 className="font-extrabold text-base">VEP de Pago</h4>
               <button type="button" onClick={() => setModalVep(false)}>
@@ -1086,8 +1114,14 @@ export default function MiMonotributoTab({
 
       {/* MODAL CONSTANCIA */}
       {modalConstancia && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="bg-white w-full max-w-md rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden">
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => !enviandoConstancia && setModalConstancia(false)}
+        >
+          <div
+            className="bg-white w-full max-w-md lg:max-w-2xl rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="bg-petroleo text-white px-5 py-4 flex items-center justify-between">
               <h4 className="font-extrabold text-base">Constancia de Monotributo</h4>
               <button type="button" onClick={() => setModalConstancia(false)}>

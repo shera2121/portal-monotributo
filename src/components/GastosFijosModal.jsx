@@ -65,6 +65,15 @@ export default function GastosFijosModal({
     }
   }, [abierto]);
 
+  useEffect(() => {
+    if (!abierto) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') onCerrar?.();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [abierto, onCerrar]);
+
   const listaActivos = useMemo(
     () => (Array.isArray(gastosFijos) ? gastosFijos : []).filter((g) => g && g.activo !== false),
     [gastosFijos]
@@ -146,7 +155,7 @@ export default function GastosFijosModal({
         role="dialog"
         aria-modal="true"
         aria-label="Gastos fijos mensuales"
-        className="bg-[#F8FAFC] w-full max-w-lg rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden max-h-[92vh] flex flex-col"
+        className="bg-[#F8FAFC] w-full max-w-lg lg:max-w-2xl rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden max-h-[92vh] flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
         {/* CABECERA */}

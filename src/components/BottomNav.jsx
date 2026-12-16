@@ -40,7 +40,7 @@ export default function BottomNav({
   return (
     <nav
       aria-label="Navegación principal"
-      className="fixed bottom-0 inset-x-0 z-40 flex justify-center pointer-events-none"
+      className="fixed bottom-0 inset-x-0 z-40 flex justify-center pointer-events-none lg:hidden"
     >
       <div className="w-full max-w-xl bg-white/95 backdrop-blur-md border-t border-slate-200 shadow-[0_-6px_24px_rgba(15,76,92,0.10)] pointer-events-auto pb-safe">
         <div className="grid grid-cols-4 items-center px-1 pt-0.5">
