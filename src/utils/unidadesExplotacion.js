@@ -14,6 +14,7 @@ import {
   parseMontoSeguro
 } from './fiscalCalculations.js';
 import { guardarJsonSeguro, leerJsonSeguro } from './storage.js';
+import { esResumenBancarioOMercadoPago } from './ocrMapper.js';
 
 export { PRECIO_UNITARIO_MAXIMO_BIENES };
 export const MAX_UNIDADES_EXPLOTACION = 3;
@@ -405,7 +406,7 @@ export function calcularReglasCruzadasMixtas({
   (Array.isArray(comprasGastos) ? comprasGastos : []).forEach((g) => {
     if (!g || typeof g !== 'object') return;
     if (String(g.estado || '').toLowerCase().includes('duplicado')) return;
-    if (String(g.tipoOperacion || '').toUpperCase() === 'CONCILIACION') return;
+    if (esResumenBancarioOMercadoPago(g)) return;
     const monto = parseMontoSeguro(g.importe ?? g.total, 0);
     if (monto <= 0) return;
     sumaComprasListado += monto;

@@ -11,6 +11,9 @@ import {
   parseMontoSeguro
 } from './fiscalCalculations.js';
 import { obtenerPagoGastoFijoMes } from './gastosFijos.js';
+import { esResumenBancarioOMercadoPago } from './ocrMapper.js';
+
+export { esResumenBancarioOMercadoPago };
 
 export const PORCENTAJE_COLCHON_FINANCIERO = 0.15;
 
@@ -55,7 +58,7 @@ function esEstadoAnuladoODuplicado(estadoRaw = '') {
 export function esGastoMonotributo(gasto = {}) {
   if (!gasto || typeof gasto !== 'object') return false;
   if (esEstadoAnuladoODuplicado(gasto.estado)) return false;
-  if (String(gasto.tipoOperacion || '').toUpperCase() === 'CONCILIACION') return false;
+  if (esResumenBancarioOMercadoPago(gasto)) return false;
   const texto = normalizarTextoSinAcentos(
     [gasto.clasificacion, gasto.categoriaGasto, gasto.tipoComprobante, gasto.observacion]
       .filter(Boolean)
@@ -200,7 +203,7 @@ export function calcularResumenFinancieroInicio({
   const gastosValidosMes = listaGastos.filter((g) => {
     if (!g || typeof g !== 'object') return false;
     if (esEstadoAnuladoODuplicado(g.estado)) return false;
-    if (String(g.tipoOperacion || '').toUpperCase() === 'CONCILIACION') return false;
+    if (esResumenBancarioOMercadoPago(g)) return false;
     return extraerPeriodoYYYYMM(g) === periodo;
   });
 

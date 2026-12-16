@@ -7,9 +7,71 @@
  * clasificación y datos fiscales detallados.
  */
 
-import { limpiarFechasLargasEnTexto, parseMontoSeguro } from './fiscalCalculations.js';
+import {
+  limpiarFechasLargasEnTexto,
+  normalizarTextoSinAcentos,
+  parseMontoSeguro
+} from './fiscalCalculations.js';
 
 export const DEFAULT_JURISDICCION_IIBB = '917 - Salta';
+
+export const ENTIDADES_EXTRACTO_RAPIDAS = [
+  'Mercado Pago',
+  'Banco Macro',
+  'Banco Nación',
+  'Otro'
+];
+
+export function obtenerOpcionesMesExtracto(fechaReferencia = new Date()) {
+  const base = fechaReferencia instanceof Date && !Number.isNaN(fechaReferencia.getTime())
+    ? fechaReferencia
+    : new Date();
+  const anioActual = base.getFullYear();
+  const mesIdxActual = base.getMonth(); // 0..11
+
+  const construir = (offsetMes, etiquetaCorta) => {
+    const d = new Date(anioActual, mesIdxActual + offsetMes, 1);
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const periodo = `${y}-${m}`;
+    let nombreMes = `${m}/${y}`;
+    try {
+      const raw = new Intl.DateTimeFormat('es-AR', {
+        month: 'long',
+        year: 'numeric'
+      }).format(d);
+      if (raw) nombreMes = raw.charAt(0).toUpperCase() + raw.slice(1);
+    } catch {
+      // Fallback
+    }
+    return {
+      periodo,
+      label: nombreMes,
+      etiquetaCorta,
+      fechaReferenciaISO: `${periodo}-01`
+    };
+  };
+
+  return [
+    construir(-1, 'Mes anterior'),
+    construir(0, 'Mes actual')
+  ];
+}
+
+export function esResumenBancarioOMercadoPago(gasto = {}) {
+  if (!gasto || typeof gasto !== 'object') return false;
+  if (String(gasto.tipoOperacion || '').trim().toUpperCase() === 'CONCILIACION') return true;
+  const texto = normalizarTextoSinAcentos(
+    [gasto.clasificacion, gasto.categoriaGasto, gasto.tipoComprobante]
+      .filter(Boolean)
+      .join(' ')
+  );
+  return (
+    texto.includes('resumen bancario') ||
+    texto.includes('mercado pago') ||
+    texto.includes('extracto bancario')
+  );
+}
 
 export const CLASIFICACIONES_COMPROBANTE = [
   'Compra / Proveedor',

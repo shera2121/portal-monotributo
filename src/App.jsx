@@ -247,6 +247,7 @@ function ClientPortalApp() {
   const [prestamosActivos, setPrestamosActivos] = useState([]);
   const [gastosFijos, setGastosFijos] = useState([]);
   const [gastoFijoPrecargado, setGastoFijoPrecargado] = useState(null);
+  const [clasificacionGastoInicial, setClasificacionGastoInicial] = useState(null);
   const alertaRadarEnviadaRef = useRef('');
   const [cantidadPendientes, setCantidadPendientes] = useState(0);
   const [totalACobrarBackend, setTotalACobrarBackend] = useState(null);
@@ -1268,11 +1269,24 @@ function ClientPortalApp() {
 
   const handleIniciarPagoGastoFijoConBoleta = (gasto) => {
     if (!gasto?.id) return;
+    setClasificacionGastoInicial(null);
     setGastoFijoPrecargado({
       gastoFijoOrigenId: gasto.id,
       nombre: gasto.nombre,
       monto: gasto.monto,
       clasificacionGasto: gasto.clasificacionGasto,
+      nonce: Date.now()
+    });
+    setGastosSubTabExterna('cargar');
+    setGastosSubTabNonce((n) => n + 1);
+    setTabActiva('gastos');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleIrASubirExtracto = () => {
+    setGastoFijoPrecargado(null);
+    setClasificacionGastoInicial({
+      clasificacion: 'Resumen Bancario / Mercado Pago',
       nonce: Date.now()
     });
     setGastosSubTabExterna('cargar');
@@ -1761,29 +1775,41 @@ function ClientPortalApp() {
                 ].map(({ id, label, Icon, badge }) => {
                   const activa = tabActiva === id;
                   return (
-                    <button
-                      key={id}
-                      type="button"
-                      onClick={() => {
-                        setTabActiva(id);
-                        window.scrollTo({ top: 0, behavior: 'smooth' });
-                      }}
-                      className={`w-full px-3 py-2.5 rounded-2xl text-xs font-extrabold flex items-center justify-between gap-2 transition ${
-                        activa
-                          ? 'bg-petroleo text-white shadow-sm'
-                          : 'text-slate-600 hover:bg-slate-100 hover:text-petroleo'
-                      }`}
-                    >
-                      <span className="inline-flex items-center gap-2.5 min-w-0">
-                        <Icon className="w-4 h-4 shrink-0" />
-                        <span className="truncate">{label}</span>
-                      </span>
-                      {badge > 0 && (
-                        <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-ladrillo text-white text-[10px] font-black flex items-center justify-center shrink-0">
-                          {badge > 99 ? '99+' : badge}
+                    <React.Fragment key={id}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (id === 'gastos') setClasificacionGastoInicial(null);
+                          setTabActiva(id);
+                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }}
+                        className={`w-full px-3 py-2.5 rounded-2xl text-xs font-extrabold flex items-center justify-between gap-2 transition ${
+                          activa
+                            ? 'bg-petroleo text-white shadow-sm'
+                            : 'text-slate-600 hover:bg-slate-100 hover:text-petroleo'
+                        }`}
+                      >
+                        <span className="inline-flex items-center gap-2.5 min-w-0">
+                          <Icon className="w-4 h-4 shrink-0" />
+                          <span className="truncate">{label}</span>
                         </span>
+                        {badge > 0 && (
+                          <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-ladrillo text-white text-[10px] font-black flex items-center justify-center shrink-0">
+                            {badge > 99 ? '99+' : badge}
+                          </span>
+                        )}
+                      </button>
+
+                      {id === 'gastos' && (
+                        <button
+                          type="button"
+                          onClick={handleIrASubirExtracto}
+                          className="w-full pl-9 pr-3 py-2 rounded-xl text-[11px] font-extrabold text-petroleo bg-hueso/60 hover:bg-hueso border border-hueso-border/80 flex items-center gap-1.5 transition text-left"
+                        >
+                          <span className="truncate">📄 Subir extracto Banco / MP</span>
+                        </button>
                       )}
-                    </button>
+                    </React.Fragment>
                   );
                 })}
               </nav>
@@ -2011,12 +2037,15 @@ function ClientPortalApp() {
                   window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
                 onIrAGastos={() => {
+                  setClasificacionGastoInicial(null);
                   setGastosSubTabExterna('cargar');
                   setGastosSubTabNonce((n) => n + 1);
                   setTabActiva('gastos');
                   window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
+                onIrASubirExtracto={handleIrASubirExtracto}
                 onIrAMisGastos={() => {
+                  setClasificacionGastoInicial(null);
                   setGastosSubTabExterna('mis-gastos');
                   setGastosSubTabNonce((n) => n + 1);
                   setTabActiva('gastos');
@@ -2116,6 +2145,8 @@ function ClientPortalApp() {
                 subTabNonce={gastosSubTabNonce}
                 gastoFijoPrecargado={gastoFijoPrecargado}
                 onConsumirGastoFijoPrecargado={() => setGastoFijoPrecargado(null)}
+                clasificacionInicial={clasificacionGastoInicial}
+                onConsumirClasificacionInicial={() => setClasificacionGastoInicial(null)}
                 onGastoFijoPagadoConBoleta={(gastoId, fechaPago) =>
                   handleMarcarGastoFijoPagado(gastoId, {
                     viaComprobante: true,

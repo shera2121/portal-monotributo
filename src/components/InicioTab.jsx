@@ -50,6 +50,7 @@ export default function InicioTab({
   onPagarGastoFijoConBoleta,
   onIrAVentas,
   onIrAGastos,
+  onIrASubirExtracto,
   onIrAMisGastos,
   onIrACobros,
   onIrAMiMonotributo,
@@ -198,6 +199,17 @@ export default function InicioTab({
           </div>
         </button>
       </section>
+
+      {onIrASubirExtracto && (
+        <button
+          type="button"
+          onClick={onIrASubirExtracto}
+          className="w-full py-2.5 px-3.5 rounded-2xl bg-white hover:bg-hueso/60 border border-slate-200 hover:border-petroleo/35 text-petroleo font-extrabold text-xs flex items-center justify-between gap-2 shadow-sm transition active:scale-[0.99]"
+        >
+          <span className="truncate">📄 Subir extracto Banco / Mercado Pago (PDF o CSV)</span>
+          <ArrowRight className="w-3.5 h-3.5 text-ladrillo shrink-0" />
+        </button>
+      )}
 
       {/* 3. TABLERO FINANCIERO MENSUAL: TU PLATA · [MES ACTUAL] */}
       <section

@@ -35,8 +35,10 @@ import { comprimirImagenParaOcr, formatBytes } from '../utils/imageCompressor.js
 import {
   CLASIFICACIONES_COMPROBANTE,
   DEFAULT_JURISDICCION_IIBB,
+  ENTIDADES_EXTRACTO_RAPIDAS,
   normalizarRespuestaOcr,
-  obtenerClasificacionGastoPorUnidad
+  obtenerClasificacionGastoPorUnidad,
+  obtenerOpcionesMesExtracto
 } from '../utils/ocrMapper.js';
 import { normalizarClasificacionGastoFijo } from '../utils/gastosFijos.js';
 import { consumirArchivoCompartido } from '../utils/shareTargetStore.js';
@@ -60,6 +62,8 @@ export default function CargarComprobanteTab({
   sharedFileNonce = 0,
   gastoFijoPrecargado = null,
   onConsumirGastoFijoPrecargado,
+  clasificacionInicial = null,
+  onConsumirClasificacionInicial,
   onGastoFijoPagadoConBoleta,
   onAnalizarComprobante,
   onSubirComprobante,
@@ -91,13 +95,18 @@ export default function CargarComprobanteTab({
   const [arrastrandoArchivo, setArrastrandoArchivo] = useState(false);
   const [recibidoPorShareTarget, setRecibidoPorShareTarget] = useState(false);
 
-  const [clasificacion, setClasificacion] = useState(() =>
-    obtenerClasificacionGastoPorUnidad(unidadActiva, cliente)
+  const [clasificacion, setClasificacion] = useState(
+    () =>
+      clasificacionInicial?.clasificacion ||
+      obtenerClasificacionGastoPorUnidad(unidadActiva, cliente)
   );
   const [unidadImputadaId, setUnidadImputadaId] = useState(
     () => unidadActiva?.id || 'U-1'
   );
   const [medioCobroGasto, setMedioCobroGasto] = useState('Transferencia / QR');
+
+  const opcionesMesExtracto = useMemo(() => obtenerOpcionesMesExtracto(), []);
+  const [entidadExtractoOtro, setEntidadExtractoOtro] = useState(false);
 
   const [fecha, setFecha] = useState(getHoyISO());
   const [importeStr, setImporteStr] = useState('');
@@ -110,7 +119,11 @@ export default function CargarComprobanteTab({
 
   // Campos fiscales detectados por IA
   const [tipoComprobante, setTipoComprobante] = useState('');
-  const [tipoOperacion, setTipoOperacion] = useState('');
+  const [tipoOperacion, setTipoOperacion] = useState(() =>
+    clasificacionInicial?.clasificacion === 'Resumen Bancario / Mercado Pago'
+      ? 'CONCILIACION'
+      : ''
+  );
   const [cae, setCae] = useState('');
   const [netoGravadoStr, setNetoGravadoStr] = useState('');
   const [iva21Str, setIva21Str] = useState('');
@@ -244,6 +257,7 @@ export default function CargarComprobanteTab({
     setMostrarManualesOpcionales(false);
     setTipoComprobante('');
     setTipoOperacion('');
+    setEntidadExtractoOtro(false);
     setCae('');
     setNetoGravadoStr('');
     setIva21Str('');
@@ -627,6 +641,18 @@ export default function CargarComprobanteTab({
   }, [gastoFijoPrecargado?.nonce]);
 
   useEffect(() => {
+    if (!clasificacionInicial?.clasificacion) return;
+    camposEditadosRef.current.add('clasificacion');
+    setClasificacion(clasificacionInicial.clasificacion);
+    if (clasificacionInicial.clasificacion === 'Resumen Bancario / Mercado Pago') {
+      camposEditadosRef.current.add('tipoOperacion');
+      setTipoOperacion('CONCILIACION');
+      setGastoFijoOrigen(null);
+    }
+    onConsumirClasificacionInicial?.();
+  }, [clasificacionInicial?.nonce]);
+
+  useEffect(() => {
     if (!alertaDuplicadoModal) return undefined;
     const onKeyDown = (e) => {
       if (e.key === 'Escape') setAlertaDuplicadoModal(null);
@@ -972,7 +998,11 @@ export default function CargarComprobanteTab({
         <div className="flex items-start justify-between gap-2">
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-lg font-black text-petroleo leading-tight">Cargar Comprobante</h2>
+              <h2 className="text-lg font-black text-petroleo leading-tight">
+                {esModoConciliacion
+                  ? 'Subir Extracto Bancario / Mercado Pago'
+                  : 'Cargar Comprobante'}
+              </h2>
               {planActivo && (
                 <span
                   className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-extrabold border ${
@@ -989,7 +1019,9 @@ export default function CargarComprobanteTab({
               )}
             </div>
             <p className="text-xs text-slate-500 mt-0.5">
-              Subí tickets, facturas o extractos bancarios/MP (.pdf, .csv o foto).
+              {esModoConciliacion
+                ? 'Subí el resumen mensual en PDF o CSV desde tu homebanking o Mercado Pago'
+                : 'Subí tickets, facturas o extractos bancarios/MP (.pdf, .csv o foto).'}
             </p>
           </div>
 
@@ -1134,7 +1166,7 @@ export default function CargarComprobanteTab({
           {/* 1. CAPTURA: SACAR FOTO / SUBIR PDF, CSV O GALERÍA */}
           <div className="space-y-2.5">
             <label className="block text-xs font-extrabold uppercase tracking-wide text-petroleo">
-              1. Foto o archivo del comprobante *
+              {esModoConciliacion ? '1. Archivo del extracto (PDF o CSV) *' : '1. Foto o archivo del comprobante *'}
             </label>
 
             {/* Inputs ocultos */}
@@ -1155,6 +1187,41 @@ export default function CargarComprobanteTab({
             />
 
             {!archivo ? (
+              esModoConciliacion ? (
+                <div className="space-y-2.5">
+                  <button
+                    type="button"
+                    disabled={procesandoArchivo || enviando}
+                    onClick={() => inputGaleriaRef.current?.click()}
+                    onDragOver={handleDragOverArchivo}
+                    onDragLeave={handleDragLeaveArchivo}
+                    onDrop={handleDropArchivo}
+                    className={`w-full py-6 px-4 rounded-2xl border-2 border-dashed disabled:opacity-50 flex flex-col items-center justify-center gap-2 transition active:scale-[0.99] ${
+                      arrastrandoArchivo
+                        ? 'border-ladrillo bg-ladrillo-50 text-ladrillo-dark scale-[1.01]'
+                        : 'border-petroleo/50 bg-petroleo-50/70 hover:bg-petroleo-50 text-petroleo'
+                    }`}
+                  >
+                    <div className="w-12 h-12 rounded-2xl bg-petroleo text-white flex items-center justify-center shadow-sm">
+                      <FileSpreadsheet className="w-6 h-6 text-hueso" />
+                    </div>
+                    <span className="text-sm font-black">Subir PDF o CSV del extracto</span>
+                    <span className="text-[11px] text-slate-500 font-semibold">
+                      Elegí o arrastrá el archivo desde tu celular o PC (.pdf / .csv)
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={procesandoArchivo || enviando}
+                    onClick={() => inputCamaraRef.current?.click()}
+                    className="w-full py-2.5 px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-ladrillo-50/70 text-slate-700 hover:text-ladrillo-dark text-xs font-extrabold flex items-center justify-center gap-2 transition"
+                  >
+                    <Camera className="w-4 h-4 text-ladrillo shrink-0" />
+                    <span>Sacar foto</span>
+                  </button>
+                </div>
+              ) : (
               <>
                 <div className="grid grid-cols-2 gap-3 lg:hidden">
                   <button
@@ -1221,6 +1288,7 @@ export default function CargarComprobanteTab({
                   </button>
                 </div>
               </>
+              )
             ) : (
               <div className="rounded-2xl border-2 border-petroleo/30 bg-[#F8FAFC] p-3 space-y-2.5">
                 <div className="flex items-center gap-3">
@@ -1486,12 +1554,48 @@ export default function CargarComprobanteTab({
             </div>
 
             {esModoConciliacion ? (
-              <div className="space-y-3">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                      Entidad / Banco / Billetera
-                    </label>
+              <div className="space-y-3.5">
+                {/* 1. ¿De qué banco o billetera es? */}
+                <div className="space-y-2">
+                  <label className="block text-xs font-extrabold text-slate-700">
+                    ¿De qué banco o billetera es?
+                  </label>
+                  <div className="flex flex-wrap gap-2">
+                    {ENTIDADES_EXTRACTO_RAPIDAS.map((entidad) => {
+                      const presetsPrincipales = ENTIDADES_EXTRACTO_RAPIDAS.slice(0, 3);
+                      const esOtro = entidad === 'Otro';
+                      const activo = esOtro
+                        ? entidadExtractoOtro || (Boolean(proveedor) && !presetsPrincipales.includes(proveedor))
+                        : !entidadExtractoOtro && proveedor === entidad;
+                      return (
+                        <button
+                          key={entidad}
+                          type="button"
+                          onClick={() => {
+                            marcarCampoEditado('proveedor');
+                            if (esOtro) {
+                              setEntidadExtractoOtro(true);
+                              if (presetsPrincipales.includes(proveedor)) setProveedor('');
+                            } else {
+                              setEntidadExtractoOtro(false);
+                              setProveedor(entidad);
+                            }
+                          }}
+                          className={`px-3.5 py-2 rounded-xl text-xs font-extrabold border-2 transition ${
+                            activo
+                              ? 'bg-petroleo text-white border-petroleo shadow-sm'
+                              : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-petroleo/40'
+                          }`}
+                        >
+                          {entidad}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {(entidadExtractoOtro ||
+                    (Boolean(proveedor) &&
+                      !ENTIDADES_EXTRACTO_RAPIDAS.slice(0, 3).includes(proveedor))) && (
                     <input
                       type="text"
                       value={proveedor}
@@ -1499,29 +1603,50 @@ export default function CargarComprobanteTab({
                         marcarCampoEditado('proveedor');
                         setProveedor(e.target.value);
                       }}
-                      placeholder="Ej: Mercado Pago, Banco Macro, Galicia..."
-                      className="w-full px-3.5 py-2.5 rounded-xl border-2 border-slate-200 bg-slate-50 text-sm font-semibold focus:outline-none focus:border-petroleo"
+                      placeholder="Escribí el nombre del banco o billetera (ej: Galicia, Santander, Naranja X...)"
+                      className="w-full px-3.5 py-2.5 rounded-xl border-2 border-slate-200 bg-slate-50 focus:bg-white text-sm font-semibold focus:outline-none focus:border-petroleo"
                     />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                      Fecha de referencia (opc.)
-                    </label>
-                    <input
-                      type="date"
-                      value={fecha}
-                      onChange={(e) => {
-                        marcarCampoEditado('fecha');
-                        setFecha(e.target.value);
-                      }}
-                      className="w-full px-3 py-2.5 rounded-xl border-2 border-slate-200 bg-slate-50 text-sm font-semibold focus:outline-none focus:border-petroleo"
-                    />
+                  )}
+                </div>
+
+                {/* 2. ¿A qué mes corresponde? */}
+                <div className="space-y-2">
+                  <label className="block text-xs font-extrabold text-slate-700">
+                    ¿A qué mes corresponde?
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    {opcionesMesExtracto.map((opt) => {
+                      const seleccionado = String(fecha || '').slice(0, 7) === opt.periodo;
+                      return (
+                        <button
+                          key={opt.periodo}
+                          type="button"
+                          onClick={() => {
+                            marcarCampoEditado('fecha');
+                            setFecha(opt.fechaReferenciaISO);
+                            if (!camposEditadosRef.current.has('observacion') || /^Extracto\s+/i.test(observacion)) {
+                              setObservacion(`Extracto ${opt.label} (${opt.periodo})`);
+                            }
+                          }}
+                          className={`p-2.5 rounded-xl border-2 text-left transition ${
+                            seleccionado
+                              ? 'bg-petroleo-50 border-petroleo text-petroleo shadow-sm'
+                              : 'bg-slate-50 border-slate-200 text-slate-700 hover:border-petroleo/40'
+                          }`}
+                        >
+                          <span className="text-[10px] font-extrabold uppercase tracking-wider opacity-75 block">
+                            {opt.etiquetaCorta}
+                          </span>
+                          <span className="text-xs font-black">{opt.label}</span>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 
                 <div>
                   <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                    Período / Observación
+                    Observación (opcional)
                   </label>
                   <input
                     type="text"
@@ -1530,9 +1655,13 @@ export default function CargarComprobanteTab({
                       marcarCampoEditado('observacion');
                       setObservacion(e.target.value);
                     }}
-                    placeholder="Ej: Período 2026-11 — 34 movimientos detectados"
+                    placeholder="Ej: Extracto Noviembre 2026 — cuenta corriente / caja de ahorro"
                     className="w-full px-3.5 py-2.5 rounded-xl border-2 border-slate-200 bg-slate-50 text-sm focus:outline-none focus:border-petroleo"
                   />
+                </div>
+
+                <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-200 text-xs font-bold text-emerald-950 leading-relaxed">
+                  Se envía directo a GR Estudio para conciliación. No suma como gasto duplicado en tu tablero ni en tu tope de Monotributo.
                 </div>
 
                 {retencionesDetectadas.length > 0 && (

@@ -11,6 +11,7 @@ import {
   normalizarTextoSinAcentos,
   parseMontoSeguro
 } from '../utils/fiscalCalculations.js';
+import { esResumenBancarioOMercadoPago } from '../utils/ocrMapper.js';
 import CargarComprobanteTab from './CargarComprobanteTab.jsx';
 import HistorialTab from './HistorialTab.jsx';
 import SelectorUnidadesBar from './SelectorUnidadesBar.jsx';
@@ -35,6 +36,8 @@ export default function GastosTab({
   subTabNonce = 0,
   gastoFijoPrecargado = null,
   onConsumirGastoFijoPrecargado,
+  clasificacionInicial = null,
+  onConsumirClasificacionInicial,
   onGastoFijoPagadoConBoleta,
   onAnalizarComprobante,
   onSubirComprobante,
@@ -59,7 +62,7 @@ export default function GastosTab({
     const delMes = (Array.isArray(comprasGastos) ? comprasGastos : []).filter((g) => {
       if (!g || typeof g !== 'object') return false;
       if (String(g.estado || '').toLowerCase().includes('duplicado')) return false;
-      if (String(g.tipoOperacion || '').toUpperCase() === 'CONCILIACION') return false;
+      if (esResumenBancarioOMercadoPago(g)) return false;
       const p = g.periodo || String(g.fecha || '').slice(0, 7);
       return p === periodoActual;
     });
@@ -127,6 +130,8 @@ export default function GastosTab({
           sharedFileNonce={sharedFileNonce}
           gastoFijoPrecargado={gastoFijoPrecargado}
           onConsumirGastoFijoPrecargado={onConsumirGastoFijoPrecargado}
+          clasificacionInicial={clasificacionInicial}
+          onConsumirClasificacionInicial={onConsumirClasificacionInicial}
           onGastoFijoPagadoConBoleta={onGastoFijoPagadoConBoleta}
           onAnalizarComprobante={onAnalizarComprobante}
           onSubirComprobante={onSubirComprobante}
