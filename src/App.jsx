@@ -60,7 +60,8 @@ import {
   eliminarMovimientoCuaderno,
   leerMovimientosCuaderno,
   marcarCajaCerrada,
-  marcarMovimientosFacturados
+  marcarMovimientosFacturados,
+  resetearMovimientosCuadernoDemo
 } from './utils/cuadernoVentas.js';
 import {
   calcularReglasCruzadasMixtas,
@@ -1843,6 +1844,9 @@ function ClientPortalApp() {
                     onClick={() => {
                       const limpio = resetearDatosDemo();
                       setPortalData(limpio);
+                      setMovimientosCuaderno(
+                        resetearMovimientosCuadernoDemo(limpio?.cliente?.CUIT || clienteActual.CUIT)
+                      );
                       mostrarToast('Datos demo restaurados.');
                     }}
                     title="Restaurar datos demo iniciales"
@@ -1898,6 +1902,9 @@ function ClientPortalApp() {
                     onClick={() => {
                       const limpio = resetearDatosDemo();
                       setPortalData(limpio);
+                      setMovimientosCuaderno(
+                        resetearMovimientosCuadernoDemo(limpio?.cliente?.CUIT || clienteActual.CUIT)
+                      );
                       mostrarToast('Datos demo restaurados.');
                     }}
                     title="Restaurar datos demo iniciales"

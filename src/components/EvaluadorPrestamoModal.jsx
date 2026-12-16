@@ -482,14 +482,22 @@ export default function EvaluadorPrestamoModal({
                     </div>
 
                     {/* CFT Estimado */}
-                    <div className="rounded-2xl bg-petroleo-50/70 border border-petroleo/20 p-3 space-y-1">
-                      <div className="flex items-center justify-between gap-2">
+                    <div className="rounded-2xl bg-petroleo-50/70 border border-petroleo/20 p-3 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
                         <span className="text-xs font-black text-petroleo">
                           CFT estimado: {evaluacion.cftEstimadoAnual.toFixed(1)}% anual
                         </span>
+                        {evaluacion.nivelCft && (
+                          <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-white border border-petroleo/20 text-petroleo">
+                            {evaluacion.nivelCft}
+                          </span>
+                        )}
                       </div>
                       <p className="text-[11px] text-slate-600 leading-snug">
                         El CFT es el costo real total: interés + IVA + gastos.
+                      </p>
+                      <p className="text-[10px] font-semibold text-petroleo/90 bg-white/80 border border-petroleo/15 rounded-xl px-2.5 py-1.5 leading-snug">
+                        Referencia bancos Argentina (Dic. 2026): Piso preferencial ~60%–95% · Bancos estándar ~100%–145% · Caros / billeteras &gt; 195%
                       </p>
                       {evaluacion.alertaCftOculto && (
                         <p className="text-[11px] font-extrabold text-red-700 pt-1">

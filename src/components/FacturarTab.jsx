@@ -517,9 +517,12 @@ export default function FacturarTab({
       prefillVenta.importe ? formatearImporteInputAR(Number(prefillVenta.importe)) : ''
     );
     setItemsFactura(Array.isArray(prefillVenta.items) ? prefillVenta.items : []);
-    setMovimientosVinculadosIds(
-      Array.isArray(prefillVenta.movimientosIds) ? prefillVenta.movimientosIds : []
-    );
+    const idsOrigen = Array.isArray(prefillVenta.movimientosCajaOrigenIds)
+      ? prefillVenta.movimientosCajaOrigenIds
+      : Array.isArray(prefillVenta.movimientosIds)
+        ? prefillVenta.movimientosIds
+        : [];
+    setMovimientosVinculadosIds(idsOrigen);
     setPrefillMedioCobro(String(prefillVenta.medioCobro || ''));
     setErrorForm('');
     onLimpiarPrefillVenta?.();
@@ -1107,7 +1110,10 @@ export default function FacturarTab({
         res?.puntoVenta || (nroEmitido.match(/^(\d{1,5})-/) || [])[1] || puntoVentaActivo
       );
 
-      if (movimientosVinculadosIds.length > 0 && onFacturaEmitida) {
+      const pendienteWsaa = Boolean(
+        res?.pendientePorWsaa || res?.codigo === 'WSAA_TA_YA_VIGENTE'
+      );
+      if (!pendienteWsaa && movimientosVinculadosIds.length > 0 && onFacturaEmitida) {
         onFacturaEmitida({
           movimientosIds: movimientosVinculadosIds,
           numeroComprobante: nroEmitido || res?.item?.numeroComprobante || 'Solicitada',
@@ -1498,6 +1504,25 @@ export default function FacturarTab({
                     <span>Compartir WhatsApp</span>
                   </button>
                 </div>
+              </div>
+            )}
+
+            {movimientosVinculadosIds.length > 0 && (
+              <div className="p-3 rounded-2xl bg-hueso/80 border border-hueso-border text-xs font-bold text-petroleo flex items-center justify-between gap-2">
+                <span>
+                  Agrupando <strong>{movimientosVinculadosIds.length}</strong>{' '}
+                  {movimientosVinculadosIds.length === 1
+                    ? 'venta de Caja Rápida'
+                    : 'ventas de Caja Rápida'}
+                  . Al emitir se marcarán como facturadas.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setMovimientosVinculadosIds([])}
+                  className="text-[11px] font-extrabold underline shrink-0"
+                >
+                  Desvincular
+                </button>
               </div>
             )}
 

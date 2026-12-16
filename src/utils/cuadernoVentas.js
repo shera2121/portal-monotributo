@@ -1,5 +1,21 @@
-import { cleanCUIT, getHoyISO, parseMontoSeguro } from './fiscalCalculations.js';
+import { TOPE_CONSUMIDOR_FINAL } from '../config.js';
+import { cleanCUIT, formatFechaAR, getHoyISO, parseMontoSeguro } from './fiscalCalculations.js';
 import { guardarJsonSeguro, leerJsonSeguro } from './storage.js';
+
+export function obtenerFechaLocalISO(fechaRef = new Date()) {
+  const d =
+    fechaRef instanceof Date && !Number.isNaN(fechaRef.getTime()) ? fechaRef : new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export const FILTROS_AGRUPACION_DIA = {
+  TODAS: 'TODAS',
+  EFECTIVO: 'EFECTIVO',
+  DIGITAL: 'DIGITAL'
+};
 
 export const MEDIOS_COBRO_CUADERNO = [
   'Efectivo',
@@ -77,8 +93,8 @@ export function mapearMedioCobroACondicionVenta(medioCobro = '') {
   return 'Transferencia / Mercado Pago';
 }
 
-function crearMovimientosDemoIniciales() {
-  const hoy = getHoyISO();
+export function crearMovimientosDemoIniciales(fechaRef = new Date()) {
+  const hoy = obtenerFechaLocalISO(fechaRef);
   return [
     {
       id: 'CUAD-DEMO-1',
@@ -88,6 +104,7 @@ function crearMovimientosDemoIniciales() {
       detalle: 'Venta mostrador — repuestos y accesorios',
       medioCobro: 'Transferencia / QR',
       estadoFiscal: ESTADOS_FISCALES.ANOTADO_CUADERNO,
+      facturado: false,
       unidadId: 'U-2',
       unidadExplotacion: 'Local / Comercio',
       tipoUnidad: 'COMERCIO',
@@ -108,6 +125,7 @@ function crearMovimientosDemoIniciales() {
       detalle: 'Insumos varios',
       medioCobro: 'Efectivo',
       estadoFiscal: ESTADOS_FISCALES.ANOTADO_CUADERNO,
+      facturado: false,
       unidadId: 'U-2',
       unidadExplotacion: 'Local / Comercio',
       tipoUnidad: 'COMERCIO',
@@ -128,6 +146,7 @@ function crearMovimientosDemoIniciales() {
       detalle: 'Venta con tarjeta débito',
       medioCobro: 'Tarjeta',
       estadoFiscal: ESTADOS_FISCALES.ANOTADO_CUADERNO,
+      facturado: false,
       unidadId: 'U-2',
       unidadExplotacion: 'Local / Comercio',
       tipoUnidad: 'COMERCIO',
@@ -148,6 +167,7 @@ function crearMovimientosDemoIniciales() {
       detalle: 'Seña pedido mostrador (Juan Pérez)',
       medioCobro: 'A cobrar / Fiado',
       estadoFiscal: ESTADOS_FISCALES.FIADO_PENDIENTE,
+      facturado: false,
       unidadId: 'U-2',
       unidadExplotacion: 'Local / Comercio',
       tipoUnidad: 'COMERCIO',
@@ -163,19 +183,48 @@ function crearMovimientosDemoIniciales() {
   ];
 }
 
-export function leerMovimientosCuaderno(cuitRaw = '', { isDemo = false } = {}) {
+export function leerMovimientosCuaderno(
+  cuitRaw = '',
+  { isDemo = false, fechaRef = new Date() } = {}
+) {
   const cuit = cleanCUIT(cuitRaw) || 'anon';
   const clave = `${STORAGE_PREFIX}${cuit}`;
   const stored = isDemo ? leerJsonSessionSeguro(clave, null) : leerJsonSeguro(clave, null);
+  const hoy = obtenerFechaLocalISO(fechaRef);
   if (Array.isArray(stored)) {
+    if (isDemo) {
+      let huboCambioFecha = false;
+      const sincronizados = stored.map((m) => {
+        if (m && typeof m === 'object' && String(m.id || '').startsWith('CUAD-DEMO-') && m.fecha !== hoy) {
+          huboCambioFecha = true;
+          const esFiado = m.estadoFiscal === ESTADOS_FISCALES.FIADO_PENDIENTE;
+          return {
+            ...m,
+            fecha: hoy,
+            fechaCobro: esFiado ? '' : hoy,
+            creadoEn: `${hoy}T${m.hora || '09:00'}:00`
+          };
+        }
+        return m;
+      });
+      if (huboCambioFecha) {
+        guardarJsonSessionSeguro(clave, sincronizados);
+      }
+      return sincronizados;
+    }
     return stored;
   }
   if (isDemo) {
-    const semilla = crearMovimientosDemoIniciales();
+    const semilla = crearMovimientosDemoIniciales(fechaRef);
     guardarJsonSessionSeguro(clave, semilla);
     return semilla;
   }
   return [];
+}
+
+export function resetearMovimientosCuadernoDemo(cuitRaw = '', fechaRef = new Date()) {
+  const semilla = crearMovimientosDemoIniciales(fechaRef);
+  return guardarMovimientosCuaderno(cuitRaw, semilla, { isDemo: true });
 }
 
 export function guardarMovimientosCuaderno(cuitRaw = '', lista = [], { isDemo = false } = {}) {
@@ -419,10 +468,13 @@ export function marcarMovimientosFacturados(
   const existentes = leerMovimientosCuaderno(cuitRaw, { isDemo });
   const actualizados = existentes.map((m) => {
     if (!idSet.has(m.id)) return m;
+    const nroFinal = String(numeroComprobante || m.numeroFactura || m.numeroComprobante || '').trim();
     return {
       ...m,
+      facturado: true,
       estadoFiscal: ESTADOS_FISCALES.FACTURADO_ARCA,
-      numeroComprobante: String(numeroComprobante || m.numeroComprobante || '').trim(),
+      numeroComprobante: nroFinal,
+      numeroFactura: nroFinal,
       cae: String(cae || m.cae || '').trim(),
       vtoCae: String(vtoCae || m.vtoCae || '').trim()
     };
@@ -430,6 +482,90 @@ export function marcarMovimientosFacturados(
 
   guardarMovimientosCuaderno(cuitRaw, actualizados, { isDemo });
   return actualizados;
+}
+
+export function filtrarVentasAgrupablesDia(
+  movimientos = [],
+  {
+    fechaISO = getHoyISO(),
+    unidadId = '',
+    filtro = FILTROS_AGRUPACION_DIA.TODAS
+  } = {}
+) {
+  const filtroNorm = String(filtro || FILTROS_AGRUPACION_DIA.TODAS).toUpperCase();
+  return (Array.isArray(movimientos) ? movimientos : []).filter((m) => {
+    if (!m || typeof m !== 'object') return false;
+    if (esAjusteEfectivo(m)) return false;
+    if (m.fecha !== fechaISO) return false;
+    if (m.facturado === true || m.estadoFiscal !== ESTADOS_FISCALES.ANOTADO_CUADERNO) return false;
+    if (unidadId && m.unidadId && m.unidadId !== unidadId) return false;
+
+    if (filtroNorm === FILTROS_AGRUPACION_DIA.EFECTIVO) {
+      return !esCobroDigital(m.medioCobro);
+    }
+    if (filtroNorm === FILTROS_AGRUPACION_DIA.DIGITAL) {
+      return esCobroDigital(m.medioCobro);
+    }
+    return true;
+  });
+}
+
+export function evaluarAgrupacionFacturaDia(
+  movimientosSeleccionados = [],
+  {
+    fechaISO = getHoyISO(),
+    filtro = FILTROS_AGRUPACION_DIA.TODAS,
+    topeConsumidorFinal = TOPE_CONSUMIDOR_FINAL
+  } = {}
+) {
+  const lista = (Array.isArray(movimientosSeleccionados) ? movimientosSeleccionados : []).filter(
+    (m) => m && typeof m === 'object' && !esAjusteEfectivo(m)
+  );
+  const ids = lista.map((m) => m.id).filter(Boolean);
+  const total =
+    Math.round(lista.reduce((acc, m) => acc + parseMontoSeguro(m.importe, 0), 0) * 100) / 100;
+  const superaTopeRG5866 = total >= topeConsumidorFinal;
+  const mensajeTopeRG5866 = superaTopeRG5866
+    ? 'Supera el tope de $ 10.000.000 para Consumidor Final sin datos (RG 5866). Desmarcá ventas para dividirlo en 2 facturas.'
+    : '';
+
+  const filtroNorm = String(filtro || FILTROS_AGRUPACION_DIA.TODAS).toUpperCase();
+  const hayDigital = lista.some((m) => esCobroDigital(m.medioCobro));
+  const hayEfectivo = lista.some((m) => !esCobroDigital(m.medioCobro));
+  const fechaAR = formatFechaAR(fechaISO);
+
+  let descripcion = `Ventas varias del día - ${fechaAR}`;
+  let condicionVenta = 'Transferencia / Mercado Pago';
+  let medioCobro = 'Mixto (Efectivo / Digital)';
+
+  if (filtroNorm === FILTROS_AGRUPACION_DIA.EFECTIVO || (hayEfectivo && !hayDigital)) {
+    descripcion = `Ventas varias del día - ${fechaAR} (Efectivo)`;
+    condicionVenta = 'Contado';
+    medioCobro = 'Efectivo';
+  } else if (filtroNorm === FILTROS_AGRUPACION_DIA.DIGITAL || (hayDigital && !hayEfectivo)) {
+    descripcion = `Ventas varias del día - ${fechaAR} (Medios Digitales)`;
+    condicionVenta = 'Transferencia / Mercado Pago';
+    medioCobro = 'Medios Digitales';
+  }
+
+  const items = lista.map((m) => ({
+    descripcion: m.detalle || `Venta ${m.medioCobro || 'Caja'}`,
+    cantidad: 1,
+    precioUnitario: Math.round(parseMontoSeguro(m.importe, 0) * 100) / 100
+  }));
+
+  return {
+    ids,
+    movimientosCajaOrigenIds: ids,
+    cantidad: lista.length,
+    total,
+    superaTopeRG5866,
+    mensajeTopeRG5866,
+    descripcion,
+    condicionVenta,
+    medioCobro,
+    items
+  };
 }
 
 export function calcularTableroDia(

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDownCircle,
@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import {
   ESTADOS_FISCALES,
+  FILTROS_AGRUPACION_DIA,
   MEDIOS_COBRO_CUADERNO,
   MEDIOS_COBRO_EFECTIVOS,
   MENSAJE_BLOQUEO_FACTURADO_ARCA,
@@ -32,6 +33,8 @@ import {
   construirResumenCierreDiario,
   esAjusteEfectivo,
   esCobroDigital,
+  evaluarAgrupacionFacturaDia,
+  filtrarVentasAgrupablesDia,
   mapearMedioCobroACondicionVenta
 } from '../utils/cuadernoVentas.js';
 import { descargarBlob, generarPdfMovimientosCaja } from '../utils/documentHelpers.js';
@@ -91,6 +94,11 @@ export default function CajaRapidaPanel({
   // Modal cierre diario
   const [modalCierreAbierto, setModalCierreAbierto] = useState(false);
   const [cerrandoCaja, setCerrandoCaja] = useState(false);
+
+  // Modal agrupar ventas del día en 1 Factura C (Consumidor Final)
+  const [modalAgruparDiaAbierto, setModalAgruparDiaAbierto] = useState(false);
+  const [filtroAgruparDia, setFiltroAgruparDia] = useState(FILTROS_AGRUPACION_DIA.TODAS);
+  const [idsAgruparDia, setIdsAgruparDia] = useState([]);
 
   // Modal ajuste de efectivo (± cambio / retiro)
   const [modalAjusteAbierto, setModalAjusteAbierto] = useState(false);
@@ -270,6 +278,93 @@ export default function CajaRapidaPanel({
     () => construirResumenCierreDiario(movimientos, hoyISO, unidadActiva),
     [movimientos, hoyISO, unidadActiva]
   );
+
+  const ventasAgrupablesHoyTodas = useMemo(
+    () =>
+      filtrarVentasAgrupablesDia(movimientos, {
+        fechaISO: hoyISO,
+        unidadId: unidadActiva?.id || '',
+        filtro: FILTROS_AGRUPACION_DIA.TODAS
+      }),
+    [movimientos, hoyISO, unidadActiva?.id]
+  );
+
+  const ventasAgrupablesHoyFiltradas = useMemo(
+    () =>
+      filtrarVentasAgrupablesDia(movimientos, {
+        fechaISO: hoyISO,
+        unidadId: unidadActiva?.id || '',
+        filtro: filtroAgruparDia
+      }),
+    [movimientos, hoyISO, unidadActiva?.id, filtroAgruparDia]
+  );
+
+  const seleccionadosAgruparDia = useMemo(() => {
+    const idsSet = new Set(idsAgruparDia);
+    return ventasAgrupablesHoyFiltradas.filter((m) => idsSet.has(m.id));
+  }, [ventasAgrupablesHoyFiltradas, idsAgruparDia]);
+
+  const evalAgrupacionDia = useMemo(
+    () =>
+      evaluarAgrupacionFacturaDia(seleccionadosAgruparDia, {
+        fechaISO: hoyISO,
+        filtro: filtroAgruparDia
+      }),
+    [seleccionadosAgruparDia, hoyISO, filtroAgruparDia]
+  );
+
+  useEffect(() => {
+    if (!modalAgruparDiaAbierto && !modalCierreAbierto) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        if (modalAgruparDiaAbierto) setModalAgruparDiaAbierto(false);
+        if (modalCierreAbierto && !cerrandoCaja) setModalCierreAbierto(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [modalAgruparDiaAbierto, modalCierreAbierto, cerrandoCaja]);
+
+  const abrirModalAgruparDia = (filtroInicial = FILTROS_AGRUPACION_DIA.TODAS) => {
+    const iniciales = filtrarVentasAgrupablesDia(movimientos, {
+      fechaISO: hoyISO,
+      unidadId: unidadActiva?.id || '',
+      filtro: filtroInicial
+    });
+    setFiltroAgruparDia(filtroInicial);
+    setIdsAgruparDia(iniciales.map((m) => m.id));
+    setModalAgruparDiaAbierto(true);
+  };
+
+  const cambiarFiltroAgruparDia = (nuevoFiltro) => {
+    const filtradas = filtrarVentasAgrupablesDia(movimientos, {
+      fechaISO: hoyISO,
+      unidadId: unidadActiva?.id || '',
+      filtro: nuevoFiltro
+    });
+    setFiltroAgruparDia(nuevoFiltro);
+    setIdsAgruparDia(filtradas.map((m) => m.id));
+  };
+
+  const toggleIdAgruparDia = (id) => {
+    setIdsAgruparDia((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  const handleConfirmarAgruparDia = () => {
+    if (evalAgrupacionDia.cantidad === 0 || evalAgrupacionDia.superaTopeRG5866) return;
+    onFacturarAgrupados?.(seleccionadosAgruparDia, {
+      filtro: filtroAgruparDia,
+      fechaISO: hoyISO,
+      descripcion: evalAgrupacionDia.descripcion,
+      condicionVenta: evalAgrupacionDia.condicionVenta,
+      medioCobro: evalAgrupacionDia.medioCobro,
+      items: evalAgrupacionDia.items,
+      movimientosCajaOrigenIds: evalAgrupacionDia.ids
+    });
+    setModalAgruparDiaAbierto(false);
+  };
 
   const handleConfirmarCierreCaja = async () => {
     setCerrandoCaja(true);
@@ -682,17 +777,29 @@ export default function CajaRapidaPanel({
                   Marcá ventas en efectivo o digitales sin facturar para agruparlas en 1 Factura C
                 </p>
               </div>
-              {movimientosSinFacturar.length > 0 && (
-                <button
-                  type="button"
-                  onClick={seleccionarTodosSinFacturar}
-                  className="text-[11px] font-extrabold text-petroleo bg-petroleo-50 hover:bg-petroleo/10 border border-petroleo/20 px-2.5 py-1.5 rounded-xl"
-                >
-                  {seleccionadosIds.length === movimientosSinFacturar.length
-                    ? 'Deseleccionar'
-                    : `Seleccionar sin facturar (${movimientosSinFacturar.length})`}
-                </button>
-              )}
+              <div className="flex flex-wrap items-center gap-1.5">
+                {ventasAgrupablesHoyTodas.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => abrirModalAgruparDia(FILTROS_AGRUPACION_DIA.TODAS)}
+                    className="text-[11px] font-extrabold text-white bg-ladrillo hover:bg-ladrillo-dark px-2.5 py-1.5 rounded-xl inline-flex items-center gap-1 shadow-sm transition"
+                  >
+                    <Layers className="w-3.5 h-3.5 shrink-0" />
+                    <span>Agrupar del día en 1 Factura C</span>
+                  </button>
+                )}
+                {movimientosSinFacturar.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={seleccionarTodosSinFacturar}
+                    className="text-[11px] font-extrabold text-petroleo bg-petroleo-50 hover:bg-petroleo/10 border border-petroleo/20 px-2.5 py-1.5 rounded-xl"
+                  >
+                    {seleccionadosIds.length === movimientosSinFacturar.length
+                      ? 'Deseleccionar'
+                      : `Seleccionar sin facturar (${movimientosSinFacturar.length})`}
+                  </button>
+                )}
+              </div>
             </div>
 
             {movimientosSeleccionados.length > 0 && (
@@ -1191,8 +1298,14 @@ export default function CajaRapidaPanel({
 
       {/* MODAL CIERRE DIARIO CONSOLIDADO */}
       {modalCierreAbierto && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="bg-white w-full max-w-md rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden">
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => !cerrandoCaja && setModalCierreAbierto(false)}
+        >
+          <div
+            className="bg-white w-full max-w-md lg:max-w-2xl rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="bg-petroleo text-white px-5 py-4 flex items-center justify-between border-b-4 border-ladrillo">
               <h4 className="font-extrabold text-base">Resumen Cierre de Caja</h4>
               <button
@@ -1221,6 +1334,20 @@ export default function CajaRapidaPanel({
                 </div>
               </div>
 
+              {resumenCierre.totalAnotadoSinFacturar > 0 && ventasAgrupablesHoyTodas.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setModalCierreAbierto(false);
+                    abrirModalAgruparDia(FILTROS_AGRUPACION_DIA.TODAS);
+                  }}
+                  className="w-full py-2.5 px-3 rounded-2xl bg-hueso hover:bg-hueso-border/60 border border-hueso-border text-petroleo font-black text-xs flex items-center justify-center gap-1.5 transition"
+                >
+                  <Layers className="w-4 h-4 text-ladrillo shrink-0" />
+                  <span>Agrupar del día en 1 Factura C</span>
+                </button>
+              )}
+
               <div className="grid grid-cols-2 gap-2.5">
                 <button
                   type="button"
@@ -1236,6 +1363,170 @@ export default function CajaRapidaPanel({
                   className="py-3 rounded-2xl bg-petroleo hover:bg-petroleo-dark disabled:opacity-60 text-white font-extrabold"
                 >
                   {cerrandoCaja ? 'Enviando...' : 'Enviar Cierre al Estudio'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL AGRUPAR VENTAS DEL DÍA EN 1 FACTURA C (CONSUMIDOR FINAL) */}
+      {modalAgruparDiaAbierto && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => setModalAgruparDiaAbierto(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Agrupar ventas del día en 1 Factura C"
+            className="bg-white w-full max-w-md lg:max-w-2xl rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden max-h-[92vh] flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="bg-petroleo text-white px-5 py-4 flex items-center justify-between border-b-4 border-ladrillo shrink-0">
+              <div className="min-w-0">
+                <h4 className="font-extrabold text-base leading-tight">
+                  Agrupar ventas del día en 1 Factura C
+                </h4>
+                <p className="text-[11px] text-petroleo-100 mt-0.5">
+                  Consumidor Final · {formatFechaAR(hoyISO)} · {unidadActiva?.nombreComercial || 'Local / Comercio'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalAgruparDiaAbierto(false)}
+                aria-label="Cerrar agrupación del día"
+                className="p-1.5 rounded-lg hover:bg-white/15 shrink-0"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-3.5 text-xs overflow-y-auto flex-1">
+              {/* 3 chips de filtro rápido */}
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  { id: FILTROS_AGRUPACION_DIA.TODAS, label: 'Todas sin facturar' },
+                  { id: FILTROS_AGRUPACION_DIA.EFECTIVO, label: 'Solo Efectivo' },
+                  {
+                    id: FILTROS_AGRUPACION_DIA.DIGITAL,
+                    label: 'Solo Digital (Transferencia / MP / Tarjeta)',
+                    recomendado: true
+                  }
+                ].map((chip) => {
+                  const activo = filtroAgruparDia === chip.id;
+                  return (
+                    <button
+                      key={chip.id}
+                      type="button"
+                      onClick={() => cambiarFiltroAgruparDia(chip.id)}
+                      className={`px-3 py-2 rounded-xl border-2 text-[11px] font-extrabold inline-flex items-center gap-1.5 transition ${
+                        activo
+                          ? 'bg-petroleo text-white border-petroleo shadow-sm'
+                          : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-petroleo/40'
+                      }`}
+                    >
+                      <span>{chip.label}</span>
+                      {chip.recomendado && (
+                        <span
+                          className={`text-[9px] font-black uppercase px-1.5 py-0.5 rounded-full ${
+                            activo ? 'bg-ladrillo text-white' : 'bg-hueso text-petroleo border border-hueso-border'
+                          }`}
+                        >
+                          Recomendado
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Lista con checkboxes individuales */}
+              {ventasAgrupablesHoyFiltradas.length === 0 ? (
+                <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 text-center text-slate-500 font-semibold">
+                  No hay ventas cobradas sin facturar hoy para este filtro.
+                </div>
+              ) : (
+                <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                  {ventasAgrupablesHoyFiltradas.map((mov) => {
+                    const marcado = idsAgruparDia.includes(mov.id);
+                    return (
+                      <label
+                        key={mov.id}
+                        className={`p-3 rounded-2xl border-2 flex items-center justify-between gap-2.5 cursor-pointer transition ${
+                          marcado
+                            ? 'bg-petroleo-50/70 border-petroleo/40'
+                            : 'bg-[#F8FAFC] border-slate-200 opacity-70'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <input
+                            type="checkbox"
+                            checked={marcado}
+                            onChange={() => toggleIdAgruparDia(mov.id)}
+                            className="w-4 h-4 rounded accent-[#0F4C5C] shrink-0"
+                          />
+                          <div className="min-w-0">
+                            <p className="font-black text-slate-900 truncate">{mov.detalle}</p>
+                            <p className="text-[10px] font-semibold text-slate-500">
+                              {mov.hora ? `${mov.hora} · ` : ''}
+                              {mov.medioCobro}
+                            </p>
+                          </div>
+                        </div>
+                        <strong className="font-black text-petroleo tabular-nums shrink-0">
+                          {formatARS(mov.importe)}
+                        </strong>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Total agrupado */}
+              <div className="rounded-2xl bg-hueso/80 border border-hueso-border p-3.5 flex items-center justify-between gap-2">
+                <div>
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-petroleo block">
+                    Total agrupado ({evalAgrupacionDia.cantidad}{' '}
+                    {evalAgrupacionDia.cantidad === 1 ? 'venta' : 'ventas'})
+                  </span>
+                  <span className="text-[11px] font-bold text-slate-600">
+                    {evalAgrupacionDia.descripcion}
+                  </span>
+                </div>
+                <strong className="text-lg font-black text-ladrillo tabular-nums shrink-0">
+                  {formatARS(evalAgrupacionDia.total)}
+                </strong>
+              </div>
+
+              {/* Nota de resguardo profesional ARCA */}
+              <p className="text-[11px] font-semibold text-petroleo bg-petroleo-50/70 border border-petroleo/20 rounded-xl p-2.5 leading-snug">
+                Solo para ventas a Consumidor Final que no pidieron factura individual. Si un cliente pidió factura con CUIT/DNI, facturala aparte.
+              </p>
+
+              {/* Bloqueo tope RG 5866 */}
+              {evalAgrupacionDia.superaTopeRG5866 && (
+                <div className="p-3 rounded-2xl bg-red-50 border-2 border-red-300 text-xs font-bold text-red-900 flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                  <span>{evalAgrupacionDia.mensajeTopeRG5866}</span>
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setModalAgruparDiaAbierto(false)}
+                  className="py-3 rounded-2xl border-2 border-slate-200 text-slate-700 font-extrabold"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  disabled={evalAgrupacionDia.cantidad === 0 || evalAgrupacionDia.superaTopeRG5866}
+                  onClick={handleConfirmarAgruparDia}
+                  className="py-3 px-3 rounded-2xl bg-ladrillo hover:bg-ladrillo-dark disabled:opacity-50 text-white font-black shadow-md transition"
+                >
+                  Ir a Factura C con este total
                 </button>
               </div>
             </div>

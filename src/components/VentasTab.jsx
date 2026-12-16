@@ -108,7 +108,7 @@ export default function VentasTab({
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleFacturarAgrupados = (movs = []) => {
+  const handleFacturarAgrupados = (movs = [], meta = null) => {
     if (!Array.isArray(movs) || movs.length === 0) return;
     const total = Math.round(
       movs.reduce((acc, m) => acc + (Number(m.importe) || 0), 0) * 100
@@ -116,18 +116,28 @@ export default function VentasTab({
     const tieneDigital = movs.some((m) =>
       /transferencia|qr|tarjeta|mp|mercado/i.test(String(m.medioCobro || ''))
     );
+    const ids =
+      Array.isArray(meta?.movimientosCajaOrigenIds) && meta.movimientosCajaOrigenIds.length > 0
+        ? meta.movimientosCajaOrigenIds
+        : movs.map((m) => m.id);
 
     setPrefillVenta({
       importe: total,
-      descripcion: 'Ventas varias - Caja diaria',
-      condicionVenta: tieneDigital ? 'Transferencia / Mercado Pago' : 'Contado',
-      medioCobro: tieneDigital ? 'Mixto (Efectivo / Digital)' : 'Efectivo',
-      items: movs.map((m) => ({
-        descripcion: m.detalle || `Venta ${m.medioCobro || 'Caja'}`,
-        cantidad: 1,
-        precioUnitario: Number(m.importe) || 0
-      })),
-      movimientosIds: movs.map((m) => m.id)
+      descripcion: meta?.descripcion || 'Ventas varias - Caja diaria',
+      condicionVenta:
+        meta?.condicionVenta || (tieneDigital ? 'Transferencia / Mercado Pago' : 'Contado'),
+      medioCobro:
+        meta?.medioCobro || (tieneDigital ? 'Mixto (Efectivo / Digital)' : 'Efectivo'),
+      items:
+        Array.isArray(meta?.items) && meta.items.length > 0
+          ? meta.items
+          : movs.map((m) => ({
+              descripcion: m.detalle || `Venta ${m.medioCobro || 'Caja'}`,
+              cantidad: 1,
+              precioUnitario: Number(m.importe) || 0
+            })),
+      movimientosIds: ids,
+      movimientosCajaOrigenIds: ids
     });
     setVista('factura');
     window.scrollTo({ top: 0, behavior: 'smooth' });

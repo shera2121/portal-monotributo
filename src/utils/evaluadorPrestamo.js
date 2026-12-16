@@ -12,6 +12,54 @@ import { guardarJsonSeguro, leerJsonSeguro } from './storage.js';
 
 export const STORAGE_PRESTAMOS_PREFIX = 'gr_prestamos_activos_';
 
+export const REFERENCIA_CFT_ARGENTINA = {
+  vigencia: 'Dic. 2026',
+  pisoBancarioPreferencial: 95, // Galicia Éminent ~59%, Macro esp. ~83%, BNA haberes ~89%
+  techoBancarioEstandar: 135, // BNA Libre Destino Monotributo ~129%, Ciudad ~132%
+  techoMercadoMedioAlto: 195, // Santander ~143%, Provincia ~159%, Macro abierto ~171%
+  techoGastosDeudas: 160 // Tope máximo tolerable si es para cubrir gastos/deudas
+};
+
+export function clasificarNivelCft(cftEfectivo = 0) {
+  const cft = Number(cftEfectivo) || 0;
+  if (cft <= REFERENCIA_CFT_ARGENTINA.pisoBancarioPreferencial) {
+    return {
+      codigo: 'PISO_BANCARIO',
+      label: 'Muy buena tasa (piso bancario)'
+    };
+  }
+  if (cft <= REFERENCIA_CFT_ARGENTINA.techoBancarioEstandar) {
+    return {
+      codigo: 'BANCARIO_ESTANDAR',
+      label: 'Tasa bancaria estándar (Argentina)'
+    };
+  }
+  if (cft <= REFERENCIA_CFT_ARGENTINA.techoMercadoMedioAlto) {
+    return {
+      codigo: 'MEDIA_ALTA',
+      label: 'Tasa media-alta (compará antes con tu banco)'
+    };
+  }
+  return {
+    codigo: 'MUY_CARA',
+    label: 'Tasa muy cara (nivel fintech / financiera)'
+  };
+}
+
+function textoComparacionBancoArgentina(cftEfectivo = 0) {
+  const cft = Number(cftEfectivo) || 0;
+  if (cft <= REFERENCIA_CFT_ARGENTINA.pisoBancarioPreferencial) {
+    return 'Está en el piso más bajo que hoy ofrecen los bancos (~60%–95% CFTEA).';
+  }
+  if (cft <= REFERENCIA_CFT_ARGENTINA.techoBancarioEstandar) {
+    return 'Está dentro del promedio bancario actual para monotributistas (~100%–135% CFTEA). Conviene si la inversión en mercadería o herramientas te genera más rendimiento que ese costo.';
+  }
+  if (cft <= REFERENCIA_CFT_ARGENTINA.techoMercadoMedioAlto) {
+    return 'Es más caro que un banco público o tradicional (~95%–135% CFTEA). Consultá primero si tu banco te ofrece una línea más baja.';
+  }
+  return 'Es un costo muy alto (típico de billeteras o financieras) frente a bancos que hoy rondan el 95%–145% CFTEA.';
+}
+
 const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 
 function leerJsonSessionSeguro(clave, fallback = null) {
@@ -138,62 +186,66 @@ export function evaluarPrestamo({
     barraSimulada = { pctGastos, pctReservaColchon, pctLibre };
   }
 
+  const nivelCftInfo = clasificarNivelCft(cftEfectivo);
+
   let semaforo = 'VERDE';
-  let tituloVeredicto = 'Sí, lo podés pagar y se ve manejable';
+  let tituloVeredicto = 'Sí, lo podés pagar y está en tasa de mercado';
   let consejoEstudio = '';
 
   const noAlcanzaConIngresos = totalCobradoMes > 0 && cuota > limiteLibre;
-  const pesoMayor50 = pesoSobreDisponiblePct !== null && pesoSobreDisponiblePct > 50;
-  const pesoEntre30y50 =
-    pesoSobreDisponiblePct !== null && pesoSobreDisponiblePct > 30 && pesoSobreDisponiblePct <= 50;
+  const pesoMayor45 = pesoSobreDisponiblePct !== null && pesoSobreDisponiblePct > 45;
+  const pesoEntre30y45 =
+    pesoSobreDisponiblePct !== null && pesoSobreDisponiblePct > 30 && pesoSobreDisponiblePct <= 45;
 
   if (
     noAlcanzaConIngresos ||
-    pesoMayor50 ||
-    cftEfectivo > 110 ||
-    (destinoNorm === 'GASTOS_DEUDAS' && cftEfectivo > 75)
+    pesoMayor45 ||
+    cftEfectivo > REFERENCIA_CFT_ARGENTINA.techoMercadoMedioAlto ||
+    (destinoNorm === 'GASTOS_DEUDAS' && cftEfectivo > REFERENCIA_CFT_ARGENTINA.techoGastosDeudas)
   ) {
     semaforo = 'ROJO';
     tituloVeredicto = 'No te conviene — Riesgo alto';
   } else if (
-    pesoEntre30y50 ||
-    (cftEfectivo > 65 && cftEfectivo <= 110) ||
+    pesoEntre30y45 ||
+    (cftEfectivo > REFERENCIA_CFT_ARGENTINA.techoBancarioEstandar &&
+      cftEfectivo <= REFERENCIA_CFT_ARGENTINA.techoMercadoMedioAlto) ||
     destinoNorm === 'GASTOS_DEUDAS'
   ) {
     semaforo = 'AMARILLO';
     tituloVeredicto = 'Evaluá con cuidado';
   } else {
     semaforo = 'VERDE';
-    tituloVeredicto = 'Sí, lo podés pagar y se ve manejable';
+    tituloVeredicto = 'Sí, lo podés pagar y está en tasa de mercado';
   }
 
   const detalleDestino =
     destinoNorm === 'INVERSION'
       ? 'invertir en el negocio'
       : 'cubrir gastos o deudas';
+  const comparacionCft = textoComparacionBancoArgentina(cftEfectivo);
 
   if (totalCobradoMes <= 0) {
-    if (semaforo === 'ROJO') {
-      consejoEstudio = `El costo financiero (CFT ${cftEstimadoAnual.toFixed(1)}% anual) es muy alto para ${detalleDestino}. Además todavía no tenés cobros cargados este mes: registrá tus ingresos para validar si podés afrontar una cuota de ${formatARS(cuota)}.`;
-    } else if (semaforo === 'AMARILLO') {
-      consejoEstudio = `Conviene revisarlo con cuidado (CFT estimado ${cftEstimadoAnual.toFixed(1)}% anual para ${detalleDestino}). Cargá tus cobros del mes en Inicio para verificar si te alcanza para pagar ${formatARS(cuota)} por mes.`;
-    } else {
-      consejoEstudio = `El costo luce razonable (CFT estimado ${cftEstimadoAnual.toFixed(1)}% anual para invertir). Registrá tus cobros del mes para confirmar que podés pagar ${formatARS(cuota)} por mes sin ajustarte.`;
-    }
+    consejoEstudio = `Todavía no tenés cobros cargados este mes: registrá tus ingresos en Inicio para validar si podés afrontar una cuota de ${formatARS(cuota)} sumada a tu Reserva y Colchón 15%. El CFT estimado es ${cftEstimadoAnual.toFixed(1)}% anual para ${detalleDestino}. ${comparacionCft}`;
   } else if (noAlcanzaConIngresos) {
-    consejoEstudio = `Hoy no te alcanza con lo que cobraste este mes: la cuota de ${formatARS(cuota)} supera tu disponible libre en ${formatARS(faltanteMensual)} después de gastos, impuestos y colchón del 15%. Conviene no tomarlo o buscar un monto menor.`;
+    consejoEstudio = `Hoy no te alcanza con lo que cobraste este mes: la cuota de ${formatARS(cuota)} supera tu disponible libre en ${formatARS(faltanteMensual)} después de gastos, Reserva y Colchón 15%. Conviene no tomarlo o buscar un monto menor. Con un CFT de ${cftEstimadoAnual.toFixed(1)}% anual: ${comparacionCft}`;
   } else if (semaforo === 'ROJO') {
-    consejoEstudio = `Aunque hoy cubrís la cuota, el riesgo es alto: ${
-      cftEfectivo > 110 || (destinoNorm === 'GASTOS_DEUDAS' && cftEfectivo > 75)
-        ? `el CFT de ${cftEstimadoAnual.toFixed(1)}% anual es muy caro para ${detalleDestino}`
-        : `la cuota consume más del 50% de tu disponible mensual`
-    }. Te quedarían ${formatARS(nuevoLimiteLibre)} libres al mes.`;
+    consejoEstudio = `Aunque hoy cubrís la cuota (sumándola a Reserva y Colchón 15% te quedarían ${formatARS(nuevoLimiteLibre)} libres al mes), el riesgo es alto: ${
+      pesoMayor45
+        ? 'la cuota consume más del 45% de tu disponible mensual'
+        : `el CFT de ${cftEstimadoAnual.toFixed(1)}% anual es muy caro para ${detalleDestino}`
+    }. ${comparacionCft}`;
   } else if (semaforo === 'AMARILLO') {
-    consejoEstudio = `Te alcanza para pagarlo (te quedarían ${formatARS(nuevoLimiteLibre)} libres al mes después de reserva y colchón 15%), pero evaluá bien el CFT de ${cftEstimadoAnual.toFixed(1)}% anual${
-      destinoNorm === 'GASTOS_DEUDAS' ? ' al ser para cubrir gastos o deudas' : ''
-    }.`;
+    if (destinoNorm === 'GASTOS_DEUDAS') {
+      consejoEstudio = `Podés pagar la cuota (sumándola a Reserva y Colchón 15% te quedarían ${formatARS(nuevoLimiteLibre)} libres al mes), pero endeudarse para gastos fijos o deudas requiere cuidado y conviene revisar tu margen${
+        pesoEntre30y45 ? ' porque la cuota toma entre el 30% y el 45% de tu disponible' : ''
+      }. Con un CFT de ${cftEstimadoAnual.toFixed(1)}% anual: ${comparacionCft}`;
+    } else {
+      consejoEstudio = `Podés pagar la cuota (sumándola a Reserva y Colchón 15% te quedarían ${formatARS(nuevoLimiteLibre)} libres al mes)${
+        pesoEntre30y45 ? ', aunque compromete entre el 30% y el 45% de tu disponible mensual' : ''
+      }. Con un CFT de ${cftEstimadoAnual.toFixed(1)}% anual: ${comparacionCft}`;
+    }
   } else {
-    consejoEstudio = `Podés pagarlo tranquilo y el costo se ve razonable (CFT ${cftEstimadoAnual.toFixed(1)}% anual para invertir). Sumando esta cuota a tu Reserva y Colchón 15%, te quedarían ${formatARS(nuevoLimiteLibre)} libres por mes.`;
+    consejoEstudio = `Podés pagarlo tranquilo: sumando esta cuota a tu Reserva y Colchón 15%, te quedarían ${formatARS(nuevoLimiteLibre)} libres por mes. Con un CFT de ${cftEstimadoAnual.toFixed(1)}% anual para invertir: ${comparacionCft}`;
   }
 
   return {
@@ -207,6 +259,8 @@ export function evaluarPrestamo({
     devolvesPorCada100,
     cftEstimadoAnual,
     cftEfectivo,
+    nivelCft: nivelCftInfo.label,
+    nivelCftCodigo: nivelCftInfo.codigo,
     alertaCftOculto,
     nuevoLimiteLibre,
     faltanteMensual,

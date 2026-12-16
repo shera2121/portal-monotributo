@@ -94,6 +94,7 @@ export function desactivarSesionDemoSessionStorage(): void {
   try {
     st.removeItem(DEMO_SESSION_STORAGE_KEY);
     st.removeItem(DEMO_DB_SESSION_KEY);
+    st.removeItem(`gr_cuaderno_ventas_v1_${DEMO_RESERVED_CREDENTIALS.cuit}`);
   } catch {
     // Ignorar
   }
@@ -136,9 +137,16 @@ function obtenerProximoVencimientoISO(): string {
   return `${y}-${m}-20`;
 }
 
-function obtenerPeriodoActualYM(): string {
+function obtenerFechaLocalHoyISO(): string {
   const hoy = new Date();
-  return `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, '0')}`;
+  const y = hoy.getFullYear();
+  const m = String(hoy.getMonth() + 1).padStart(2, '0');
+  const d = String(hoy.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function obtenerPeriodoActualYM(): string {
+  return obtenerFechaLocalHoyISO().slice(0, 7);
 }
 
 /**
@@ -146,7 +154,8 @@ function obtenerPeriodoActualYM(): string {
  * con semáforo en verde, comprobantes emitidos/recibidos, vencimientos y novedades.
  */
 export function crearDatosDemoCategoriaC() {
-  const periodoActual = obtenerPeriodoActualYM();
+  const fechaHoy = obtenerFechaLocalHoyISO();
+  const periodoActual = fechaHoy.slice(0, 7);
   const proximoVto = obtenerProximoVencimientoISO();
 
   return {
@@ -250,6 +259,70 @@ export function crearDatosDemoCategoriaC() {
       versionPrivacidad: '2.1',
       fechaAceptacion: `${periodoActual}-01T09:00:00-03:00`
     },
+
+    cuadernoCaja: [
+      {
+        id: 'CUAD-DEMO-1',
+        fecha: fechaHoy,
+        hora: '09:40',
+        importe: 38500,
+        detalle: 'Venta mostrador — repuestos y accesorios',
+        medioCobro: 'Transferencia / QR',
+        estadoFiscal: 'ANOTADO_CUADERNO',
+        facturado: false,
+        unidadId: 'U-2',
+        unidadExplotacion: 'Local / Comercio',
+        tipoUnidad: 'COMERCIO',
+        puntoVentaArca: 3,
+        fechaCobro: fechaHoy
+      },
+      {
+        id: 'CUAD-DEMO-2',
+        fecha: fechaHoy,
+        hora: '10:15',
+        importe: 14200,
+        detalle: 'Insumos varios',
+        medioCobro: 'Efectivo',
+        estadoFiscal: 'ANOTADO_CUADERNO',
+        facturado: false,
+        unidadId: 'U-2',
+        unidadExplotacion: 'Local / Comercio',
+        tipoUnidad: 'COMERCIO',
+        puntoVentaArca: 3,
+        fechaCobro: fechaHoy
+      },
+      {
+        id: 'CUAD-DEMO-3',
+        fecha: fechaHoy,
+        hora: '11:05',
+        importe: 26800,
+        detalle: 'Venta con tarjeta débito',
+        medioCobro: 'Tarjeta',
+        estadoFiscal: 'ANOTADO_CUADERNO',
+        facturado: false,
+        unidadId: 'U-2',
+        unidadExplotacion: 'Local / Comercio',
+        tipoUnidad: 'COMERCIO',
+        puntoVentaArca: 3,
+        fechaCobro: fechaHoy
+      },
+      {
+        id: 'CUAD-DEMO-4',
+        fecha: fechaHoy,
+        hora: '11:30',
+        importe: 45000,
+        detalle: 'Seña pedido mostrador (Juan Pérez)',
+        medioCobro: 'A cobrar / Fiado',
+        estadoFiscal: 'FIADO_PENDIENTE',
+        facturado: false,
+        unidadId: 'U-2',
+        unidadExplotacion: 'Local / Comercio',
+        tipoUnidad: 'COMERCIO',
+        puntoVentaArca: 3,
+        clienteNombre: 'Juan Pérez',
+        fechaCobro: ''
+      }
+    ],
 
     resumen12Meses: {
       periodoDesde: '2026-01',

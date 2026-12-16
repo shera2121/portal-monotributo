@@ -4,7 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import {
+  REFERENCIA_CFT_ARGENTINA,
   calcularCftEstimadoAnual,
+  clasificarNivelCft,
   evaluarPrestamo,
   leerPrestamosCliente,
   guardarPrestamosCliente,
@@ -24,7 +26,17 @@ test('calcularCftEstimadoAnual resuelve CFT anual con búsqueda binaria y maneja
   assert.equal(calcularCftEstimadoAnual(0, 12, 10000), 0);
 });
 
-test('evaluarPrestamo calcula devolvesPorCada100, alertaCftOculto y veredictos VERDE/AMARILLO/ROJO', () => {
+test('evaluarPrestamo usa umbrales reales Argentina Dic. 2026: VERDE <= 135%, AMARILLO 136-195%, ROJO > 195% o > 45% margen', () => {
+  assert.equal(REFERENCIA_CFT_ARGENTINA.pisoBancarioPreferencial, 95);
+  assert.equal(REFERENCIA_CFT_ARGENTINA.techoBancarioEstandar, 135);
+  assert.equal(REFERENCIA_CFT_ARGENTINA.techoMercadoMedioAlto, 195);
+  assert.equal(REFERENCIA_CFT_ARGENTINA.techoGastosDeudas, 160);
+
+  assert.equal(clasificarNivelCft(85).label, 'Muy buena tasa (piso bancario)');
+  assert.equal(clasificarNivelCft(125).label, 'Tasa bancaria estándar (Argentina)');
+  assert.equal(clasificarNivelCft(160).label, 'Tasa media-alta (compará antes con tu banco)');
+  assert.equal(clasificarNivelCft(220).label, 'Tasa muy cara (nivel fintech / financiera)');
+
   const resumenHolgado = {
     totalCobradoMes: 2000000,
     gastosMes: 200000,
@@ -32,25 +44,57 @@ test('evaluarPrestamo calcula devolvesPorCada100, alertaCftOculto y veredictos V
     limiteLibre: 1450000
   };
 
-  // VERDE: cuota chica (10% del disponible), CFT <= 65% (24 cuotas de 50k sobre 1M => CFT ~22.6%), destino INVERSION
-  const verde = evaluarPrestamo({
+  // VERDE (piso bancario): 24 cuotas de 50k sobre 1M => CFT ~22.6%
+  const verdePiso = evaluarPrestamo({
     montoRecibido: 1000000,
     cantidadCuotas: 24,
     valorCuota: 50000,
     destino: 'INVERSION',
     resumenMes: resumenHolgado
   });
-  assert.equal(verde.semaforo, 'VERDE');
-  assert.equal(verde.devolvesPorCada100, 120);
-  assert.equal(verde.totalADevolver, 1200000);
-  assert.equal(verde.costoExtra, 200000);
-  assert.equal(verde.alertaCftOculto, false);
-  assert.equal(verde.puedePagarlo, true);
-  assert.equal(verde.nuevoLimiteLibre, 1400000);
-  assert.match(verde.consejoEstudio, /Podés pagarlo tranquilo/i);
+  assert.equal(verdePiso.semaforo, 'VERDE');
+  assert.equal(verdePiso.nivelCft, 'Muy buena tasa (piso bancario)');
+  assert.equal(verdePiso.devolvesPorCada100, 120);
+  assert.equal(verdePiso.totalADevolver, 1200000);
+  assert.equal(verdePiso.costoExtra, 200000);
+  assert.equal(verdePiso.alertaCftOculto, false);
+  assert.equal(verdePiso.puedePagarlo, true);
+  assert.equal(verdePiso.nuevoLimiteLibre, 1400000);
+  assert.match(verdePiso.consejoEstudio, /Podés pagarlo tranquilo/i);
 
-  // AMARILLO: mismo préstamo razonable pero destino GASTOS_DEUDAS + alerta CFT oculto si declaran 5%
-  const amarillo = evaluarPrestamo({
+  // VERDE (rango Banco Nación ~125% CFTEA): 12 cuotas de 128.000 sobre 1.000.000 => ~125.6% CFTEA, cuota < 30% margen
+  const verdeBancoNacion = evaluarPrestamo({
+    montoRecibido: 1000000,
+    cantidadCuotas: 12,
+    valorCuota: 128000,
+    destino: 'INVERSION',
+    resumenMes: resumenHolgado
+  });
+  assert.ok(
+    verdeBancoNacion.cftEstimadoAnual >= 120 && verdeBancoNacion.cftEstimadoAnual <= 135,
+    `CFTEA esperado ~125%, obtenido ${verdeBancoNacion.cftEstimadoAnual}%`
+  );
+  assert.equal(verdeBancoNacion.semaforo, 'VERDE');
+  assert.equal(verdeBancoNacion.nivelCft, 'Tasa bancaria estándar (Argentina)');
+  assert.match(verdeBancoNacion.consejoEstudio, /promedio bancario actual/i);
+
+  // AMARILLO por tasa media-alta (~160% CFTEA): 12 cuotas de 138.000 sobre 1.000.000 => ~156% CFTEA
+  const amarilloMediaAlta = evaluarPrestamo({
+    montoRecibido: 1000000,
+    cantidadCuotas: 12,
+    valorCuota: 138000,
+    destino: 'INVERSION',
+    resumenMes: resumenHolgado
+  });
+  assert.ok(
+    amarilloMediaAlta.cftEstimadoAnual > 135 && amarilloMediaAlta.cftEstimadoAnual <= 195,
+    `CFTEA esperado 136%-195%, obtenido ${amarilloMediaAlta.cftEstimadoAnual}%`
+  );
+  assert.equal(amarilloMediaAlta.semaforo, 'AMARILLO');
+  assert.equal(amarilloMediaAlta.nivelCft, 'Tasa media-alta (compará antes con tu banco)');
+
+  // AMARILLO: mismo préstamo piso pero destino GASTOS_DEUDAS + alerta CFT oculto si declaran 5%
+  const amarilloGastos = evaluarPrestamo({
     montoRecibido: 1000000,
     cantidadCuotas: 24,
     valorCuota: 50000,
@@ -58,9 +102,9 @@ test('evaluarPrestamo calcula devolvesPorCada100, alertaCftOculto y veredictos V
     cftInformado: 5,
     resumenMes: resumenHolgado
   });
-  assert.equal(amarillo.semaforo, 'AMARILLO');
-  assert.equal(amarillo.alertaCftOculto, true);
-  assert.match(amarillo.consejoEstudio, /evaluá bien el CFT/i);
+  assert.equal(amarilloGastos.semaforo, 'AMARILLO');
+  assert.equal(amarilloGastos.alertaCftOculto, true);
+  assert.match(amarilloGastos.consejoEstudio, /endeudarse para gastos fijos o deudas requiere cuidado/i);
 
   // ROJO: cuota supera el disponible libre mensual
   const rojoPorCapacidad = evaluarPrestamo({
@@ -80,7 +124,23 @@ test('evaluarPrestamo calcula devolvesPorCada100, alertaCftOculto y veredictos V
   assert.equal(rojoPorCapacidad.faltanteMensual, 70000);
   assert.match(rojoPorCapacidad.consejoEstudio, /no te alcanza/i);
 
-  // ROJO por CFT > 110% incluso con disponible suficiente
+  // ROJO por peso > 45% del disponible libre aunque tenga tasa baja
+  const rojoPorPeso45 = evaluarPrestamo({
+    montoRecibido: 1000000,
+    cantidadCuotas: 24,
+    valorCuota: 500000,
+    destino: 'INVERSION',
+    resumenMes: {
+      totalCobradoMes: 1500000,
+      gastosMes: 300000,
+      totalReservaYColchon: 200000,
+      limiteLibre: 1000000
+    }
+  });
+  assert.equal(rojoPorPeso45.semaforo, 'ROJO');
+  assert.match(rojoPorPeso45.consejoEstudio, /45%/);
+
+  // ROJO por CFTEA > 195% (fintech/billetera cara): 6 cuotas de 25.000 sobre 100.000 (~242% CFTEA)
   const rojoPorCft = evaluarPrestamo({
     montoRecibido: 100000,
     cantidadCuotas: 6,
@@ -89,7 +149,8 @@ test('evaluarPrestamo calcula devolvesPorCada100, alertaCftOculto y veredictos V
     resumenMes: resumenHolgado
   });
   assert.equal(rojoPorCft.semaforo, 'ROJO');
-  assert.ok(rojoPorCft.cftEstimadoAnual > 110);
+  assert.ok(rojoPorCft.cftEstimadoAnual > 195);
+  assert.equal(rojoPorCft.nivelCft, 'Tasa muy cara (nivel fintech / financiera)');
 
   // Sin ingresos cargados en el mes: puedePagarlo es null y pide cargar ingresos
   const sinIngresos = evaluarPrestamo({
@@ -100,7 +161,7 @@ test('evaluarPrestamo calcula devolvesPorCada100, alertaCftOculto y veredictos V
     resumenMes: { totalCobradoMes: 0, limiteLibre: 0 }
   });
   assert.equal(sinIngresos.puedePagarlo, null);
-  assert.match(sinIngresos.consejoEstudio, /Registrá tus cobros del mes/i);
+  assert.match(sinIngresos.consejoEstudio, /registrá tus ingresos en Inicio/i);
 });
 
 test('gestión de préstamos: crear, registrar pago mensual, evitar duplicado, deshacer y finalizar', () => {
@@ -197,4 +258,6 @@ test('EvaluadorPrestamoModal posee las 2 solapas, alta de ingreso y pago/deshace
   assert.match(modalSrc, /Pagar cuota de este mes/);
   assert.match(modalSrc, /Deshacer/);
   assert.match(modalSrc, /Préstamos finalizados/);
+  assert.match(modalSrc, /Referencia bancos Argentina \(Dic\. 2026\)/);
+  assert.match(modalSrc, /evaluacion\.nivelCft/);
 });
