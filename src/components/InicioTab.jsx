@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -48,6 +48,9 @@ export default function InicioTab({
   onMarcarGastoFijoPagado,
   onDeshacerPagoGastoFijo,
   onPagarGastoFijoConBoleta,
+  modalExterno = null,
+  onConsumirModalExterno,
+  onModalAbiertoChange,
   onIrAVentas,
   onIrAGastos,
   onIrASubirExtracto,
@@ -60,6 +63,22 @@ export default function InicioTab({
   const [modalPrestamosAbierto, setModalPrestamosAbierto] = useState(false);
   const [solapaPrestamosInicial, setSolapaPrestamosInicial] = useState('evaluar');
   const [modalGastosFijosAbierto, setModalGastosFijosAbierto] = useState(false);
+
+  useEffect(() => {
+    if (!modalExterno?.nonce) return;
+    if (modalExterno.tipo === 'gastosFijos') {
+      setModalGastosFijosAbierto(true);
+    } else if (modalExterno.tipo === 'prestamos') {
+      setSolapaPrestamosInicial(modalExterno.solapa || 'evaluar');
+      setModalPrestamosAbierto(true);
+    }
+    onConsumirModalExterno?.();
+  }, [modalExterno?.nonce]);
+
+  useEffect(() => {
+    onModalAbiertoChange?.(modalPrestamosAbierto || modalGastosFijosAbierto);
+    return () => onModalAbiertoChange?.(false);
+  }, [modalPrestamosAbierto, modalGastosFijosAbierto, onModalAbiertoChange]);
   const planActivo = planInfo || cliente?.planInfo || null;
   const tieneIaGastos = Boolean(esSesionDemo) || planActivo?.features?.lecturaIaGastos !== false;
   const porcentajeConsumido = Math.max(

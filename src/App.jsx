@@ -82,12 +82,14 @@ import {
   leerGastosFijosCliente,
   marcarGastoFijoPagadoMes
 } from './utils/gastosFijos.js';
+import { calcularResumenFinancieroInicio } from './utils/resumenFinancieroInicio.js';
 import {
   eliminarStorageSeguro,
   guardarJsonSeguro,
   leerJsonSeguro
 } from './utils/storage.js';
 import BottomNav from './components/BottomNav.jsx';
+import AsistenteGRWidget from './components/AsistenteGRWidget.jsx';
 import AdminPanel from './components/AdminPanel.jsx';
 import ConsentimientoGate from './components/ConsentimientoGate.jsx';
 import ErrorBoundary from './components/ErrorBoundary.jsx';
@@ -249,6 +251,8 @@ function ClientPortalApp() {
   const [gastosFijos, setGastosFijos] = useState([]);
   const [gastoFijoPrecargado, setGastoFijoPrecargado] = useState(null);
   const [clasificacionGastoInicial, setClasificacionGastoInicial] = useState(null);
+  const [modalInicioExterno, setModalInicioExterno] = useState(null);
+  const [modalHijoAbierto, setModalHijoAbierto] = useState(false);
   const alertaRadarEnviadaRef = useRef('');
   const [cantidadPendientes, setCantidadPendientes] = useState(0);
   const [totalACobrarBackend, setTotalACobrarBackend] = useState(null);
@@ -882,6 +886,35 @@ function ClientPortalApp() {
     () => calcularTableroDia(movimientosCuaderno),
     [movimientosCuaderno]
   );
+
+  const resumenFinancieroActual = useMemo(() => {
+    if (!clienteActual) return null;
+    return calcularResumenFinancieroInicio({
+      cliente: clienteActual,
+      ventas: portalData?.ventas || [],
+      comprasGastos: portalData?.comprasGastos || [],
+      movimientosCuaderno,
+      prestamosActivos,
+      gastosFijos,
+      pendientesACobrarBackend: totalACobrarBackend,
+      hasComercio: unidades.some((u) => u.tipo === 'COMERCIO')
+    });
+  }, [
+    clienteActual,
+    portalData?.ventas,
+    portalData?.comprasGastos,
+    movimientosCuaderno,
+    prestamosActivos,
+    gastosFijos,
+    totalACobrarBackend,
+    unidades
+  ]);
+
+  useEffect(() => {
+    if (tabActiva !== 'inicio') {
+      setModalHijoAbierto(false);
+    }
+  }, [tabActiva]);
 
   const alertasNoLeidas = useMemo(
     () => (portalData?.alertasArca || []).filter((a) => !a.leida).length,
@@ -2046,6 +2079,9 @@ function ClientPortalApp() {
                 onMarcarGastoFijoPagado={handleMarcarGastoFijoPagado}
                 onDeshacerPagoGastoFijo={handleDeshacerPagoGastoFijo}
                 onPagarGastoFijoConBoleta={handleIniciarPagoGastoFijoConBoleta}
+                modalExterno={modalInicioExterno}
+                onConsumirModalExterno={() => setModalInicioExterno(null)}
+                onModalAbiertoChange={setModalHijoAbierto}
                 onToast={mostrarToast}
                 onIrAVentas={() => {
                   setVentasSubTabExterna('');
@@ -2283,6 +2319,69 @@ function ClientPortalApp() {
               tableroDiaGlobal.fiadosPendientesCount +
               cantidadPendientes
             }
+          />
+
+          {/* ASISTENTE CONTABLE Y DE AYUDA FLOTANTE ("ASISTENTE GR") */}
+          <AsistenteGRWidget
+            activeTab={tabActiva}
+            subTab={
+              tabActiva === 'ventas'
+                ? ventasSubTabExterna
+                : tabActiva === 'gastos'
+                  ? gastosSubTabExterna
+                  : tabActiva === 'monotributo'
+                    ? monotributoSubTabExterna
+                    : ''
+            }
+            cliente={clienteActual}
+            resumenFinanciero={resumenFinancieroActual}
+            calculos={calculosReales}
+            whatsappEstudio={
+              clienteActual?.whatsappEstudio ||
+              clienteActual?.telefonoEstudio ||
+              ESTUDIO_INFO.whatsappContacto ||
+              '5493874071920'
+            }
+            ocultarBoton={
+              modalLegalPerfil ||
+              modalEstudio ||
+              upgradeModal.abierto ||
+              modalPrivacidad ||
+              modalHijoAbierto ||
+              Boolean(accionGlobalMsg) ||
+              activandoBiometria
+            }
+            onNavigateTab={(tabDestino, subTabDestino = '') => {
+              const destino = tabDestino || 'inicio';
+              if (destino === 'ventas') {
+                setVentasSubTabExterna(subTabDestino);
+                setVentasSubTabNonce((n) => n + 1);
+              } else if (destino === 'gastos') {
+                setClasificacionGastoInicial(null);
+                setGastosSubTabExterna(subTabDestino || 'cargar');
+                setGastosSubTabNonce((n) => n + 1);
+              } else if (destino === 'monotributo') {
+                setMonotributoSubTabExterna(subTabDestino || 'cuanto');
+                setMonotributoSubTabNonce((n) => n + 1);
+              }
+              setTabActiva(destino);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onAbrirExtracto={handleIrASubirExtracto}
+            onAbrirGastosFijos={() => {
+              setTabActiva('inicio');
+              setModalInicioExterno({ tipo: 'gastosFijos', nonce: Date.now() });
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onAbrirPrestamos={(solapa) => {
+              setTabActiva('inicio');
+              setModalInicioExterno({
+                tipo: 'prestamos',
+                solapa: solapa || (prestamosActivos.length > 0 ? 'mis' : 'evaluar'),
+                nonce: Date.now()
+              });
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
           />
         </div>
       )}
