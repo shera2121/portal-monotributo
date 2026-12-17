@@ -1496,9 +1496,16 @@ function ClientPortalApp() {
           setGastosSubTabNonce((n) => n + 1);
           setTabActiva('gastos');
         }
-      } else if (res?.resumenConciliacion) {
+      } else if (res?.resumenConciliacion || res?.esResumenBancario) {
+        const cantMovs = Number(
+          res?.cantidadMovimientos ?? res?.resumenConciliacion?.movimientosProcesados ?? 0
+        );
+        const msgBase =
+          res?.fastUpload && res?.esResumenBancario && cantMovs > 0
+            ? `⚡ Resumen bancario procesado (${cantMovs} ${cantMovs === 1 ? 'movimiento' : 'movimientos'})`
+            : res?.mensaje || 'Extracto procesado y conciliado con éxito.';
         mostrarToast(
-          `${res.mensaje || 'Extracto procesado y conciliado con éxito.'}${sufijoRetPerc}${sufijoViaRegistro}`,
+          `${msgBase}${sufijoRetPerc}${sufijoViaRegistro}`,
           'exito',
           null,
           7500
