@@ -676,6 +676,30 @@ export function normalizarRespuestaPortal(data, cuitBuscado = '', pinBuscado = '
         data.ARCA_MODO ??
         'COLA_ESTUDIO',
       planInfo: data.cliente.planInfo ?? data.planInfo ?? null,
+      planConfig:
+        data.cliente.planConfig ??
+        data.planConfig ??
+        data.cliente.planInfo?.planConfig ??
+        data.planInfo?.planConfig ??
+        null,
+      planesComparativa:
+        data.cliente.planesComparativa ??
+        data.planesComparativa ??
+        data.cliente.planInfo?.planesComparativa ??
+        data.planInfo?.planesComparativa ??
+        null,
+      honorarioOrigen:
+        data.cliente.honorarioOrigen ??
+        data.honorarioOrigen ??
+        data.cliente.planInfo?.honorarioOrigen ??
+        data.planInfo?.honorarioOrigen ??
+        'PLAN_MONO',
+      honorarioDescripcion:
+        data.cliente.honorarioDescripcion ??
+        data.honorarioDescripcion ??
+        data.cliente.planInfo?.honorarioDescripcion ??
+        data.planInfo?.honorarioDescripcion ??
+        '',
       plan:
         data.cliente.plan ??
         data.cliente.Plan ??

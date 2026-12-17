@@ -43,6 +43,12 @@ import {
 import { normalizarClasificacionGastoFijo } from '../utils/gastosFijos.js';
 import { consumirArchivoCompartido } from '../utils/shareTargetStore.js';
 import { parsearDictadoComprobante } from '../utils/voiceParser.js';
+import {
+  findMinPlanForFeature,
+  isFeatureEnabled,
+  resolvePlanConfig,
+  resolvePlanesComparativa
+} from '../utils/planFeatures.js';
 import LoadingOverlay from './LoadingOverlay.jsx';
 import VoiceInputButton from './VoiceInputButton.jsx';
 
@@ -73,12 +79,28 @@ export default function CargarComprobanteTab({
 }) {
   const listaComprasSegura = Array.isArray(comprasGastos) ? comprasGastos : [];
   const planActivo = planInfo || cliente?.planInfo || null;
-  const permiteLecturaIa = Boolean(modoDemo) || planActivo?.features?.lecturaIaGastos !== false;
-  const permiteDictadoVoz = Boolean(modoDemo) || planActivo?.features?.dictadoVoz !== false;
-  const limiteGastosMes = planActivo?.limites?.maxGastosMes ?? null;
+  const planCfg = resolvePlanConfig({ ...(planActivo || {}), planInfo: planActivo, cliente });
+  const planesComparativa = resolvePlanesComparativa({ cliente, planInfo: planActivo });
+  const permiteLecturaIa = isFeatureEnabled(planCfg, 'habilitaLecturaIaGastos', {
+    esSesionDemo: modoDemo
+  });
+  const permiteDictadoVoz = isFeatureEnabled(planCfg, 'habilitaDictadoVoz', {
+    esSesionDemo: modoDemo
+  });
+  const permiteSubidaExtractos = isFeatureEnabled(planCfg, 'habilitaSubidaExtractos', {
+    esSesionDemo: modoDemo
+  });
+  const minPlanIa = findMinPlanForFeature(planesComparativa, 'habilitaLecturaIaGastos');
+  const minPlanVoz = findMinPlanForFeature(planesComparativa, 'habilitaDictadoVoz');
+  const minPlanExtractos = findMinPlanForFeature(planesComparativa, 'habilitaSubidaExtractos');
+  const limiteGastosMes = planCfg.maxGastosMes ?? null;
   const gastosMesActual = Number(planActivo?.usoActual?.gastosMes ?? 0);
   const limiteGastosAlcanzado =
     !modoDemo && limiteGastosMes !== null && gastosMesActual >= Number(limiteGastosMes);
+  const limiteExtractosMes = planCfg.maxExtractosMes ?? null;
+  const extractosMesActual = Number(planActivo?.usoActual?.extractosMes ?? 0);
+  const limiteExtractosAlcanzado =
+    !modoDemo && limiteExtractosMes !== null && extractosMesActual >= Number(limiteExtractosMes);
 
   // 1. Refs
   const inputCamaraRef = useRef(null);
@@ -443,7 +465,7 @@ export default function CargarComprobanteTab({
     async (archivoObj, { respetarEditados = true } = {}) => {
       if (!permiteLecturaIa) {
         setAvisoIA(
-          'Carga manual activa: la lectura automática con IA está disponible desde Plan Plus. Completá los datos y tocá Enviar.'
+          `Carga manual activa: la lectura automática con IA está ${minPlanIa.label.toLowerCase()}. Completá los datos y tocá Enviar.`
         );
         return;
       }
@@ -879,6 +901,22 @@ export default function CargarComprobanteTab({
     e.preventDefault();
     setErrorForm('');
 
+    if (esModoConciliacion && !permiteSubidaExtractos) {
+      onAbrirUpgradePlan?.({
+        motivo: `La subida de extractos Banco / MP está ${minPlanExtractos.label.toLowerCase()}.`,
+        recursoBloqueado: 'Subida de extractos Banco / MP'
+      });
+      return;
+    }
+
+    if (esModoConciliacion && limiteExtractosAlcanzado) {
+      onAbrirUpgradePlan?.({
+        motivo: `Alcanzaste el límite mensual de ${limiteExtractosMes} extractos Banco / MP de tu ${planCfg.nombreVisible || 'plan actual'}.`,
+        recursoBloqueado: 'Límite mensual de extractos'
+      });
+      return;
+    }
+
     if (limiteGastosAlcanzado && !esModoConciliacion) {
       onAbrirUpgradePlan?.({
         motivo: `Alcanzaste el límite mensual de ${limiteGastosMes} gastos de tu ${planActivo?.nombre || 'Plan Básico'}.`,
@@ -1083,8 +1121,7 @@ export default function CargarComprobanteTab({
             type="button"
             onClick={() =>
               onAbrirUpgradePlan?.({
-                motivo:
-                  'La lectura automática con IA y el dictado por voz están incluidos en Plan Plus y Plan Elite. Igual podés cargar el archivo y completar los datos a mano.',
+                motivo: `La lectura automática con IA (${minPlanIa.label.toLowerCase()}) y el dictado por voz (${minPlanVoz.label.toLowerCase()}) amplían la automatización de cargas. Igual podés cargar el archivo y completar los datos a mano.`,
                 recursoBloqueado: 'Lectura automática con IA y Voz'
               })
             }
@@ -1094,10 +1131,10 @@ export default function CargarComprobanteTab({
               <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
               <span className="leading-snug">
                 {!permiteLecturaIa && !permiteDictadoVoz
-                  ? 'Lectura automática con IA y dictado por voz disponibles en Plan Plus. '
+                  ? `Lectura automática con IA (${minPlanIa.label}) y dictado por voz (${minPlanVoz.label}). `
                   : !permiteLecturaIa
-                    ? 'Lectura automática con IA disponible en Plan Plus. '
-                    : 'Dictado por voz disponible en Plan Plus. '}
+                    ? `Lectura automática con IA: ${minPlanIa.label}. `
+                    : `Dictado por voz: ${minPlanVoz.label}. `}
                 <strong className="text-petroleo">Igual podés cargar el archivo ahora.</strong>
               </span>
             </span>

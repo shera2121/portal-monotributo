@@ -3,6 +3,11 @@ import {
   formatFechaAR,
   parseMontoSeguro
 } from './fiscalCalculations.js';
+import {
+  FEATURE_LABELS_ES,
+  resolvePlanConfig,
+  resolvePlanesComparativa
+} from './planFeatures.js';
 
 const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 
@@ -60,23 +65,38 @@ export function construirContextoAsistenteApp({
           ? 'Comercio'
           : 'Servicios';
 
-  // Plan y cupos del mes
-  const nombrePlan = String(planSrc?.nombre || 'Plan Básico').trim();
-  const codigoPlan = String(planSrc?.codigo || 'BASICO').trim().toUpperCase();
+  // Plan y cupos del mes (enriquecido dinámicamente desde Config_Planes_Monotributo)
+  const planCfg = resolvePlanConfig({ ...(planSrc || {}), planInfo: planSrc, cliente });
+  const planesComparativa = resolvePlanesComparativa({ cliente, planInfo: planSrc });
+  const nombrePlan = String(planCfg.nombreVisible || planSrc?.nombre || 'Plan Básico').trim();
+  const codigoPlan = String(planCfg.codigoPlan || planSrc?.codigo || 'BASICO').trim().toUpperCase();
   const maxFacturasMes =
-    planSrc?.limites?.maxFacturasMes !== undefined && planSrc?.limites?.maxFacturasMes !== null
-      ? Number(planSrc.limites.maxFacturasMes)
+    planCfg.maxFacturasMes !== undefined && planCfg.maxFacturasMes !== null
+      ? Number(planCfg.maxFacturasMes)
       : null;
   const maxGastosMes =
-    planSrc?.limites?.maxGastosMes !== undefined && planSrc?.limites?.maxGastosMes !== null
-      ? Number(planSrc.limites.maxGastosMes)
+    planCfg.maxGastosMes !== undefined && planCfg.maxGastosMes !== null
+      ? Number(planCfg.maxGastosMes)
       : null;
+  const maxExtractosMes =
+    planCfg.maxExtractosMes !== undefined && planCfg.maxExtractosMes !== null
+      ? Number(planCfg.maxExtractosMes)
+      : null;
+  const maxUnidadesExplotacion = Math.max(1, Number(planCfg.maxUnidadesExplotacion || 1));
+  const unidadesActuales = Math.max(1, listaUnidades.length || 1);
   const facturasUsadas = Math.max(0, Number(planSrc?.usoActual?.facturasMes ?? 0));
   const gastosUsados = Math.max(0, Number(planSrc?.usoActual?.gastosMes ?? 0));
+  const extractosUsados = Math.max(0, Number(planSrc?.usoActual?.extractosMes ?? 0));
   const facturasRestantes =
     maxFacturasMes !== null ? Math.max(0, maxFacturasMes - facturasUsadas) : null;
   const gastosRestantes =
     maxGastosMes !== null ? Math.max(0, maxGastosMes - gastosUsados) : null;
+  const serviciosHabilitados = [];
+  const serviciosNoIncluidos = [];
+  for (const [k, label] of Object.entries(FEATURE_LABELS_ES)) {
+    if (planCfg[k]) serviciosHabilitados.push(label);
+    else serviciosNoIncluidos.push(label);
+  }
 
   // Honorarios del estudio
   const honImporte = r2(
@@ -181,6 +201,11 @@ export function construirContextoAsistenteApp({
     plan: {
       nombre: nombrePlan,
       codigo: codigoPlan,
+      honorarioMensual: Number(planCfg.honorarioMensualArs || honImporte || 0),
+      honorarioOrigen: String(cliente?.honorarioOrigen || planSrc?.honorarioOrigen || 'PLAN_MONO'),
+      honorarioDescripcion: String(planCfg.honorarioDescripcion || ''),
+      maxUnidadesExplotacion,
+      unidadesActuales,
       facturasUsadas,
       maxFacturasMes,
       facturasRestantes,
@@ -190,8 +215,29 @@ export function construirContextoAsistenteApp({
       maxGastosMes,
       gastosRestantes,
       cupoGastosTexto:
-        maxGastosMes !== null ? `${gastosUsados}/${maxGastosMes}` : `${gastosUsados} (Ilimitado)`
+        maxGastosMes !== null ? `${gastosUsados}/${maxGastosMes}` : `${gastosUsados} (Ilimitado)`,
+      extractosUsados,
+      maxExtractosMes,
+      prioridadConsulta: planCfg.prioridadConsulta,
+      etiquetaPrioridad: planCfg.etiquetaPrioridad,
+      slaHorasHabiles: planCfg.slaHorasHabiles,
+      canalesConsulta: planCfg.canalesConsulta,
+      notaServiciosExtra: planCfg.notaServiciosExtra || '',
+      serviciosHabilitados,
+      serviciosNoIncluidos
     },
+    planesComparativa: planesComparativa.map((p) => ({
+      codigoPlan: p.codigoPlan,
+      nombreVisible: p.nombreVisible,
+      honorarioMensualArs: p.honorarioMensualArs,
+      maxUnidadesExplotacion: p.maxUnidadesExplotacion,
+      maxFacturasMes: p.maxFacturasMes,
+      maxGastosMes: p.maxGastosMes,
+      maxExtractosMes: p.maxExtractosMes,
+      etiquetaPrioridad: p.etiquetaPrioridad,
+      slaHorasHabiles: p.slaHorasHabiles,
+      canalesConsulta: p.canalesConsulta
+    })),
     honorarios: {
       importeMensual: honImporte,
       importeFormateado: honImporte > 0 ? formatARS(honImporte) : 'A confirmar',

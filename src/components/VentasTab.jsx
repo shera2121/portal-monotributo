@@ -8,6 +8,12 @@ import {
   Wallet
 } from 'lucide-react';
 import { mapearMedioCobroACondicionVenta } from '../utils/cuadernoVentas.js';
+import {
+  findMinPlanForFeature,
+  isFeatureEnabled,
+  resolvePlanConfig,
+  resolvePlanesComparativa
+} from '../utils/planFeatures.js';
 import CajaRapidaPanel from './CajaRapidaPanel.jsx';
 import ClientesTab from './ClientesTab.jsx';
 import FacturarTab from './FacturarTab.jsx';
@@ -53,6 +59,12 @@ export default function VentasTab({
   const [clientePreseleccionado, setClientePreseleccionado] = useState(null);
 
   const esComercio = unidadActiva?.tipo === 'COMERCIO';
+  const planCfg = resolvePlanConfig({ ...(planInfo || {}), planInfo, cliente });
+  const planesComparativa = resolvePlanesComparativa({ cliente, planInfo });
+  const permiteCuadernoCaja = isFeatureEnabled(planCfg, 'habilitaCuadernoCaja');
+  const permitePresupuestos = isFeatureEnabled(planCfg, 'habilitaPresupuestosPdf');
+  const minPlanCaja = findMinPlanForFeature(planesComparativa, 'habilitaCuadernoCaja');
+  const minPlanPresupuestos = findMinPlanForFeature(planesComparativa, 'habilitaPresupuestosPdf');
 
   // Sincronizar vista predeterminada al cambiar unidad activa (COMERCIO -> Caja Rápida, SERVICIOS -> Factura C)
   useEffect(() => {
@@ -84,8 +96,9 @@ export default function VentasTab({
     }
   }, [subTabExterna, subTabNonce, esComercio, unidades, onSeleccionarUnidad]);
 
-  // Seguridad de vista: Caja Rápida es exclusiva de unidades COMERCIO
-  const vistaEfectiva = vista === 'caja' && !esComercio ? 'factura' : vista;
+  // Seguridad de vista: Caja Rápida requiere unidad COMERCIO y módulo habilitado
+  const vistaEfectiva =
+    vista === 'caja' && (!esComercio || !permiteCuadernoCaja) ? 'factura' : vista;
 
   const handleFacturarMovimientoIndividual = (mov) => {
     if (!mov) return;
@@ -169,9 +182,16 @@ export default function VentasTab({
               key={id}
               type="button"
               onClick={() => {
-                if (id === 'presupuesto' && planInfo?.features?.presupuestosMarca === false) {
+                if (id === 'caja' && !permiteCuadernoCaja) {
                   onAbrirUpgradePlan?.({
-                    motivo: 'Los presupuestos personalizados con tu marca y logo están incluidos en Plan Elite.',
+                    motivo: `El Cuaderno de Caja Rápida está ${minPlanCaja.label.toLowerCase()}.`,
+                    recursoBloqueado: 'Cuaderno de Caja Rápida'
+                  });
+                  return;
+                }
+                if (id === 'presupuesto' && !permitePresupuestos) {
+                  onAbrirUpgradePlan?.({
+                    motivo: `Los presupuestos personalizados con tu marca y logo están ${minPlanPresupuestos.label.toLowerCase()}.`,
                     recursoBloqueado: 'Presupuestos con marca'
                   });
                   return;
@@ -195,6 +215,7 @@ export default function VentasTab({
         <CajaRapidaPanel
           key={`caja-${unidadActiva?.id || 'default'}-${cajaSubTab}-${subTabNonce}`}
           cliente={cliente}
+          planInfo={planInfo}
           unidadActiva={unidadActiva}
           movimientos={movimientosCuaderno}
           subTabInicial={cajaSubTab}
@@ -207,6 +228,7 @@ export default function VentasTab({
           onFacturarAgrupados={handleFacturarAgrupados}
           onCerrarCajaDiaria={onCerrarCajaDiaria}
           onNotificarAlertaEstudio={onNotificarAlertaEstudio}
+          onAbrirUpgradePlan={onAbrirUpgradePlan}
           onToast={onToast}
         />
       )}

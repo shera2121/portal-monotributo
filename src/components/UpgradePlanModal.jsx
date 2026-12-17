@@ -1,28 +1,50 @@
 import React, { useEffect } from 'react';
-import { Check, Crown, Lock, MessageCircle, Sparkles, X } from 'lucide-react';
+import { Check, Crown, Lock, Sparkles, X } from 'lucide-react';
 import { ESTUDIO_INFO } from '../config.js';
 import { cleanCUIT, formatCUIT } from '../utils/fiscalCalculations.js';
+import {
+  formatARSPlan,
+  normalizePlanCode,
+  resolvePlanConfig,
+  resolvePlanesComparativa
+} from '../utils/planFeatures.js';
 
-const COMPARATIVA_PLANES = [
-  {
-    codigo: 'BASICO',
-    nombre: 'Plan Básico',
-    resumen: '10 facturas / 15 gastos por mes · 10 clientes en agenda',
-    destacados: ['Carga manual de comprobantes', 'Control mensual de Monotributo']
-  },
-  {
-    codigo: 'PLUS',
-    nombre: 'Plan Plus',
-    resumen: '40 facturas / 60 gastos por mes · 50 clientes en agenda',
-    destacados: ['Lectura automática con IA', 'Dictado por voz + Simulador + Reclamos WhatsApp']
-  },
-  {
-    codigo: 'ELITE',
-    nombre: 'Plan Elite',
-    resumen: 'Facturas, gastos y agenda ilimitados',
-    destacados: ['Todo lo de Plus', 'Presupuestos personalizados con tu marca y logo']
+function formatearCupo(val, singular, plural) {
+  if (val === null || val === undefined || Number(val) <= 0) {
+    return `${plural} ilimitados`;
   }
-];
+  return `Hasta ${val} ${Number(val) === 1 ? singular : plural}`;
+}
+
+function buildPlanBulletsDynamic(plan) {
+  const bullets = [];
+  const uMax = Math.max(1, Number(plan.maxUnidadesExplotacion || 1));
+  bullets.push(
+    uMax === 1
+      ? 'Hasta 1 unidad de explotación'
+      : `Hasta ${uMax} unidades de explotación`
+  );
+  bullets.push(
+    `${formatearCupo(plan.maxFacturasMes, 'factura ARCA', 'facturas ARCA')}/mes · ${formatearCupo(plan.maxGastosMes, 'gasto', 'gastos')}/mes`
+  );
+  bullets.push(`${formatearCupo(plan.maxExtractosMes, 'extracto Banco/MP', 'extractos Banco/MP')}/mes`);
+
+  const modulos = [];
+  if (plan.habilitaLecturaIaGastos) modulos.push('Lectura IA');
+  if (plan.habilitaDictadoVoz) modulos.push('Dictado voz');
+  if (plan.habilitaSimuladorFacturacion) modulos.push('Simulador');
+  if (plan.habilitaCuadernoCaja) modulos.push('Cuaderno Caja');
+  if (plan.habilitaPresupuestosPdf) modulos.push('Presupuestos PDF');
+  if (plan.habilitaEvaluadorPrestamos) modulos.push('Evaluador CFT');
+  if (modulos.length > 0) {
+    bullets.push(`Incluye: ${modulos.join(', ')}`);
+  }
+
+  const prioridadTxt = plan.etiquetaPrioridad || plan.prioridadConsulta || 'Estándar';
+  const canalesTxt = plan.canalesConsulta ? ` (${plan.canalesConsulta})` : '';
+  bullets.push(`Atención: ${prioridadTxt}${canalesTxt}`);
+  return bullets;
+}
 
 export default function UpgradePlanModal({
   abierto = false,
@@ -43,15 +65,17 @@ export default function UpgradePlanModal({
 
   if (!abierto) return null;
 
-  const codigoActual = String(planActual?.codigo || cliente?.planInfo?.codigo || 'BASICO').toUpperCase();
-  const nombrePlanActual = planActual?.nombre || cliente?.planInfo?.nombre || 'Plan Básico';
+  const planCfgActual = resolvePlanConfig(planActual || cliente);
+  const codigoActual = normalizePlanCode(planActual?.codigo || planCfgActual.codigoPlan, 'BASICO');
+  const nombrePlanActual = planActual?.nombre || planCfgActual.nombreVisible || 'Plan Básico';
+  const planesComparativa = resolvePlanesComparativa({ cliente, planInfo: planActual });
   const nombreCliente = String(cliente?.Cliente || cliente?.nombre || 'Cliente').trim();
   const cuitLimpio = cleanCUIT(cliente?.CUIT || '');
   const cuitFmt = cuitLimpio.length === 11 ? formatCUIT(cuitLimpio) : cuitLimpio || 'S/D';
 
   const textoWhatsapp = [
     `Hola ${ESTUDIO_INFO.nombreCorto}! Soy ${nombreCliente} (CUIT ${cuitFmt}).`,
-    `Actualmente tengo ${nombrePlanActual} y quiero solicitar una mejora de plan en la App.`,
+    `Actualmente tengo ${nombrePlanActual} y quiero solicitar un cambio de plan en la App.`,
     recursoBloqueado ? `Motivo: ${recursoBloqueado}.` : motivo ? `Motivo: ${motivo}.` : ''
   ]
     .filter(Boolean)
@@ -78,7 +102,7 @@ export default function UpgradePlanModal({
             </div>
             <div className="min-w-0">
               <h4 className="font-extrabold text-sm leading-tight truncate">
-                Mejorá tu plan en {ESTUDIO_INFO.nombreCorto}
+                Planes Monotributo · {ESTUDIO_INFO.nombreCorto}
               </h4>
               <p className="text-[11px] text-white/80">Plan actual: {nombrePlanActual}</p>
             </div>
@@ -94,52 +118,75 @@ export default function UpgradePlanModal({
         </div>
 
         <div className="p-5 space-y-4 overflow-y-auto text-xs">
-          <div className="rounded-2xl bg-amber-50 border border-amber-200 p-3.5 flex items-start gap-2.5 text-amber-950">
-            <Lock className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-            <div className="space-y-0.5">
-              <p className="font-extrabold text-xs">Función o cupo mensual alcanzado</p>
-              <p className="text-[11px] leading-relaxed">
-                {motivo ||
-                  'Esta funcionalidad o límite mensual corresponde a un plan superior. Solicitá el cambio al estudio y se activa al instante.'}
-              </p>
+          {motivo && (
+            <div className="rounded-2xl bg-amber-50 border border-amber-200 p-3.5 flex items-start gap-2.5 text-amber-950">
+              <Lock className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+              <div className="space-y-0.5">
+                <p className="font-extrabold text-xs">Funcionalidad o cupo mensual del plan</p>
+                <p className="text-[11px] leading-relaxed">{motivo}</p>
+              </div>
             </div>
-          </div>
+          )}
 
-          <div className="space-y-2">
+          <div className="space-y-2.5">
             <p className="text-[11px] font-extrabold uppercase tracking-wide text-slate-500 flex items-center gap-1.5">
               <Sparkles className="w-3.5 h-3.5 text-ladrillo" />
-              Comparativa de planes
+              Comparativa vigente de planes Monotributo
             </p>
-            {COMPARATIVA_PLANES.map((plan) => {
-              const esActual = plan.codigo === codigoActual;
+            {planesComparativa.map((plan) => {
+              const esActual = plan.codigoPlan === codigoActual;
+              const bullets =
+                Array.isArray(plan.bullets) && plan.bullets.length > 0
+                  ? plan.bullets
+                  : buildPlanBulletsDynamic(plan);
               return (
                 <div
-                  key={plan.codigo}
-                  className={`rounded-2xl border p-3 space-y-1.5 ${
+                  key={plan.codigoPlan}
+                  className={`rounded-2xl border p-3.5 space-y-1.5 ${
                     esActual
                       ? 'bg-petroleo-50/70 border-petroleo/40'
-                      : plan.codigo === 'ELITE'
+                      : plan.codigoPlan === 'ELITE'
                         ? 'bg-hueso/40 border-hueso-border'
                         : 'bg-slate-50 border-slate-200'
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-black text-petroleo text-xs">{plan.nombre}</span>
-                    {esActual && (
-                      <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-petroleo text-white">
-                        Tu plan actual
-                      </span>
-                    )}
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="font-black text-petroleo text-xs">{plan.nombreVisible}</span>
+                      {plan.badgeDestacado && (
+                        <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-ladrillo/15 text-ladrillo border border-ladrillo/30">
+                          {plan.badgeDestacado}
+                        </span>
+                      )}
+                      {esActual && (
+                        <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-petroleo text-white">
+                          Tu plan actual
+                        </span>
+                      )}
+                    </div>
+                    <strong className="text-xs font-black text-petroleo tabular-nums">
+                      {formatARSPlan(plan.honorarioMensualArs)}
+                    </strong>
                   </div>
-                  <p className="text-[11px] font-semibold text-slate-700">{plan.resumen}</p>
-                  <ul className="space-y-0.5">
-                    {plan.destacados.map((item) => (
+
+                  {plan.descripcionCorta && (
+                    <p className="text-[11px] font-semibold text-slate-700">{plan.descripcionCorta}</p>
+                  )}
+
+                  <ul className="space-y-0.5 pt-0.5">
+                    {bullets.map((item) => (
                       <li key={item} className="text-[11px] text-slate-600 flex items-center gap-1.5">
                         <Check className="w-3 h-3 text-emerald-600 shrink-0" />
                         <span>{item}</span>
                       </li>
                     ))}
                   </ul>
+
+                  {plan.notaServiciosExtra && (
+                    <p className="text-[10px] font-semibold text-petroleo/90 bg-white/80 rounded-xl px-2.5 py-1.5 border border-slate-200/70">
+                      {plan.notaServiciosExtra}
+                    </p>
+                  )}
                 </div>
               );
             })}

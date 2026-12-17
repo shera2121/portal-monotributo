@@ -1,5 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  findMinPlanForFeature,
+  isFeatureEnabled,
+  resolvePlanConfig,
+  resolvePlanesComparativa
+} from '../utils/planFeatures.js';
+import {
   AlertTriangle,
   ArrowDownCircle,
   ArrowUpCircle,
@@ -62,6 +68,7 @@ function ClockIconFallback(props) {
 
 export default function CajaRapidaPanel({
   cliente = null,
+  planInfo = null,
   unidadActiva = null,
   movimientos = [],
   subTabInicial = 'caja',
@@ -74,8 +81,13 @@ export default function CajaRapidaPanel({
   onFacturarAgrupados,
   onCerrarCajaDiaria,
   onNotificarAlertaEstudio,
+  onAbrirUpgradePlan,
   onToast
 }) {
+  const planCfg = resolvePlanConfig({ ...(planInfo || {}), planInfo, cliente });
+  const planesComparativa = resolvePlanesComparativa({ cliente, planInfo });
+  const permiteAgruparDia = isFeatureEnabled(planCfg, 'habilitaAgruparVentasDia');
+  const minPlanAgrupar = findMinPlanForFeature(planesComparativa, 'habilitaAgruparVentasDia');
   const [subTab, setSubTab] = useState(subTabInicial === 'pendientes' ? 'pendientes' : 'caja');
   const [importeStr, setImporteStr] = useState('');
   const [medioCobro, setMedioCobro] = useState('Efectivo');
@@ -252,6 +264,13 @@ export default function CajaRapidaPanel({
   };
 
   const handleAgruparEnFacturaC = () => {
+    if (!permiteAgruparDia) {
+      onAbrirUpgradePlan?.({
+        motivo: `Agrupar ventas del día en 1 Factura C está ${minPlanAgrupar.label.toLowerCase()}.`,
+        recursoBloqueado: 'Agrupar ventas del día'
+      });
+      return;
+    }
     if (movimientosSeleccionados.length === 0) return;
     onFacturarAgrupados?.(movimientosSeleccionados);
     setSeleccionadosIds([]);
@@ -326,6 +345,13 @@ export default function CajaRapidaPanel({
   }, [modalAgruparDiaAbierto, modalCierreAbierto, cerrandoCaja]);
 
   const abrirModalAgruparDia = (filtroInicial = FILTROS_AGRUPACION_DIA.TODAS) => {
+    if (!permiteAgruparDia) {
+      onAbrirUpgradePlan?.({
+        motivo: `Agrupar ventas del día en 1 Factura C está ${minPlanAgrupar.label.toLowerCase()}.`,
+        recursoBloqueado: 'Agrupar ventas del día'
+      });
+      return;
+    }
     const iniciales = filtrarVentasAgrupablesDia(movimientos, {
       fechaISO: hoyISO,
       unidadId: unidadActiva?.id || '',

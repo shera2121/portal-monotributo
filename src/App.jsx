@@ -85,6 +85,12 @@ import {
 import { calcularResumenFinancieroInicio } from './utils/resumenFinancieroInicio.js';
 import { construirContextoAsistenteApp } from './utils/contextoAsistenteApp.js';
 import {
+  findMinPlanForFeature,
+  isFeatureEnabled,
+  resolvePlanConfig,
+  resolvePlanesComparativa
+} from './utils/planFeatures.js';
+import {
   eliminarStorageSeguro,
   guardarJsonSeguro,
   leerJsonSeguro
@@ -1356,6 +1362,15 @@ function ClientPortalApp() {
   };
 
   const handleIrASubirExtracto = () => {
+    const planCfgActual = resolvePlanConfig(clienteActual);
+    if (!isFeatureEnabled(planCfgActual, 'habilitaSubidaExtractos', { esSesionDemo })) {
+      const minPlan = findMinPlanForFeature(resolvePlanesComparativa(clienteActual), 'habilitaSubidaExtractos');
+      abrirUpgradePlan({
+        motivo: `La subida de extractos Banco / MP está ${minPlan.label.toLowerCase()}.`,
+        recursoBloqueado: 'Subida de extractos Banco / MP'
+      });
+      return;
+    }
     setGastoFijoPrecargado(null);
     setClasificacionGastoInicial({
       clasificacion: 'Resumen Bancario / Mercado Pago',
@@ -1756,6 +1771,7 @@ function ClientPortalApp() {
           )}
 
           {/* BARRA LATERAL FIJA EN MODO PC (>= 1024px) */}
+          {isFeatureEnabled(clienteActual, 'habilitaModoPc', { esSesionDemo }) && (
           <aside
             aria-label="Navegación lateral escritorio"
             className={`hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:left-0 lg:bottom-0 ${
@@ -1946,6 +1962,7 @@ function ClientPortalApp() {
               </div>
             </div>
           </aside>
+          )}
 
           {/* BARRA SUPERIOR FIJA (SOLO MÓVIL < 1024px) */}
           <header className={`lg:hidden sticky ${esSesionDemo ? 'top-[37px]' : 'top-0'} z-30 bg-petroleo text-white border-b-4 border-ladrillo shadow-md`}>
@@ -2030,7 +2047,11 @@ function ClientPortalApp() {
           </header>
 
           {/* CONTENIDO PRINCIPAL (MOBILE-FIRST CENTRADO; EN PC >= 1024px ANCHO COMPLETO CON SIDEBAR) */}
-          <div className="lg:pl-64 flex-1 flex flex-col min-w-0">
+          <div
+            className={`${
+              isFeatureEnabled(clienteActual, 'habilitaModoPc', { esSesionDemo }) ? 'lg:pl-64 ' : ''
+            }flex-1 flex flex-col min-w-0`}
+          >
           <main
             className="flex-1 w-full max-w-xl lg:max-w-6xl mx-auto px-4 lg:px-6 pt-4 lg:py-6 pb-28 lg:pb-8 pb-mobile-nav"
           >
@@ -2120,6 +2141,7 @@ function ClientPortalApp() {
                 modalExterno={modalInicioExterno}
                 onConsumirModalExterno={() => setModalInicioExterno(null)}
                 onModalAbiertoChange={setModalHijoAbierto}
+                onAbrirUpgradePlan={abrirUpgradePlan}
                 onToast={mostrarToast}
                 onIrAVentas={() => {
                   setVentasSubTabExterna('');
@@ -2360,6 +2382,7 @@ function ClientPortalApp() {
           />
 
           {/* ASISTENTE CONTABLE Y DE AYUDA FLOTANTE ("ASISTENTE GR") */}
+          {isFeatureEnabled(clienteActual, 'habilitaAsistenteGrIa', { esSesionDemo }) && (
           <AsistenteGRWidget
             activeTab={tabActiva}
             subTab={subTabActualAsistente}
@@ -2415,6 +2438,7 @@ function ClientPortalApp() {
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
           />
+          )}
         </div>
       )}
 

@@ -31,6 +31,12 @@ import {
   validarPrecioUnitarioComercio
 } from '../utils/unidadesExplotacion.js';
 import {
+  findMinPlanForFeature,
+  isFeatureEnabled,
+  resolvePlanConfig,
+  resolvePlanesComparativa
+} from '../utils/planFeatures.js';
+import {
   consultarReceptorArca,
   leerAgendaCacheLocal,
   obtenerAgendaYUltimasFacturas
@@ -108,9 +114,13 @@ export default function FacturarTab({
 }) {
   const rangoMes = useMemo(() => getRangoMesActual(), []);
   const planActivo = planInfo || cliente?.planInfo || null;
-  const permitePresupuestos = planActivo?.features?.presupuestosMarca !== false;
-  const permiteDictadoVoz = planActivo?.features?.dictadoVoz !== false;
-  const limiteFacturasMes = planActivo?.limites?.maxFacturasMes ?? null;
+  const planCfg = resolvePlanConfig({ ...(planActivo || {}), planInfo: planActivo, cliente });
+  const planesComparativa = resolvePlanesComparativa({ cliente, planInfo: planActivo });
+  const permitePresupuestos = isFeatureEnabled(planCfg, 'habilitaPresupuestosPdf');
+  const permiteDictadoVoz = isFeatureEnabled(planCfg, 'habilitaDictadoVoz');
+  const minPlanPresupuestos = findMinPlanForFeature(planesComparativa, 'habilitaPresupuestosPdf');
+  const minPlanVoz = findMinPlanForFeature(planesComparativa, 'habilitaDictadoVoz');
+  const limiteFacturasMes = planCfg.maxFacturasMes ?? null;
   const facturasMesActual = Number(planActivo?.usoActual?.facturasMes ?? 0);
   const limiteFacturasAlcanzado =
     limiteFacturasMes !== null && facturasMesActual >= Number(limiteFacturasMes);
@@ -1293,7 +1303,7 @@ export default function FacturarTab({
             onClick={() => {
               if (!permitePresupuestos) {
                 onAbrirUpgradePlan?.({
-                  motivo: 'Los presupuestos personalizados con tu marca y logo están incluidos en Plan Elite.',
+                  motivo: `Los presupuestos personalizados con tu marca y logo están ${minPlanPresupuestos.label.toLowerCase()}.`,
                   recursoBloqueado: 'Presupuestos con marca'
                 });
                 return;
@@ -1613,14 +1623,14 @@ export default function FacturarTab({
                   type="button"
                   onClick={() =>
                     onAbrirUpgradePlan?.({
-                      motivo: 'El dictado inteligente de facturas por voz está disponible desde Plan Plus.',
+                      motivo: `El dictado inteligente de facturas por voz está ${minPlanVoz.label.toLowerCase()}.`,
                       recursoBloqueado: 'Dictado por voz'
                     })
                   }
                   className="w-full py-2.5 px-3 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-600 font-extrabold text-xs flex items-center justify-center gap-1.5 transition"
                 >
                   <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                  <span className="truncate">Dictar por voz</span>
+                  <span className="truncate">Dictar ({minPlanVoz.label})</span>
                 </button>
               )}
             </div>

@@ -41,6 +41,13 @@ import {
   suscribirDispositivoPush
 } from '../utils/pushNotifications.js';
 import { MAX_UNIDADES_EXPLOTACION } from '../utils/unidadesExplotacion.js';
+import {
+  findMinPlanForFeature,
+  getMaxUnidadesPlan,
+  isFeatureEnabled,
+  resolvePlanConfig,
+  resolvePlanesComparativa
+} from '../utils/planFeatures.js';
 import HistorialTab from './HistorialTab.jsx';
 import LoadingOverlay from './LoadingOverlay.jsx';
 import SimuladorTab from './SimuladorTab.jsx';
@@ -141,11 +148,18 @@ export default function MiMonotributoTab({
   }, [modalVep, modalConstancia, enviandoVep, enviandoConstancia]);
 
   const planActivo = planInfo || cliente?.planInfo || null;
-  const simuladorPermitido = esSesionDemo || planActivo?.features?.simulador !== false;
-  const maxFacturasMes = planActivo?.limites?.maxFacturasMes ?? null;
-  const maxGastosMes = planActivo?.limites?.maxGastosMes ?? null;
+  const planCfg = resolvePlanConfig({ ...(planActivo || {}), planInfo: planActivo, cliente });
+  const planesComparativa = resolvePlanesComparativa({ cliente, planInfo: planActivo });
+  const simuladorPermitido = isFeatureEnabled(planCfg, 'habilitaSimuladorFacturacion', { esSesionDemo });
+  const minPlanSimulador = findMinPlanForFeature(planesComparativa, 'habilitaSimuladorFacturacion');
+  const maxFacturasMes = planCfg.maxFacturasMes ?? null;
+  const maxGastosMes = planCfg.maxGastosMes ?? null;
+  const maxExtractosMes = planCfg.maxExtractosMes ?? null;
+  const maxUnidadesPlan = getMaxUnidadesPlan(planCfg);
+  const unidadesExcedidasPlan = unidades.length > maxUnidadesPlan;
   const facturasMesUso = Number(planActivo?.usoActual?.facturasMes ?? 0);
   const gastosMesUso = Number(planActivo?.usoActual?.gastosMes ?? 0);
+  const extractosMesUso = Number(planActivo?.usoActual?.extractosMes ?? 0);
 
   const estadoPagoNorm = String(cliente?.Estado_Pago || 'PENDIENTE').toUpperCase();
   const esExentoCuota = Boolean(
@@ -678,30 +692,41 @@ export default function MiMonotributoTab({
           </section>
 
           {planActivo && (
-            <section className="bg-white rounded-3xl shadow-sm border border-slate-200/80 p-4 space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
+            <section className="bg-white rounded-3xl shadow-sm border border-slate-200/80 p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2 min-w-0">
                   <Crown className="w-4 h-4 text-ladrillo shrink-0" />
-                  <span className="text-xs font-black text-petroleo">
-                    {planActivo.nombre || 'Plan Básico'}
-                  </span>
+                  <div className="min-w-0">
+                    <span className="text-xs font-black text-petroleo block truncate">
+                      {planCfg.nombreVisible || planActivo.nombre || 'Plan Básico'}
+                    </span>
+                    <span className="text-[11px] font-semibold text-slate-600 block truncate">
+                      {planCfg.honorarioDescripcion}
+                    </span>
+                  </div>
                 </div>
-                {String(planActivo.codigo || '').toUpperCase() !== 'ELITE' && onAbrirUpgradePlan && (
+                {onAbrirUpgradePlan && (
                   <button
                     type="button"
                     onClick={() =>
                       onAbrirUpgradePlan({
-                        motivo: 'Consultá los beneficios de Plan Plus y Plan Elite.',
-                        recursoBloqueado: 'Mejora de plan'
+                        motivo: 'Compará cupos, módulos incluidos y prioridades de atención vigentes.',
+                        recursoBloqueado:
+                          String(planCfg.codigoPlan || '').toUpperCase() === 'ELITE'
+                            ? 'Ver planes'
+                            : 'Solicitar cambio de plan'
                       })
                     }
                     className="text-[11px] font-extrabold text-ladrillo bg-ladrillo-50 px-2.5 py-1 rounded-xl border border-ladrillo/20 shrink-0"
                   >
-                    Mejorar plan
+                    {String(planCfg.codigoPlan || '').toUpperCase() === 'ELITE'
+                      ? 'Ver otros planes'
+                      : 'Solicitar cambio de plan'}
                   </button>
                 )}
               </div>
-              <div className="grid grid-cols-2 gap-2 text-xs">
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
                 <div className="rounded-xl bg-[#F8FAFC] border border-slate-200 px-3 py-2">
                   <span className="text-[10px] font-bold text-slate-500 block">Facturas del mes</span>
                   <strong className="font-black text-petroleo">
@@ -714,6 +739,38 @@ export default function MiMonotributoTab({
                     {gastosMesUso} / {maxGastosMes === null ? 'Ilimitados' : maxGastosMes}
                   </strong>
                 </div>
+                <div className="rounded-xl bg-[#F8FAFC] border border-slate-200 px-3 py-2">
+                  <span className="text-[10px] font-bold text-slate-500 block">Extractos/mes</span>
+                  <strong className="font-black text-petroleo">
+                    {extractosMesUso} / {maxExtractosMes === null ? 'Ilimitados' : maxExtractosMes}
+                  </strong>
+                </div>
+                <div
+                  className={`rounded-xl border px-3 py-2 ${
+                    unidadesExcedidasPlan
+                      ? 'bg-amber-50 border-amber-300'
+                      : 'bg-[#F8FAFC] border-slate-200'
+                  }`}
+                >
+                  <span className="text-[10px] font-bold text-slate-500 block">Unidades</span>
+                  <strong className={`font-black ${unidadesExcedidasPlan ? 'text-amber-800' : 'text-petroleo'}`}>
+                    {unidades.length} / {maxUnidadesPlan}
+                  </strong>
+                </div>
+              </div>
+
+              <div className="rounded-xl bg-slate-50 border border-slate-200/80 px-3 py-2 text-[11px] space-y-0.5">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="font-extrabold text-petroleo">
+                    Atención: {planCfg.etiquetaPrioridad || planCfg.prioridadConsulta}
+                  </span>
+                  {planCfg.canalesConsulta && (
+                    <span className="text-slate-600 font-semibold">{planCfg.canalesConsulta}</span>
+                  )}
+                </div>
+                {planCfg.notaServiciosExtra && (
+                  <p className="text-[10px] text-slate-600">{planCfg.notaServiciosExtra}</p>
+                )}
               </div>
             </section>
           )}
@@ -914,7 +971,7 @@ export default function MiMonotributoTab({
               onClick={() => {
                 if (!simuladorPermitido) {
                   onAbrirUpgradePlan?.({
-                    motivo: 'El Simulador de Recategorización está disponible desde Plan Plus.',
+                    motivo: `El Simulador de Recategorización está ${minPlanSimulador.label.toLowerCase()}.`,
                     recursoBloqueado: 'Simulador de Monotributo'
                   });
                   return;
@@ -925,7 +982,12 @@ export default function MiMonotributoTab({
             >
               <Calculator className="w-4 h-4 text-hueso" />
               <span>Simular: ¿Cuánto más puedo facturar?</span>
-              {!simuladorPermitido && <Lock className="w-3.5 h-3.5 text-amber-300" />}
+              {!simuladorPermitido && (
+                <span className="inline-flex items-center gap-1 text-[10px] bg-white/15 px-2 py-0.5 rounded-full text-amber-200">
+                  <Lock className="w-3 h-3" />
+                  {minPlanSimulador.label}
+                </span>
+              )}
             </button>
           </div>
         ) : null
@@ -938,10 +1000,11 @@ export default function MiMonotributoTab({
             <div className="flex items-start justify-between gap-2">
               <div>
                 <h3 className="text-sm font-black text-petroleo">
-                  Mis Actividades ({unidades.length}/{MAX_UNIDADES_EXPLOTACION})
+                  Mis Actividades ({unidades.length} / {maxUnidadesPlan} permitidas)
                 </h3>
                 <p className="text-[11px] text-slate-500">
-                  Puntos de venta y parámetros físicos declarados
+                  Tope de {planCfg.nombreVisible}: hasta {maxUnidadesPlan}{' '}
+                  {maxUnidadesPlan === 1 ? 'unidad de explotación' : 'unidades de explotación'} (máx. ARCA: {MAX_UNIDADES_EXPLOTACION})
                 </p>
               </div>
               <span className="text-[10px] font-extrabold bg-slate-100 text-slate-600 border border-slate-200 px-2.5 py-1 rounded-full inline-flex items-center gap-1 shrink-0">
@@ -956,6 +1019,32 @@ export default function MiMonotributoTab({
                 Datos supervisados por GR Estudio. Si trabajás sin local ni alquiler afectado, permanecen en 0.
               </span>
             </div>
+
+            {unidadesExcedidasPlan && (
+              <div className="p-3 rounded-2xl bg-amber-50 border border-amber-300 text-[11px] font-semibold text-amber-950 flex items-start justify-between gap-2 flex-wrap">
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                  <span>
+                    Tenés <strong>{unidades.length} unidades</strong> activas y tu {planCfg.nombreVisible} incluye hasta{' '}
+                    <strong>{maxUnidadesPlan}</strong>. Para sumar o administrar múltiples unidades puede requerir actualización de plan.
+                  </span>
+                </div>
+                {onAbrirUpgradePlan && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onAbrirUpgradePlan({
+                        motivo: `Tenés ${unidades.length} unidades activas y tu ${planCfg.nombreVisible} cubre hasta ${maxUnidadesPlan}.`,
+                        recursoBloqueado: 'Unidades de explotación adicionales'
+                      })
+                    }
+                    className="text-[11px] font-extrabold text-ladrillo underline shrink-0"
+                  >
+                    Ver planes
+                  </button>
+                )}
+              </div>
+            )}
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5">
               {unidades.map((u) => (
@@ -1062,14 +1151,33 @@ export default function MiMonotributoTab({
               </div>
             )}
 
-            <button
-              type="button"
-              onClick={handleSolicitarActualizacionEstudio}
-              className="w-full py-2.5 px-3 rounded-xl border border-petroleo/30 bg-white hover:bg-petroleo-50/50 text-petroleo font-extrabold text-xs inline-flex items-center justify-center gap-1.5 transition"
-            >
-              <MessageCircle className="w-4 h-4 text-ladrillo" />
-              <span>Solicitar actualización al Estudio</span>
-            </button>
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={handleSolicitarActualizacionEstudio}
+                className="w-full py-2.5 px-3 rounded-xl border border-petroleo/30 bg-white hover:bg-petroleo-50/50 text-petroleo font-extrabold text-xs inline-flex items-center justify-center gap-1.5 transition"
+              >
+                <MessageCircle className="w-4 h-4 text-ladrillo" />
+                <span>Solicitar nueva unidad o actualización al Estudio</span>
+              </button>
+              {unidades.length >= maxUnidadesPlan && onAbrirUpgradePlan && (
+                <p className="text-[10px] text-center text-slate-600">
+                  ¿Necesitás habilitar más unidades de explotación?{' '}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onAbrirUpgradePlan({
+                        motivo: `Tu ${planCfg.nombreVisible} incluye hasta ${maxUnidadesPlan} ${maxUnidadesPlan === 1 ? 'unidad' : 'unidades'}. Sumar otra unidad puede requerir actualización de plan.`,
+                        recursoBloqueado: 'Nueva unidad de explotación'
+                      })
+                    }
+                    className="font-extrabold text-ladrillo underline"
+                  >
+                    Ver planes disponibles
+                  </button>
+                </p>
+              )}
+            </div>
           </div>
         </section>
       )}

@@ -22,6 +22,12 @@ import EvaluadorPrestamoModal from './EvaluadorPrestamoModal.jsx';
 import GastosFijosModal from './GastosFijosModal.jsx';
 import InstallPwaBanner from './InstallPwaBanner.jsx';
 import NovedadesBanner from './NovedadesBanner.jsx';
+import {
+  findMinPlanForFeature,
+  isFeatureEnabled,
+  resolvePlanConfig,
+  resolvePlanesComparativa
+} from '../utils/planFeatures.js';
 
 export default function InicioTab({
   cliente,
@@ -51,6 +57,7 @@ export default function InicioTab({
   modalExterno = null,
   onConsumirModalExterno,
   onModalAbiertoChange,
+  onAbrirUpgradePlan,
   onIrAVentas,
   onIrAGastos,
   onIrASubirExtracto,
@@ -80,7 +87,15 @@ export default function InicioTab({
     return () => onModalAbiertoChange?.(false);
   }, [modalPrestamosAbierto, modalGastosFijosAbierto, onModalAbiertoChange]);
   const planActivo = planInfo || cliente?.planInfo || null;
-  const tieneIaGastos = Boolean(esSesionDemo) || planActivo?.features?.lecturaIaGastos !== false;
+  const planCfg = resolvePlanConfig({ ...(planActivo || {}), planInfo: planActivo, cliente });
+  const planesComparativa = resolvePlanesComparativa({ cliente, planInfo: planActivo });
+  const tieneIaGastos = isFeatureEnabled(planCfg, 'habilitaLecturaIaGastos', { esSesionDemo });
+  const permiteSubidaExtractos = isFeatureEnabled(planCfg, 'habilitaSubidaExtractos', { esSesionDemo });
+  const permiteGastosFijos = isFeatureEnabled(planCfg, 'habilitaGastosFijos', { esSesionDemo });
+  const permiteEvaluadorPrestamos = isFeatureEnabled(planCfg, 'habilitaEvaluadorPrestamos', { esSesionDemo });
+  const minPlanExtractos = findMinPlanForFeature(planesComparativa, 'habilitaSubidaExtractos');
+  const minPlanGastosFijos = findMinPlanForFeature(planesComparativa, 'habilitaGastosFijos');
+  const minPlanPrestamos = findMinPlanForFeature(planesComparativa, 'habilitaEvaluadorPrestamos');
   const porcentajeConsumido = Math.max(
     0,
     Math.round(((reglasMixtas?.pctTopeCategoria ?? calculos?.porcentaje ?? 0) * 10)) / 10
@@ -225,7 +240,10 @@ export default function InicioTab({
           onClick={onIrASubirExtracto}
           className="w-full py-2.5 px-3.5 rounded-2xl bg-white hover:bg-hueso/60 border border-slate-200 hover:border-petroleo/35 text-petroleo font-extrabold text-xs flex items-center justify-between gap-2 shadow-sm transition active:scale-[0.99]"
         >
-          <span className="truncate">📄 Subir extracto Banco / Mercado Pago (PDF o CSV)</span>
+          <span className="truncate">
+            📄 Subir extracto Banco / Mercado Pago (PDF o CSV)
+            {!permiteSubidaExtractos ? ` · ${minPlanExtractos.label}` : ''}
+          </span>
           <ArrowRight className="w-3.5 h-3.5 text-ladrillo shrink-0" />
         </button>
       )}
@@ -579,18 +597,29 @@ export default function InicioTab({
         <div className="grid grid-cols-2 gap-2">
           <button
             type="button"
-            onClick={() => setModalGastosFijosAbierto(true)}
+            onClick={() => {
+              if (!permiteGastosFijos) {
+                onAbrirUpgradePlan?.({
+                  motivo: `El seguimiento de Gastos Fijos está ${minPlanGastosFijos.label.toLowerCase()}.`,
+                  recursoBloqueado: 'Gastos Fijos'
+                });
+                return;
+              }
+              setModalGastosFijosAbierto(true);
+            }}
             className="py-2.5 px-3 rounded-2xl bg-[#F8FAFC] hover:bg-petroleo-50 border border-slate-200 text-petroleo font-extrabold text-xs flex items-center justify-between gap-1.5 transition"
           >
             <span className="inline-flex items-center gap-1.5 min-w-0">
               <CalendarClock className="w-3.5 h-3.5 text-[#7C3AED] shrink-0" />
               <span className="text-left leading-tight">
                 Gastos fijos
-                {resumenFinanciero.gastosFijosPendientesCount > 0
-                  ? ` (${resumenFinanciero.gastosFijosPendientesCount})`
-                  : resumenFinanciero.gastosFijosCount > 0
-                    ? ' ✓'
-                    : ''}
+                {!permiteGastosFijos
+                  ? ` (${minPlanGastosFijos.label})`
+                  : resumenFinanciero.gastosFijosPendientesCount > 0
+                    ? ` (${resumenFinanciero.gastosFijosPendientesCount})`
+                    : resumenFinanciero.gastosFijosCount > 0
+                      ? ' ✓'
+                      : ''}
               </span>
             </span>
             <ArrowRight className="w-3.5 h-3.5 text-ladrillo shrink-0" />
@@ -599,6 +628,13 @@ export default function InicioTab({
           <button
             type="button"
             onClick={() => {
+              if (!permiteEvaluadorPrestamos) {
+                onAbrirUpgradePlan?.({
+                  motivo: `El Evaluador de Préstamos / CFT está ${minPlanPrestamos.label.toLowerCase()}.`,
+                  recursoBloqueado: 'Evaluador de Préstamos / CFT'
+                });
+                return;
+              }
               setSolapaPrestamosInicial(
                 resumenFinanciero.prestamosActivosCount > 0 ? 'mis' : 'evaluar'
               );
@@ -610,9 +646,11 @@ export default function InicioTab({
               <Calculator className="w-3.5 h-3.5 text-ladrillo shrink-0" />
               <span className="text-left leading-tight">
                 Préstamos / CFT
-                {resumenFinanciero.prestamosActivosCount > 0
-                  ? ` (${resumenFinanciero.prestamosActivosCount})`
-                  : ''}
+                {!permiteEvaluadorPrestamos
+                  ? ` (${minPlanPrestamos.label})`
+                  : resumenFinanciero.prestamosActivosCount > 0
+                    ? ` (${resumenFinanciero.prestamosActivosCount})`
+                    : ''}
               </span>
             </span>
             <ArrowRight className="w-3.5 h-3.5 text-ladrillo shrink-0" />

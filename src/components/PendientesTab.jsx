@@ -27,6 +27,11 @@ import {
   parseMontoSeguro
 } from '../utils/fiscalCalculations.js';
 import { guardarStorageSeguro, leerStorageSeguro } from '../utils/storage.js';
+import {
+  findMinPlanForFeature,
+  resolvePlanConfig,
+  resolvePlanesComparativa
+} from '../utils/planFeatures.js';
 
 const ALIAS_STORAGE_PREFIX = 'gr_cliente_alias_cbu_v1_';
 
@@ -52,8 +57,13 @@ export default function PendientesTab({
   onToast
 }) {
   const cuitCliente = cleanCUIT(cliente?.CUIT || '');
+  const planCfg = resolvePlanConfig({ ...(planInfo || {}), planInfo, cliente });
+  const planesComparativa = resolvePlanesComparativa({ cliente, planInfo });
+  const minPlanWhatsapp = findMinPlanForFeature(planesComparativa, 'habilitaLecturaIaGastos');
   const permiteReclamoWhatsapp =
-    (planInfo || cliente?.planInfo)?.features?.reclamoWhatsapp !== false;
+    (planInfo || cliente?.planInfo)?.features?.reclamoWhatsapp !== undefined
+      ? (planInfo || cliente?.planInfo)?.features?.reclamoWhatsapp !== false
+      : String(planCfg.codigoPlan || 'BASICO').toUpperCase() !== 'BASICO';
   const [datos, setDatos] = useState({
     totalACobrar: 0,
     totalAPagar: 0,
@@ -341,8 +351,7 @@ export default function PendientesTab({
                 type="button"
                 onClick={() =>
                   onAbrirUpgradePlan?.({
-                    motivo:
-                      'Los reclamos de cobro directos por WhatsApp con tu Alias/CBU están disponibles desde Plan Plus.',
+                    motivo: `Los reclamos de cobro directos por WhatsApp con tu Alias/CBU están ${minPlanWhatsapp.label.toLowerCase()}.`,
                     recursoBloqueado: 'Reclamo por WhatsApp'
                   })
                 }
