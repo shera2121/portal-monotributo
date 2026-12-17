@@ -10,19 +10,45 @@ import {
 } from 'lucide-react';
 import { consultarAsistenteGR } from '../services/api.js';
 import {
+  STORAGE_BURBUJA_ASISTENTE_KEY,
   construirUrlWhatsappAsistente,
+  debeMostrarBurbujaAsistente,
   normalizarAccionAsistente,
   obtenerSugerenciasContextuales,
-  parsearRespuestaRemotaAsistente,
-  responderConsultaAsistente
+  obtenerTextoBurbujaAsistente,
+  resolverConsultaAsistenteConRespaldo
 } from '../utils/asistenteContableGR.js';
+
+const ASISTENTE_TIMEOUT_MS = 20000;
 
 const MENSAJE_BIENVENIDA = {
   id: 'bienvenida',
   rol: 'asistente',
+  esBienvenida: true,
   texto:
-    'Hola, soy el Asistente GR. Preguntame sobre tu plan, cupos, honorarios, cuota, cómo usar cualquier parte de la app o normativa vigente.'
+    'Hola, soy el Asistente GR. Preguntame sobre tu plan, cupos, honorarios, cuota, escalas vigentes o cómo usar cualquier parte de la app.'
 };
+
+function leerBurbujaCerradaSession() {
+  try {
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      return window.sessionStorage.getItem(STORAGE_BURBUJA_ASISTENTE_KEY) === '1';
+    }
+  } catch {
+    // Ignorar en entornos sin sessionStorage
+  }
+  return false;
+}
+
+function guardarBurbujaCerradaSession() {
+  try {
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      window.sessionStorage.setItem(STORAGE_BURBUJA_ASISTENTE_KEY, '1');
+    }
+  } catch {
+    // Ignorar
+  }
+}
 
 export default function AsistenteGRWidget({
   activeTab = 'inicio',
@@ -43,6 +69,7 @@ export default function AsistenteGRWidget({
   const [mensajes, setMensajes] = useState([MENSAJE_BIENVENIDA]);
   const [consulta, setConsulta] = useState('');
   const [consultandoIa, setConsultandoIa] = useState(false);
+  const [burbujaCerrada, setBurbujaCerrada] = useState(() => leerBurbujaCerradaSession());
   const mensajesFinRef = useRef(null);
   const inputRef = useRef(null);
   const requestEpochRef = useRef(0);
@@ -51,6 +78,17 @@ export default function AsistenteGRWidget({
     () => obtenerSugerenciasContextuales(activeTab, subTab),
     [activeTab, subTab]
   );
+
+  const textoBurbuja = useMemo(
+    () => obtenerTextoBurbujaAsistente(activeTab),
+    [activeTab]
+  );
+
+  const mostrarBurbuja = debeMostrarBurbujaAsistente({
+    abierto,
+    ocultarBoton,
+    burbujaCerrada
+  });
 
   const urlWhatsappDirecto = useMemo(
     () => construirUrlWhatsappAsistente({ cliente, whatsappEstudio }),
@@ -75,14 +113,20 @@ export default function AsistenteGRWidget({
   }, [abierto]);
 
   useEffect(() => {
-    if (!abierto) return;
+    if (!abierto) return undefined;
     const id = setTimeout(() => {
       mensajesFinRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
     }, 30);
     return () => clearTimeout(id);
-  }, [mensajes, abierto]);
+  }, [mensajes, consultandoIa, abierto]);
 
   if (ocultarBoton) return null;
+
+  const cerrarSoloBurbuja = (e) => {
+    e.stopPropagation();
+    setBurbujaCerrada(true);
+    guardarBurbujaCerradaSession();
+  };
 
   const enviarConsulta = async (textoBruto) => {
     const limpio = String(textoBruto || '').trim();
@@ -101,34 +145,39 @@ export default function AsistenteGRWidget({
 
     setConsulta('');
 
-    const respuestaLocal = responderConsultaAsistente(limpio, {
-      contextoApp,
-      cliente,
-      resumenFinanciero,
-      calculos,
-      whatsappEstudio
-    });
-
-    // En Modo Demo (sin backend real), responder al instante desde el motor local si conoce el tema
-    if (esSesionDemo && respuestaLocal.temaId !== 'sin_coincidencia') {
+    if (esSesionDemo) {
+      const respuestaDemo = await resolverConsultaAsistenteConRespaldo({
+        pregunta: limpio,
+        historial: historialPrevio,
+        contextoApp,
+        cliente,
+        resumenFinanciero,
+        calculos,
+        whatsappEstudio,
+        esSesionDemo: true,
+        consultarRemoto: null
+      });
+      if (epochActual !== requestEpochRef.current) return;
       setMensajes((prev) => [
         ...prev,
         { id: idUsr, rol: 'usuario', texto: limpio },
         {
           id: idAst,
           rol: 'asistente',
-          titulo: respuestaLocal.titulo,
-          texto: respuestaLocal.texto,
-          accion: normalizarAccionAsistente(respuestaLocal.accion),
-          derivarEstudio: Boolean(respuestaLocal.derivarEstudio),
-          recomendarWhatsApp: Boolean(respuestaLocal.recomendarWhatsApp),
-          urlWhatsapp: respuestaLocal.urlWhatsapp || urlWhatsappDirecto
+          titulo: respuestaDemo.titulo,
+          texto: respuestaDemo.texto,
+          origen: respuestaDemo.origen || 'local',
+          kbCargada: true,
+          accion: normalizarAccionAsistente(respuestaDemo.accion),
+          derivarEstudio: Boolean(respuestaDemo.derivarEstudio),
+          recomendarWhatsApp: Boolean(respuestaDemo.recomendarWhatsApp),
+          urlWhatsapp: respuestaDemo.urlWhatsapp || urlWhatsappDirecto
         }
       ]);
       return;
     }
 
-    // Modo Real -> mostrar indicador "Pensando..." y consultar cascada Gemma 4 / Gemini en Bot1
+    // Modo Real -> TODA pregunta va directo a Bot1 (sin interceptación previa del motor local)
     setConsultandoIa(true);
     setMensajes((prev) => [
       ...prev,
@@ -141,27 +190,24 @@ export default function AsistenteGRWidget({
       }
     ]);
 
-    let respuestaFinal = null;
-    try {
-      const resRemota = await consultarAsistenteGR({
-        pregunta: limpio,
-        historial: historialPrevio,
-        contextoApp,
-        isDemo: esSesionDemo,
-        timeoutMs: 10000
-      });
-      respuestaFinal = parsearRespuestaRemotaAsistente(resRemota, {
-        pregunta: limpio,
-        cliente,
-        whatsappEstudio
-      });
-    } catch {
-      respuestaFinal = null;
-    }
+    const respuestaFinal = await resolverConsultaAsistenteConRespaldo({
+      pregunta: limpio,
+      historial: historialPrevio,
+      contextoApp,
+      cliente,
+      resumenFinanciero,
+      calculos,
+      whatsappEstudio,
+      esSesionDemo: false,
+      consultarRemoto: consultarAsistenteGR,
+      timeoutMs: ASISTENTE_TIMEOUT_MS,
+      onFallbackWarn: (motivo) => {
+        console.warn('[AsistenteGR] Respaldo local activado:', motivo);
+      }
+    });
 
     if (epochActual !== requestEpochRef.current) return;
 
-    const elegida = respuestaFinal || respuestaLocal;
     setConsultandoIa(false);
     setMensajes((prev) =>
       prev.map((m) =>
@@ -170,12 +216,19 @@ export default function AsistenteGRWidget({
               id: idAst,
               rol: 'asistente',
               cargando: false,
-              titulo: elegida.titulo,
-              texto: elegida.texto,
-              accion: normalizarAccionAsistente(elegida.accion),
-              derivarEstudio: Boolean(elegida.derivarEstudio ?? elegida.recomendarWhatsApp),
-              recomendarWhatsApp: Boolean(elegida.recomendarWhatsApp ?? elegida.derivarEstudio),
-              urlWhatsapp: elegida.urlWhatsapp || urlWhatsappDirecto
+              titulo: respuestaFinal.titulo,
+              texto: respuestaFinal.texto,
+              origen: respuestaFinal.origen || 'local',
+              kbCargada: respuestaFinal.kbCargada,
+              kbError: respuestaFinal.kbError || null,
+              accion: normalizarAccionAsistente(respuestaFinal.accion),
+              derivarEstudio: Boolean(
+                respuestaFinal.derivarEstudio ?? respuestaFinal.recomendarWhatsApp
+              ),
+              recomendarWhatsApp: Boolean(
+                respuestaFinal.recomendarWhatsApp ?? respuestaFinal.derivarEstudio
+              ),
+              urlWhatsapp: respuestaFinal.urlWhatsapp || urlWhatsappDirecto
             }
           : m
       )
@@ -310,6 +363,34 @@ export default function AsistenteGRWidget({
                             <span>Consultar esto con GR Estudio por WhatsApp</span>
                           </a>
                         )}
+
+                        {!m.esBienvenida && m.origen && (
+                          <div className="pt-0.5 flex items-center justify-between gap-2 text-[10px] font-bold text-slate-400">
+                            {m.origen === 'ia' ? (
+                              <span
+                                title={
+                                  m.kbCargada === false
+                                    ? m.kbError || 'Base teórica Drive no disponible en esta respuesta'
+                                    : 'Respondido con IA + datos de tu app'
+                                }
+                                className="inline-flex items-center gap-1 text-petroleo/75"
+                              >
+                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+                                <span>Asistente GR · IA</span>
+                                {m.kbCargada === false && (
+                                  <span className="text-amber-700 font-semibold">
+                                    · Sin base Drive
+                                  </span>
+                                )}
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 text-slate-400">
+                                <span className="w-1.5 h-1.5 rounded-full bg-ladrillo/70 shrink-0" />
+                                <span>Guía rápida</span>
+                              </span>
+                            )}
+                          </div>
+                        )}
                       </>
                     )}
                   </div>
@@ -380,26 +461,58 @@ export default function AsistenteGRWidget({
         </section>
       )}
 
-      {/* BOTÓN FLOTANTE (FAB) */}
-      <button
-        type="button"
-        onClick={() => setAbierto((prev) => !prev)}
-        aria-label={abierto ? 'Cerrar Ayuda GR' : 'Abrir Asistente GR'}
-        aria-expanded={abierto}
-        className="fixed bottom-24 right-4 lg:bottom-6 lg:right-6 z-40 w-12 h-12 lg:w-auto lg:px-4 lg:h-12 rounded-full bg-petroleo hover:bg-petroleo-dark text-white shadow-xl border border-white/15 flex items-center justify-center gap-2 transition active:scale-95"
+      {/* BOTÓN FLOTANTE + BURBUJA DE DIÁLOGO CONTEXTUAL (se oculta X en móvil cuando el chat está abierto) */}
+      <div
+        className={`fixed bottom-24 right-4 lg:bottom-6 lg:right-6 z-40 items-center gap-2.5 ${
+          abierto ? 'hidden lg:flex' : 'flex'
+        }`}
       >
-        <span className="relative flex items-center justify-center">
-          {abierto ? (
-            <X className="w-5 h-5 text-hueso" />
-          ) : (
-            <MessageSquareText className="w-5 h-5 text-hueso" />
-          )}
-          {!abierto && (
-            <span className="w-2.5 h-2.5 rounded-full bg-ladrillo ring-2 ring-petroleo absolute -top-1 -right-1" />
-          )}
-        </span>
-        <span className="hidden lg:inline text-xs font-black tracking-tight">Ayuda GR</span>
-      </button>
+        {mostrarBurbuja && (
+          <div className="relative flex items-center bg-hueso/95 sm:bg-white border border-petroleo/25 shadow-lg rounded-2xl pl-3 pr-1.5 py-1.5 transition-all duration-300 motion-reduce:transition-none">
+            <button
+              type="button"
+              onClick={() => setAbierto(true)}
+              className="inline-flex items-center gap-1.5 whitespace-nowrap text-xs sm:text-sm font-semibold text-petroleo pr-1.5 focus:outline-none"
+            >
+              <span className="w-2 h-2 rounded-full bg-ladrillo shrink-0" />
+              <span className="sm:hidden">¿Tenés dudas?</span>
+              <span className="hidden sm:inline">{textoBurbuja}</span>
+            </button>
+            <button
+              type="button"
+              onClick={cerrarSoloBurbuja}
+              aria-label="Ocultar aviso de ayuda"
+              className="w-5 h-5 rounded-full text-slate-400 hover:text-petroleo hover:bg-slate-100 flex items-center justify-center text-xs font-bold transition"
+            >
+              ×
+            </button>
+            {/* Colita apuntando hacia el botón circular */}
+            <span
+              aria-hidden="true"
+              className="w-2.5 h-2.5 bg-hueso/95 sm:bg-white border-r border-t border-petroleo/25 rotate-45 absolute -right-1.5 top-1/2 -translate-y-1/2"
+            />
+          </div>
+        )}
+
+        <button
+          type="button"
+          onClick={() => setAbierto((prev) => !prev)}
+          aria-label={abierto ? 'Cerrar Ayuda GR' : 'Abrir Asistente GR'}
+          aria-expanded={abierto}
+          className="w-12 h-12 rounded-full bg-petroleo hover:bg-petroleo-dark text-white shadow-xl border border-white/15 flex items-center justify-center transition active:scale-95 shrink-0"
+        >
+          <span className="relative flex items-center justify-center">
+            {abierto ? (
+              <X className="w-5 h-5 text-hueso" />
+            ) : (
+              <MessageSquareText className="w-5 h-5 text-hueso" />
+            )}
+            {!abierto && (
+              <span className="w-2.5 h-2.5 rounded-full bg-ladrillo ring-2 ring-petroleo absolute -top-1 -right-1" />
+            )}
+          </span>
+        </button>
+      </div>
     </>
   );
 }

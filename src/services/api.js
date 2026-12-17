@@ -3092,7 +3092,7 @@ export async function consultarAsistenteGR({
   historial = [],
   contextoApp = null,
   isDemo = false,
-  timeoutMs = 10000
+  timeoutMs = 20000
 } = {}) {
   if (estaEnModoDemo() || isDemo === true) {
     return {
@@ -3147,6 +3147,9 @@ export async function consultarAsistenteGR({
       ...(controller ? { signal: controller.signal } : {})
     });
 
+    if (!res.ok) {
+      return { ok: false, error: `HTTP ${res.status}` };
+    }
     const text = await res.text();
     let json = {};
     try {

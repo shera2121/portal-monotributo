@@ -5,12 +5,17 @@ import path from 'node:path';
 
 import {
   BASE_CONOCIMIENTO_ASISTENTE,
+  STORAGE_BURBUJA_ASISTENTE_KEY,
+  debeMostrarBurbujaAsistente,
   normalizarConsultaAsistente,
   obtenerSugerenciasContextuales,
+  obtenerTextoBurbujaAsistente,
   parsearRespuestaRemotaAsistente,
+  resolverConsultaAsistenteConRespaldo,
   responderConsultaAsistente,
   sanitizarRespuestaAsistente,
-  sanitizarTextoConocimiento
+  sanitizarTextoConocimiento,
+  seleccionarFragmentosBaseEscalas
 } from '../src/utils/asistenteContableGR.js';
 import { construirContextoAsistenteApp } from '../src/utils/contextoAsistenteApp.js';
 
@@ -353,7 +358,122 @@ test('Backend Bot1 AsistenteGR.js no accede jamás a planillas internas del estu
   assert.equal(/Registro de Comprobantes/.test(botSrc), false);
 
   assert.match(botSrc, /CARPETA_KB_MONOTRIBUTO_ID/);
-  assert.match(botSrc, /gemma-4-31b-it/);
+  assert.match(botSrc, /gemma-4-26b-a4b-it/);
   assert.match(botSrc, /asistenteSanitizarTextoConocimiento_/);
   assert.match(botSrc, /asistenteSanitizarRespuesta_/);
+  assert.match(botSrc, /kbCargada/);
+  assert.match(botSrc, /kbTieneTablaVigente/);
+  assert.match(botSrc, /Logger\.log/);
+});
+
+test('Modo Real envía TODA pregunta a consultarRemoto sin interceptación local (ej. alquiler y energía eléctrica Cat. C)', async () => {
+  const llamadas = [];
+  const warns = [];
+
+  const res = await resolverConsultaAsistenteConRespaldo({
+    pregunta: 'Pregunto sobre los parámetros cuáles son esos valores de alquiler energía eléctrica, etc?',
+    contextoApp: { identificacion: { categoria: 'Cat. C' } },
+    esSesionDemo: false,
+    timeoutMs: 20000,
+    consultarRemoto: async (args) => {
+      llamadas.push(args);
+      return {
+        ok: true,
+        origen: 'ia',
+        kbCargada: true,
+        kbArchivos: 4,
+        kbTieneTablaVigente: true,
+        modeloUsado: 'gemma-4-26b-a4b-it',
+        respuesta:
+          'Para Categoría C, el alquiler anual máximo es $ 3.816.944,41 y la energía eléctrica máxima es 6.700 Kw anuales según la escala vigente de ARCA.',
+        derivarEstudio: false,
+        accion: null
+      };
+    },
+    onFallbackWarn: (m) => warns.push(m)
+  });
+
+  assert.equal(llamadas.length, 1);
+  assert.equal(llamadas[0].timeoutMs, 20000);
+  assert.equal(warns.length, 0);
+  assert.equal(res.origen, 'ia');
+  assert.equal(res.kbCargada, true);
+  assert.equal(res.kbTieneTablaVigente, true);
+  assert.match(res.texto, /3\.816\.944,41/);
+  assert.match(res.texto, /6\.700 Kw/);
+  // NO devolvió la tarjeta estática de Unidades de explotación
+  assert.notEqual(res.temaId, 'unidades_explotacion');
+});
+
+test('Fallback al motor local ocurre solo ante fallo/timeout de Bot1 y dispara onFallbackWarn con el motivo', async () => {
+  const warnsTimeout = [];
+  const resTimeout = await resolverConsultaAsistenteConRespaldo({
+    pregunta: '¿Por qué no puedo editar mis unidades?',
+    esSesionDemo: false,
+    timeoutMs: 20000,
+    consultarRemoto: async () => ({
+      ok: false,
+      timeout: true,
+      error: 'AbortError'
+    }),
+    onFallbackWarn: (m) => warnsTimeout.push(m)
+  });
+
+  assert.equal(resTimeout.origen, 'local');
+  assert.equal(resTimeout.temaId, 'unidades_explotacion');
+  assert.equal(warnsTimeout.length, 1);
+  assert.match(warnsTimeout[0], /AbortError/);
+
+  const warnsExcepcion = [];
+  const resExcepcion = await resolverConsultaAsistenteConRespaldo({
+    pregunta: '¿Cómo cargo gastos fijos?',
+    esSesionDemo: false,
+    consultarRemoto: async () => {
+      throw new Error('Fallo de red simulado');
+    },
+    onFallbackWarn: (m) => warnsExcepcion.push(m)
+  });
+  assert.equal(resExcepcion.origen, 'local');
+  assert.equal(warnsExcepcion[0], 'Fallo de red simulado');
+});
+
+test('seleccionarFragmentosBaseEscalas fija [Base_Escalas_Vigente] completo al inicio sin truncarlo por Docs largos', () => {
+  const tablaCompleta = 'A | B | C -> Alquiler $ 3.816.944,41 | Energía 6.700 Kw | Cat K $ 126.610.838,75';
+  const docGigante = 'Texto de manual muy extenso '.repeat(900); // > 20.000 chars
+
+  const fragmentos = seleccionarFragmentosBaseEscalas(
+    [
+      { etiqueta: '[Base_Normativa_1]', texto: docGigante, prioridad: 70 },
+      { etiqueta: '[Base_Escalas_Vigente]', texto: tablaCompleta, prioridad: 1000 }
+    ],
+    'valores de alquiler y energia electrica cat c',
+    14000
+  );
+
+  assert.ok(fragmentos.startsWith('[Base_Escalas_Vigente]'));
+  assert.ok(fragmentos.includes(tablaCompleta));
+});
+
+test('Burbuja contextual de ayuda: textos por pestaña, visibilidad y UI móvil sin solapamientos', () => {
+  assert.equal(obtenerTextoBurbujaAsistente('inicio'), '¿Tenés dudas?');
+  assert.equal(obtenerTextoBurbujaAsistente('ventas'), '¿Dudas para facturar?');
+  assert.equal(obtenerTextoBurbujaAsistente('gastos'), '¿Dudas con tus gastos?');
+  assert.equal(obtenerTextoBurbujaAsistente('monotributo'), '¿Dudas de tu Monotributo?');
+
+  assert.equal(debeMostrarBurbujaAsistente({ abierto: false, ocultarBoton: false, burbujaCerrada: false }), true);
+  assert.equal(debeMostrarBurbujaAsistente({ abierto: true, ocultarBoton: false, burbujaCerrada: false }), false);
+  assert.equal(debeMostrarBurbujaAsistente({ abierto: false, ocultarBoton: true, burbujaCerrada: false }), false);
+  assert.equal(debeMostrarBurbujaAsistente({ abierto: false, ocultarBoton: false, burbujaCerrada: true }), false);
+
+  const widgetSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src', 'components', 'AsistenteGRWidget.jsx'),
+    'utf8'
+  );
+  assert.match(widgetSrc, /Asistente GR · IA/);
+  assert.match(widgetSrc, /Guía rápida/);
+  assert.match(widgetSrc, /hidden lg:flex/);
+  assert.match(widgetSrc, /STORAGE_BURBUJA_ASISTENTE_KEY/);
+  assert.match(widgetSrc, /ASISTENTE_TIMEOUT_MS = 20000/);
+  assert.match(widgetSrc, /console\.warn/);
+  assert.equal(STORAGE_BURBUJA_ASISTENTE_KEY, 'gr_asistente_burbuja_oculta');
 });

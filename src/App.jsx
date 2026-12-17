@@ -2316,7 +2316,7 @@ function ClientPortalApp() {
                   <span>Consultar al Estudio</span>
                 </a>
 
-                <span className="font-mono text-[10px] text-slate-400">v2.2-fast</span>
+                <span className="font-mono text-[10px] text-slate-400">v2.3-ia</span>
               </div>
 
               {biometriaDisponible &&

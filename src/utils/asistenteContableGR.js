@@ -3,6 +3,91 @@ import { normalizarTelefonoWhatsAppAR } from './agendaClientes.js';
 import { formatARS, formatCUIT } from './fiscalCalculations.js';
 
 export const WHATSAPP_ESTUDIO_DEFAULT = '5493874071920';
+export const STORAGE_BURBUJA_ASISTENTE_KEY = 'gr_asistente_burbuja_oculta';
+
+const TEXTOS_BURBUJA_POR_TAB = {
+  inicio: '¿Tenés dudas?',
+  ventas: '¿Dudas para facturar?',
+  gastos: '¿Dudas con tus gastos?',
+  monotributo: '¿Dudas de tu Monotributo?'
+};
+
+export function obtenerTextoBurbujaAsistente(activeTab = 'inicio') {
+  const key = String(activeTab || 'inicio').toLowerCase().trim();
+  return TEXTOS_BURBUJA_POR_TAB[key] || TEXTOS_BURBUJA_POR_TAB.inicio;
+}
+
+export function debeMostrarBurbujaAsistente({
+  abierto = false,
+  ocultarBoton = false,
+  burbujaCerrada = false
+} = {}) {
+  return Boolean(!abierto && !ocultarBoton && !burbujaCerrada);
+}
+
+/**
+ * Prioriza y preserva íntegramente [Base_Escalas_Vigente] al inicio del contexto
+ * para que ningún documento largo lo trunque o desplace.
+ */
+export function seleccionarFragmentosBaseEscalas(bloques = [], pregunta = '', maxChars = 14000) {
+  const lista = Array.isArray(bloques) ? bloques : [];
+  if (lista.length === 0) return '';
+
+  const tokens = normalizarConsultaAsistente(pregunta)
+    .split(' ')
+    .filter((t) => t.length >= 3);
+
+  const vigentes = [];
+  const resto = [];
+  lista.forEach((b, idx) => {
+    if (!b || !b.texto) return;
+    if (b.etiqueta === '[Base_Escalas_Vigente]') vigentes.push(b);
+    else resto.push({ bloque: b, idx });
+  });
+
+  const bloqueFijo = vigentes.map((b) => `${b.etiqueta}\n${b.texto}`).join('\n\n');
+  const presupuestoResto = Math.max(4000, maxChars - bloqueFijo.length);
+
+  const rankeados = resto
+    .map((item) => {
+      const b = item.bloque;
+      let score = Number(b.prioridad || 50);
+      if (b.etiqueta === '[Base_Escalas_Estimada_2027]' && /2027|proxim|estimad/i.test(pregunta)) {
+        score += 220;
+      }
+      const normTxt = normalizarConsultaAsistente(b.texto);
+      for (const t of tokens) {
+        if (normTxt.includes(t)) score += 25;
+      }
+      return { bloque: b, score, idx: item.idx };
+    })
+    .sort((a, b) => (b.score !== a.score ? b.score - a.score : a.idx - b.idx));
+
+  let acumResto = '';
+  for (const r of rankeados) {
+    const it = r.bloque;
+    const tramo = `${it.etiqueta}\n${it.texto}`;
+    if (!acumResto) {
+      if (tramo.length <= presupuestoResto) {
+        acumResto = tramo;
+      } else {
+        acumResto = tramo.slice(0, presupuestoResto);
+        break;
+      }
+    } else if (acumResto.length + tramo.length + 2 <= presupuestoResto) {
+      acumResto += `\n\n${tramo}`;
+    } else {
+      const libre = presupuestoResto - acumResto.length - 2;
+      if (libre > 450) {
+        acumResto += `\n\n${tramo.slice(0, libre)}`;
+      }
+      break;
+    }
+  }
+
+  if (bloqueFijo && acumResto) return `${bloqueFijo}\n\n${acumResto}`;
+  return bloqueFijo || acumResto;
+}
 
 /**
  * Anonimiza apuntes y textos eliminando handles @..., URLs externas,
@@ -832,9 +917,76 @@ export function parsearRespuestaRemotaAsistente(
     recomendarWhatsApp: derivarEstudio,
     derivarEstudio,
     esTemaSensible: esSensible,
+    origen: 'ia',
+    kbCargada: rawResp?.kbCargada !== false,
+    kbArchivos: Number(rawResp?.kbArchivos || 0),
+    kbTieneTablaVigente: Boolean(rawResp?.kbTieneTablaVigente),
+    kbError: rawResp?.kbError || null,
     modeloUsado: rawResp?.modeloUsado || null,
     urlWhatsapp
   };
+}
+
+export async function resolverConsultaAsistenteConRespaldo({
+  pregunta = '',
+  historial = [],
+  contextoApp = null,
+  cliente = null,
+  resumenFinanciero = null,
+  calculos = null,
+  whatsappEstudio = '',
+  esSesionDemo = false,
+  consultarRemoto = null,
+  timeoutMs = 20000,
+  onFallbackWarn = null
+} = {}) {
+  const respuestaLocal = responderConsultaAsistente(pregunta, {
+    contextoApp,
+    cliente,
+    resumenFinanciero,
+    calculos,
+    whatsappEstudio
+  });
+
+  // En Modo Demo (sin backend real), responder al instante desde el motor local si conoce el tema
+  if (esSesionDemo && respuestaLocal.temaId !== 'sin_coincidencia') {
+    return respuestaLocal;
+  }
+
+  // En Modo Real: TODA pregunta va primero al backend IA sin ser interceptada por el motor local
+  if (typeof consultarRemoto === 'function') {
+    let motivoFallback = '';
+    try {
+      const resRemota = await consultarRemoto({
+        pregunta,
+        historial,
+        contextoApp,
+        isDemo: esSesionDemo,
+        timeoutMs
+      });
+      const parsed = parsearRespuestaRemotaAsistente(resRemota, {
+        pregunta,
+        cliente,
+        whatsappEstudio
+      });
+      if (parsed) {
+        return parsed;
+      }
+      motivoFallback =
+        resRemota?.error ||
+        (resRemota?.timeout
+          ? `Timeout superado (${timeoutMs} ms)`
+          : 'Respuesta vacía o inválida de Bot1');
+    } catch (err) {
+      motivoFallback = err?.message || 'Error de red consultando Bot1';
+    }
+
+    if (motivoFallback) {
+      onFallbackWarn?.(motivoFallback);
+    }
+  }
+
+  return respuestaLocal;
 }
 
 export function responderConsultaAsistente(
@@ -858,6 +1010,7 @@ export function responderConsultaAsistente(
       recomendarWhatsApp: false,
       derivarEstudio: false,
       esTemaSensible: false,
+      origen: 'local',
       urlWhatsapp
     };
   }
@@ -868,6 +1021,7 @@ export function responderConsultaAsistente(
     return {
       ...sensible,
       derivarEstudio: true,
+      origen: 'local',
       urlWhatsapp
     };
   }
@@ -901,6 +1055,7 @@ export function responderConsultaAsistente(
       recomendarWhatsApp: false,
       derivarEstudio: false,
       esTemaSensible: false,
+      origen: 'local',
       urlWhatsapp
     };
   }
@@ -915,6 +1070,7 @@ export function responderConsultaAsistente(
     recomendarWhatsApp: true,
     derivarEstudio: true,
     esTemaSensible: false,
+    origen: 'local',
     urlWhatsapp
   };
 }
