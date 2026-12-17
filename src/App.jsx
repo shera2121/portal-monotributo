@@ -83,6 +83,7 @@ import {
   marcarGastoFijoPagadoMes
 } from './utils/gastosFijos.js';
 import { calcularResumenFinancieroInicio } from './utils/resumenFinancieroInicio.js';
+import { construirContextoAsistenteApp } from './utils/contextoAsistenteApp.js';
 import {
   eliminarStorageSeguro,
   guardarJsonSeguro,
@@ -908,6 +909,43 @@ function ClientPortalApp() {
     gastosFijos,
     totalACobrarBackend,
     unidades
+  ]);
+
+  const subTabActualAsistente =
+    tabActiva === 'ventas'
+      ? ventasSubTabExterna
+      : tabActiva === 'gastos'
+        ? gastosSubTabExterna
+        : tabActiva === 'monotributo'
+          ? monotributoSubTabExterna
+          : '';
+
+  const contextoAsistenteApp = useMemo(() => {
+    if (!clienteActual) return null;
+    return construirContextoAsistenteApp({
+      cliente: clienteActual,
+      planInfo: clienteActual?.planInfo || null,
+      calculos: calculosReales,
+      reglasMixtas,
+      unidades,
+      resumenFinanciero: resumenFinancieroActual,
+      alertasArca: portalData?.alertasArca || [],
+      solicitudesDocumentos: portalData?.solicitudesTramites || [],
+      activeTab: tabActiva,
+      subTab: subTabActualAsistente,
+      esSesionDemo
+    });
+  }, [
+    clienteActual,
+    calculosReales,
+    reglasMixtas,
+    unidades,
+    resumenFinancieroActual,
+    portalData?.alertasArca,
+    portalData?.solicitudesTramites,
+    tabActiva,
+    subTabActualAsistente,
+    esSesionDemo
   ]);
 
   useEffect(() => {
@@ -2324,18 +2362,12 @@ function ClientPortalApp() {
           {/* ASISTENTE CONTABLE Y DE AYUDA FLOTANTE ("ASISTENTE GR") */}
           <AsistenteGRWidget
             activeTab={tabActiva}
-            subTab={
-              tabActiva === 'ventas'
-                ? ventasSubTabExterna
-                : tabActiva === 'gastos'
-                  ? gastosSubTabExterna
-                  : tabActiva === 'monotributo'
-                    ? monotributoSubTabExterna
-                    : ''
-            }
+            subTab={subTabActualAsistente}
             cliente={clienteActual}
+            contextoApp={contextoAsistenteApp}
             resumenFinanciero={resumenFinancieroActual}
             calculos={calculosReales}
+            esSesionDemo={esSesionDemo}
             whatsappEstudio={
               clienteActual?.whatsappEstudio ||
               clienteActual?.telefonoEstudio ||

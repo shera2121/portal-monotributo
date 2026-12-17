@@ -1,15 +1,19 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
+  Loader2,
   MessageCircle,
   MessageSquareText,
   Send,
   Trash2,
   X
 } from 'lucide-react';
+import { consultarAsistenteGR } from '../services/api.js';
 import {
   construirUrlWhatsappAsistente,
+  normalizarAccionAsistente,
   obtenerSugerenciasContextuales,
+  parsearRespuestaRemotaAsistente,
   responderConsultaAsistente
 } from '../utils/asistenteContableGR.js';
 
@@ -17,15 +21,17 @@ const MENSAJE_BIENVENIDA = {
   id: 'bienvenida',
   rol: 'asistente',
   texto:
-    'Hola, soy el Asistente GR. Preguntame cómo usar cualquier parte de la app o elegí una consulta rápida abajo.'
+    'Hola, soy el Asistente GR. Preguntame sobre tu plan, cupos, honorarios, cuota, cómo usar cualquier parte de la app o normativa vigente.'
 };
 
 export default function AsistenteGRWidget({
   activeTab = 'inicio',
   subTab = '',
   cliente = null,
+  contextoApp = null,
   resumenFinanciero = null,
   calculos = null,
+  esSesionDemo = false,
   whatsappEstudio = '',
   ocultarBoton = false,
   onNavigateTab,
@@ -36,8 +42,10 @@ export default function AsistenteGRWidget({
   const [abierto, setAbierto] = useState(false);
   const [mensajes, setMensajes] = useState([MENSAJE_BIENVENIDA]);
   const [consulta, setConsulta] = useState('');
+  const [consultandoIa, setConsultandoIa] = useState(false);
   const mensajesFinRef = useRef(null);
   const inputRef = useRef(null);
+  const requestEpochRef = useRef(0);
 
   const sugerencias = useMemo(
     () => obtenerSugerenciasContextuales(activeTab, subTab),
@@ -76,46 +84,119 @@ export default function AsistenteGRWidget({
 
   if (ocultarBoton) return null;
 
-  const enviarConsulta = (textoBruto) => {
+  const enviarConsulta = async (textoBruto) => {
     const limpio = String(textoBruto || '').trim();
-    if (!limpio) return;
+    if (!limpio || consultandoIa) return;
 
-    const respuesta = responderConsultaAsistente(limpio, {
+    const historialPrevio = mensajes
+      .filter((m) => m.id !== 'bienvenida' && !m.cargando)
+      .slice(-4)
+      .map((m) => ({ rol: m.rol, texto: m.texto }));
+
+    const ahora = Date.now();
+    const idUsr = `usr-${ahora}`;
+    const idAst = `ast-${ahora + 1}`;
+    const epochActual = requestEpochRef.current + 1;
+    requestEpochRef.current = epochActual;
+
+    setConsulta('');
+
+    const respuestaLocal = responderConsultaAsistente(limpio, {
+      contextoApp,
       cliente,
       resumenFinanciero,
       calculos,
       whatsappEstudio
     });
 
-    const ahora = Date.now();
+    // En Modo Demo (sin backend real), responder al instante desde el motor local si conoce el tema
+    if (esSesionDemo && respuestaLocal.temaId !== 'sin_coincidencia') {
+      setMensajes((prev) => [
+        ...prev,
+        { id: idUsr, rol: 'usuario', texto: limpio },
+        {
+          id: idAst,
+          rol: 'asistente',
+          titulo: respuestaLocal.titulo,
+          texto: respuestaLocal.texto,
+          accion: normalizarAccionAsistente(respuestaLocal.accion),
+          derivarEstudio: Boolean(respuestaLocal.derivarEstudio),
+          recomendarWhatsApp: Boolean(respuestaLocal.recomendarWhatsApp),
+          urlWhatsapp: respuestaLocal.urlWhatsapp || urlWhatsappDirecto
+        }
+      ]);
+      return;
+    }
+
+    // Modo Real -> mostrar indicador "Pensando..." y consultar cascada Gemma 4 / Gemini en Bot1
+    setConsultandoIa(true);
     setMensajes((prev) => [
       ...prev,
-      { id: `usr-${ahora}`, rol: 'usuario', texto: limpio },
+      { id: idUsr, rol: 'usuario', texto: limpio },
       {
-        id: `ast-${ahora + 1}`,
+        id: idAst,
         rol: 'asistente',
-        titulo: respuesta.titulo,
-        texto: respuesta.texto,
-        accion: respuesta.accion || null,
-        recomendarWhatsApp: Boolean(respuesta.recomendarWhatsApp),
-        urlWhatsapp: respuesta.urlWhatsapp || urlWhatsappDirecto
+        cargando: true,
+        texto: 'Pensando...'
       }
     ]);
-    setConsulta('');
+
+    let respuestaFinal = null;
+    try {
+      const resRemota = await consultarAsistenteGR({
+        pregunta: limpio,
+        historial: historialPrevio,
+        contextoApp,
+        isDemo: esSesionDemo,
+        timeoutMs: 10000
+      });
+      respuestaFinal = parsearRespuestaRemotaAsistente(resRemota, {
+        pregunta: limpio,
+        cliente,
+        whatsappEstudio
+      });
+    } catch {
+      respuestaFinal = null;
+    }
+
+    if (epochActual !== requestEpochRef.current) return;
+
+    const elegida = respuestaFinal || respuestaLocal;
+    setConsultandoIa(false);
+    setMensajes((prev) =>
+      prev.map((m) =>
+        m.id === idAst
+          ? {
+              id: idAst,
+              rol: 'asistente',
+              cargando: false,
+              titulo: elegida.titulo,
+              texto: elegida.texto,
+              accion: normalizarAccionAsistente(elegida.accion),
+              derivarEstudio: Boolean(elegida.derivarEstudio ?? elegida.recomendarWhatsApp),
+              recomendarWhatsApp: Boolean(elegida.recomendarWhatsApp ?? elegida.derivarEstudio),
+              urlWhatsapp: elegida.urlWhatsapp || urlWhatsappDirecto
+            }
+          : m
+      )
+    );
   };
 
   const handleSubmit = (e) => {
     e.preventDefault();
-    enviarConsulta(consulta);
+    void enviarConsulta(consulta);
   };
 
   const handleLimpiar = () => {
+    requestEpochRef.current += 1;
+    setConsultandoIa(false);
     setMensajes([MENSAJE_BIENVENIDA]);
     setConsulta('');
     inputRef.current?.focus();
   };
 
-  const ejecutarAccionRespuesta = (accion) => {
+  const ejecutarAccionRespuesta = (accionRaw) => {
+    const accion = normalizarAccionAsistente(accionRaw);
     if (!accion) return;
     setAbierto(false);
 
@@ -193,34 +274,43 @@ export default function AsistenteGRWidget({
               ) : (
                 <div key={m.id} className="flex justify-start">
                   <div className="max-w-[92%] rounded-2xl rounded-tl-sm bg-white border border-slate-200 px-3.5 py-2.5 text-xs text-slate-800 space-y-2 shadow-sm">
-                    {m.titulo && (
-                      <p className="text-[11px] font-black text-petroleo uppercase tracking-wide">
-                        {m.titulo}
-                      </p>
-                    )}
-                    <p className="leading-relaxed font-medium">{m.texto}</p>
+                    {m.cargando ? (
+                      <div className="inline-flex items-center gap-2 text-petroleo font-bold">
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <span>Pensando...</span>
+                      </div>
+                    ) : (
+                      <>
+                        {m.titulo && (
+                          <p className="text-[11px] font-black text-petroleo uppercase tracking-wide">
+                            {m.titulo}
+                          </p>
+                        )}
+                        <p className="leading-relaxed font-medium whitespace-pre-line">{m.texto}</p>
 
-                    {m.accion && (
-                      <button
-                        type="button"
-                        onClick={() => ejecutarAccionRespuesta(m.accion)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-hueso hover:bg-hueso-border/60 border border-hueso-border text-petroleo font-extrabold text-[11px] transition"
-                      >
-                        <span>{m.accion.label}</span>
-                        <ArrowRight className="w-3.5 h-3.5 text-ladrillo" />
-                      </button>
-                    )}
+                        {m.accion && (
+                          <button
+                            type="button"
+                            onClick={() => ejecutarAccionRespuesta(m.accion)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-hueso hover:bg-hueso-border/60 border border-hueso-border text-petroleo font-extrabold text-[11px] transition"
+                          >
+                            <span>{m.accion.label}</span>
+                            <ArrowRight className="w-3.5 h-3.5 text-ladrillo" />
+                          </button>
+                        )}
 
-                    {m.recomendarWhatsApp && m.urlWhatsapp && (
-                      <a
-                        href={m.urlWhatsapp}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="w-full py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-[11px] flex items-center justify-center gap-1.5 shadow-sm transition"
-                      >
-                        <MessageCircle className="w-3.5 h-3.5 shrink-0" />
-                        <span>Consultar esto con GR Estudio por WhatsApp</span>
-                      </a>
+                        {(m.derivarEstudio || m.recomendarWhatsApp) && m.urlWhatsapp && (
+                          <a
+                            href={m.urlWhatsapp}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="w-full py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-[11px] flex items-center justify-center gap-1.5 shadow-sm transition"
+                          >
+                            <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+                            <span>Consultar esto con GR Estudio por WhatsApp</span>
+                          </a>
+                        )}
+                      </>
                     )}
                   </div>
                 </div>
@@ -237,8 +327,9 @@ export default function AsistenteGRWidget({
                   <button
                     key={sug}
                     type="button"
-                    onClick={() => enviarConsulta(sug)}
-                    className="text-left text-[11px] font-bold text-petroleo bg-white hover:bg-hueso/70 border border-slate-200 hover:border-ladrillo/50 px-2.5 py-1.5 rounded-xl transition leading-snug"
+                    disabled={consultandoIa}
+                    onClick={() => void enviarConsulta(sug)}
+                    className="text-left text-[11px] font-bold text-petroleo bg-white hover:bg-hueso/70 disabled:opacity-50 border border-slate-200 hover:border-ladrillo/50 px-2.5 py-1.5 rounded-xl transition leading-snug"
                   >
                     {sug}
                   </button>
@@ -257,13 +348,14 @@ export default function AsistenteGRWidget({
                 type="text"
                 value={consulta}
                 onChange={(e) => setConsulta(e.target.value)}
+                disabled={consultandoIa}
                 placeholder="Escribí tu duda (ej: extracto, seña, tope)..."
                 aria-label="Escribí tu duda para Asistente GR"
-                className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white text-xs font-medium text-slate-900 focus:outline-none focus:border-petroleo"
+                className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white text-xs font-medium text-slate-900 focus:outline-none focus:border-petroleo disabled:opacity-60"
               />
               <button
                 type="submit"
-                disabled={!consulta.trim()}
+                disabled={!consulta.trim() || consultandoIa}
                 aria-label="Enviar consulta"
                 className="p-2.5 rounded-xl bg-ladrillo hover:bg-ladrillo-dark disabled:opacity-45 text-white shrink-0 transition"
               >

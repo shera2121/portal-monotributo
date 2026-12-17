@@ -3082,3 +3082,86 @@ export async function guardarUnidadesExplotacionBackend({
     unidadesExplotacion: cuerpo.unidadesExplotacion
   });
 }
+
+/**
+ * 9. Consulta al Asistente GR (IA cascada Gemma 4 / Gemini + contextoApp + Drive KB).
+ * Solo envía el snapshot visible en pantalla (contextoApp) sin PIN ni planillas ajenas.
+ */
+export async function consultarAsistenteGR({
+  pregunta = '',
+  historial = [],
+  contextoApp = null,
+  isDemo = false,
+  timeoutMs = 10000
+} = {}) {
+  if (estaEnModoDemo() || isDemo === true) {
+    return {
+      ok: false,
+      demoLocal: true,
+      error: 'Modo Demo activo: usando motor local instantáneo.'
+    };
+  }
+
+  const urlBase = obtenerAppsScriptUrl();
+  if (!urlBase || !urlBase.startsWith('https://script.google.com/')) {
+    return {
+      ok: false,
+      error: 'URL de Apps Script no configurada.'
+    };
+  }
+
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timerId =
+    controller && timeoutMs > 0
+      ? setTimeout(() => {
+          try {
+            controller.abort();
+          } catch {
+            // Ignorar
+          }
+        }, timeoutMs)
+      : null;
+
+  try {
+    const historialCorto = Array.isArray(historial)
+      ? historial
+          .slice(-4)
+          .map((h) => ({
+            rol: h?.rol === 'usuario' ? 'usuario' : 'asistente',
+            texto: String(h?.texto || '').slice(0, 260)
+          }))
+      : [];
+
+    const res = await fetch(urlBase, {
+      method: 'POST',
+      redirect: 'follow',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({
+        action: 'asistente_gr',
+        payload: {
+          pregunta: String(pregunta || '').trim().slice(0, 600),
+          historial: historialCorto,
+          contextoApp: contextoApp && typeof contextoApp === 'object' ? contextoApp : null
+        }
+      }),
+      ...(controller ? { signal: controller.signal } : {})
+    });
+
+    const text = await res.text();
+    let json = {};
+    try {
+      json = JSON.parse(text);
+    } catch {
+      return { ok: false, error: 'Respuesta inválida del servidor.' };
+    }
+    return json;
+  } catch (err) {
+    return {
+      ok: false,
+      timeout: err?.name === 'AbortError',
+      error: err?.message || 'Error consultando Asistente GR.'
+    };
+  } finally {
+    if (timerId) clearTimeout(timerId);
+  }
+}

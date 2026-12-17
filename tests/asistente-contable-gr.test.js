@@ -7,8 +7,12 @@ import {
   BASE_CONOCIMIENTO_ASISTENTE,
   normalizarConsultaAsistente,
   obtenerSugerenciasContextuales,
-  responderConsultaAsistente
+  parsearRespuestaRemotaAsistente,
+  responderConsultaAsistente,
+  sanitizarRespuestaAsistente,
+  sanitizarTextoConocimiento
 } from '../src/utils/asistenteContableGR.js';
+import { construirContextoAsistenteApp } from '../src/utils/contextoAsistenteApp.js';
 
 test('BASE_CONOCIMIENTO_ASISTENTE posee al menos 20 temas curados y normalizador limpia tildes/puntuación', () => {
   assert.ok(BASE_CONOCIMIENTO_ASISTENTE.length >= 20);
@@ -157,4 +161,199 @@ test('AsistenteGRWidget.jsx y App.jsx cumplen posicionamiento responsive, oculta
   assert.match(appSrc, /onAbrirExtracto=/);
   assert.match(appSrc, /onAbrirGastosFijos=/);
   assert.match(appSrc, /onAbrirPrestamos=/);
+  assert.match(appSrc, /contextoApp=\{contextoAsistenteApp\}/);
+});
+
+test('construirContextoAsistenteApp arma snapshot completo con plan, cupos, honorarios, cuota, alertas y tablero sin exponer secretos', () => {
+  const cliente = {
+    Cliente: 'Panadería Norte SRL',
+    CUIT: '20123456789',
+    pin: 'SECRETO_PIN_999',
+    chatId: 'CHAT_PRIVADO_123',
+    Categoria_Actual: 'C',
+    Importe_Cuota: 80520.12,
+    Estado_Pago: 'PENDIENTE',
+    Fecha_Proximo_Vencimiento: '2026-12-20',
+    Dia_Vencimiento: 20,
+    honorarioMensual: 65000,
+    diaVtoHonorario: 10,
+    estadoHonorarios: 'PAGADO',
+    planInfo: {
+      codigo: 'BASICO',
+      nombre: 'Plan Básico',
+      limites: { maxFacturasMes: 10, maxGastosMes: 15 },
+      usoActual: { facturasMes: 0, gastosMes: 11 }
+    }
+  };
+
+  const contextoApp = construirContextoAsistenteApp({
+    cliente,
+    planInfo: cliente.planInfo,
+    calculos: { ventasTotales: 12000000, topeCat: 24171480.84, porcentaje: 49.6 },
+    reglasMixtas: {
+      esMixto: false,
+      unidadPrincipal: { tipo: 'COMERCIO' },
+      categoriaActual: 'C',
+      facturacion12mOficial: 12000000,
+      topeCat: 24171480.84,
+      pctTopeCategoria: 49.6,
+      art20: {
+        totalGastos: 5000000,
+        limiteArt20: 101288671,
+        porcentajeConsumido: 4.9,
+        porcentajeLimiteTexto: '80%'
+      }
+    },
+    unidades: [{ id: 'U-1', tipo: 'COMERCIO' }],
+    resumenFinanciero: {
+      nombreMes: 'Diciembre',
+      totalCobradoMes: 1500000,
+      efectivoEnCaja: 300000,
+      bancoBilletera: 1200000,
+      teDeben: 80000,
+      gastosMes: 200000,
+      gastosFijosPendientesCount: 1,
+      gastosFijosPendientes: 150000,
+      cuotaMensualPrestamosActivos: 70000,
+      reservaPrestamos: 70000,
+      reservaMonotributoYColchon: 305520.12,
+      limiteLibre: 774479.88
+    },
+    alertasArca: [
+      { titulo: 'Cuota mensual Monotributo', fecha: '2026-12-10', origen: 'GR Estudio' },
+      { titulo: 'Trámite CONSTANCIA', fecha: '2026-12-08', origen: 'Sistema' }
+    ],
+    solicitudesDocumentos: [
+      { tipo: 'VEP', estado: 'Disponible', fecha: '2026-12-05', urlPdf: 'https://drive.google.com/file' }
+    ],
+    activeTab: 'inicio',
+    subTab: '',
+    esSesionDemo: false
+  });
+
+  const serialized = JSON.stringify(contextoApp);
+  assert.equal(serialized.includes('SECRETO_PIN_999'), false);
+  assert.equal(serialized.includes('CHAT_PRIVADO_123'), false);
+  assert.equal(serialized.includes('EXCEL_MAESTRO'), false);
+
+  assert.equal(contextoApp.identificacion.categoria, 'Cat. C');
+  assert.equal(contextoApp.identificacion.actividadDeclarada, 'Comercio');
+  assert.equal(contextoApp.plan.cupoFacturasTexto, '0/10');
+  assert.equal(contextoApp.plan.cupoGastosTexto, '11/15');
+  assert.equal(contextoApp.plan.gastosRestantes, 4);
+  assert.match(contextoApp.honorarios.importeFormateado, /65\.000,00/);
+  assert.equal(contextoApp.honorarios.diaVencimiento, 10);
+  assert.equal(contextoApp.honorarios.estado, 'Pagado');
+  assert.match(contextoApp.cuotaMonotributo.importeFormateado, /80\.520,12/);
+  assert.equal(contextoApp.cuotaMonotributo.estado, 'Pendiente / No pagado');
+  assert.equal(contextoApp.buzonAlertas.cantidad, 2);
+  assert.equal(contextoApp.documentosEstudio.cantidad, 1);
+
+  // Preguntas reales sobre datos visibles responden exacto con derivarEstudio: false
+  const rPlan = responderConsultaAsistente('¿cuál es mi plan?', { contextoApp });
+  assert.equal(rPlan.derivarEstudio, false);
+  assert.match(rPlan.texto, /Plan Básico/);
+  assert.match(rPlan.texto, /0 de 10 facturas/);
+  assert.match(rPlan.texto, /11 de 15 gastos/);
+
+  const rGastosRest = responderConsultaAsistente('¿cuántos gastos me quedan este mes?', { contextoApp });
+  assert.equal(rGastosRest.derivarEstudio, false);
+  assert.match(rGastosRest.texto, /te quedan 4/);
+
+  const rHon = responderConsultaAsistente('¿de cuánto es el honorario del estudio y ya pagué los honorarios?', { contextoApp });
+  assert.equal(rHon.derivarEstudio, false);
+  assert.match(rHon.texto, /65\.000,00/);
+  assert.match(rHon.texto, /Pagado/);
+  assert.match(rHon.texto, /día 10/);
+
+  const rAlertas = responderConsultaAsistente('¿qué alertas tengo?', { contextoApp });
+  assert.equal(rAlertas.derivarEstudio, false);
+  assert.match(rAlertas.texto, /2 alertas/i);
+  assert.match(rAlertas.texto, /Cuota mensual Monotributo/);
+
+  const rCuota = responderConsultaAsistente('¿ya pagué la cuota del monotributo?', { contextoApp });
+  assert.equal(rCuota.derivarEstudio, false);
+  assert.match(rCuota.texto, /80\.520,12/);
+  assert.match(rCuota.texto, /Pendiente \/ No pagado/);
+});
+
+test('Marca blanca y citación legal oficial: sanitiza autores/handles/URLs/archivos pero preserva RG y Leyes', () => {
+  const textoSucio =
+    'Autora: Cra. María López @contadora_ejemplo — Ver https://portal-externo.com/monotributo — ' +
+    'Consultar en www.errepar.com o escribir a ajeno@estudioexterno.com. © Errepar Suscribirme.\n' +
+    'Según la RG 5616/2024 de ARCA, el código 5 aplica a Consumidor Final debajo de $ 10.000.000 (RG 5866/2026). ' +
+    'Control de compras: Art. 20 Ley de Monotributo (Ley 24.977 y Ley 27.743). Contacto oficial: gr.servicioscontable@gmail.com.';
+
+  const limpioKb = sanitizarTextoConocimiento(textoSucio);
+  assert.equal(/@contadora_ejemplo/.test(limpioKb), false);
+  assert.equal(/María López/.test(limpioKb), false);
+  assert.equal(/portal-externo/.test(limpioKb), false);
+  assert.equal(/errepar/i.test(limpioKb), false);
+  assert.equal(/ajeno@estudioexterno/.test(limpioKb), false);
+  assert.match(limpioKb, /RG 5616\/2024/);
+  assert.match(limpioKb, /RG 5866\/2026/);
+  assert.match(limpioKb, /Art\. 20 Ley de Monotributo/);
+  assert.match(limpioKb, /Ley 24\.977/);
+  assert.match(limpioKb, /Ley 27\.743/);
+  assert.match(limpioKb, /gr\.servicioscontable@gmail\.com/);
+
+  const respSucia =
+    'Según el PDF de la profesora Cra. Laura Gómez en [Base_Normativa_1] (carpeta de Google Drive @lauragomez https://ejemplo.com), ' +
+    'de acuerdo con la RG 5616/2024 y la RG 5866/2026 no hace falta DNI debajo de $ 10.000.000, y rige Art. 20 Ley de Monotributo.';
+  const respLimpia = sanitizarRespuestaAsistente(respSucia);
+
+  assert.equal(/\[Base_Normativa_1\]/.test(respLimpia), false);
+  assert.equal(/Google Drive/i.test(respLimpia), false);
+  assert.equal(/Laura Gómez/.test(respLimpia), false);
+  assert.equal(/@lauragomez/.test(respLimpia), false);
+  assert.equal(/https:\/\/ejemplo\.com/.test(respLimpia), false);
+  assert.match(respLimpia, /RG 5616\/2024/);
+  assert.match(respLimpia, /RG 5866\/2026/);
+  assert.match(respLimpia, /Art\. 20 Ley de Monotributo/);
+});
+
+test('parsearRespuestaRemotaAsistente sanitiza respuesta IA, normaliza acciones y cae limpio ante fallo', () => {
+  const okParsed = parsearRespuestaRemotaAsistente(
+    {
+      ok: true,
+      respuesta: 'Según el archivo de Drive @alguien: según la RG 5866/2026 podés facturar a Consumidor Final sin DNI.',
+      derivarEstudio: false,
+      accion: { label: 'Ir a Factura C', tipo: 'tab', payload: 'ventas:facturar' },
+      modeloUsado: 'gemma-4-31b-it'
+    },
+    { pregunta: '¿Necesito pedir DNI?' }
+  );
+  assert.ok(okParsed);
+  assert.equal(/@alguien/.test(okParsed.texto), false);
+  assert.match(okParsed.texto, /RG 5866\/2026/);
+  assert.equal(okParsed.derivarEstudio, false);
+  assert.deepEqual(okParsed.accion, {
+    label: 'Ir a Factura C',
+    tipo: 'nav',
+    payload: { tab: 'ventas', subTab: 'facturar' }
+  });
+
+  // Ante error o timeout remoto devuelve null para activar el respaldo local instantáneo
+  assert.equal(parsearRespuestaRemotaAsistente({ ok: false, error: 'Timeout' }), null);
+  assert.equal(parsearRespuestaRemotaAsistente(null), null);
+});
+
+test('Backend Bot1 AsistenteGR.js no accede jamás a planillas internas del estudio y sanitiza fuentes', () => {
+  const botSrc = fs.readFileSync(
+    path.resolve(process.cwd(), '..', 'apps-script-prod', 'AsistenteGR.js'),
+    'utf8'
+  );
+  // Sin lecturas de planillas maestras del estudio
+  assert.equal(/SpreadsheetApp\.getActiveSpreadsheet/.test(botSrc), false);
+  assert.equal(/pwaObtenerSpreadsheetActivo_/.test(botSrc), false);
+  assert.equal(/EXCEL_MAESTRO/.test(botSrc), false);
+  assert.equal(/Directorio Clientes/.test(botSrc), false);
+  assert.equal(/Control de Vencimientos/.test(botSrc), false);
+  assert.equal(/Control de Alertas/.test(botSrc), false);
+  assert.equal(/Registro de Comprobantes/.test(botSrc), false);
+
+  assert.match(botSrc, /CARPETA_KB_MONOTRIBUTO_ID/);
+  assert.match(botSrc, /gemma-4-31b-it/);
+  assert.match(botSrc, /asistenteSanitizarTextoConocimiento_/);
+  assert.match(botSrc, /asistenteSanitizarRespuesta_/);
 });

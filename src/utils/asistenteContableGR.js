@@ -4,6 +4,87 @@ import { formatARS, formatCUIT } from './fiscalCalculations.js';
 
 export const WHATSAPP_ESTUDIO_DEFAULT = '5493874071920';
 
+/**
+ * Anonimiza apuntes y textos eliminando handles @..., URLs externas,
+ * emails ajenos y créditos de autoría/portales, manteniendo intactas
+ * las citas legales oficiales (Leyes, Artículos, Decretos y RG de ARCA).
+ */
+export function sanitizarTextoConocimiento(texto = '') {
+  if (!texto) return '';
+  const TOKEN_EMAIL_GR = '__EMAIL_OFICIAL_GR_ESTUDIO__';
+  let limpio = String(texto).replace(/gr\.servicioscontable@gmail\.com/gi, TOKEN_EMAIL_GR);
+
+  limpio = limpio
+    .replace(/https?:\/\/[^\s)\]]+/gi, '')
+    .replace(/\bwww\.[^\s)\]]+/gi, '')
+    .replace(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/gi, '')
+    .replace(/(^|[\s(,;])@[a-zA-Z0-9._-]+/g, '$1')
+    .replace(
+      /^\s*(?:Autor|Autora|Autores|Elaborado\s+por|Redactado\s+por|Compilado\s+por|Profesora?|Docente|Disertante|Redacci[oó]n|Colaboraci[oó]n)\s*:.*$/gim,
+      ''
+    )
+    .replace(
+      /^\s*.*(?:\bsuscribirme\b|\bsuscribite\b|©|\bcopyright\b|\btodos\s+los\s+derechos\s+reservados\b).*$/gim,
+      ''
+    )
+    .replace(
+      /\b(?:C\.?P\.?|Cra?\.?|Cdor?a?\.?)\s+[A-ZÁÉÍÓÚÑ][a-záéíóúñ]+(?:\s+[A-ZÁÉÍÓÚÑ][a-záéíóúñ]+){0,3}/g,
+      ''
+    )
+    .replace(
+      /\b(?:Errepar|iProfesional|Infobae|El\s+Cronista|Trivia\s+CPCE|Contador\s+en\s+Red|Blog\s+del\s+Contador|Ignacio\s+Online|Econoblog)\b/gi,
+      ''
+    );
+
+  return limpio
+    .replace(new RegExp(TOKEN_EMAIL_GR, 'g'), 'gr.servicioscontable@gmail.com')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+/**
+ * Filtro defensivo sobre la respuesta generada para eliminar handles @...,
+ * URLs externas o menciones a archivos/PDFs/autores sin tocar citas oficiales.
+ */
+export function sanitizarRespuestaAsistente(respuesta = '') {
+  if (!respuesta) return '';
+  const TOKEN_EMAIL_GR = '__EMAIL_OFICIAL_GR_ESTUDIO__';
+  let limpio = String(respuesta).replace(/gr\.servicioscontable@gmail\.com/gi, TOKEN_EMAIL_GR);
+
+  limpio = limpio
+    .replace(/\[Base_[^\]]+\]/gi, '')
+    .replace(/https?:\/\/[^\s)\]]+/gi, '')
+    .replace(/\bwww\.[^\s)\]]+/gi, '')
+    .replace(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/gi, '')
+    .replace(/(^|[\s(,;])@[a-zA-Z0-9._-]+/g, '$1')
+    .replace(
+      /\b(?:C\.?P\.?|Cra?\.?|Cdor?a?\.?)\s+[A-ZÁÉÍÓÚÑ][a-záéíóúñ]+(?:\s+[A-ZÁÉÍÓÚÑ][a-záéíóúñ]+){0,3}/g,
+      ''
+    )
+    .replace(
+      /\b(?:Errepar|iProfesional|Infobae|El\s+Cronista|Trivia\s+CPCE|Contador\s+en\s+Red|Blog\s+del\s+Contador|Ignacio\s+Online|Econoblog)\b/gi,
+      ''
+    )
+    .replace(
+      /\bseg[uú]n\s+(?:el|los|la|las)\s+(?:archivo|archivos|documento|documentos|manual|manuales|pdf|pdfs|apunte|apuntes|planilla|planillas|autor|autora|autores|profesora|profesor|docente)s?\b[^.,;:!\n]*/gi,
+      ''
+    )
+    .replace(
+      /\ben\s+(?:el|la|los|las)\s+(?:archivo|archivos|documento|documentos|manual|pdf|planilla|carpeta\s+de\s+(?:google\s+)?drive)\b[^.,;:!\n]*/gi,
+      ''
+    )
+    .replace(/\bcarpeta\s+(?:de\s+)?(?:google\s+)?drive\b/gi, '');
+
+  return limpio
+    .replace(new RegExp(TOKEN_EMAIL_GR, 'g'), 'gr.servicioscontable@gmail.com')
+    .replace(/\s+([.,;:])/g, '$1')
+    .replace(/^\s*[,;:]\s*/gm, '')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 export function normalizarConsultaAsistente(texto = '') {
   return String(texto || '')
     .normalize('NFD')
@@ -124,11 +205,101 @@ export function detectarTemaFiscalSensible(pregunta = '') {
       'Este tema requiere analizar tu situación fiscal particular (padrón ARCA, DGR o declaraciones), y por seguridad no debe resolverse con una respuesta automática. Escribinos directo por WhatsApp así un Contador Público de GR Estudio revisa tu caso.',
     accion: null,
     recomendarWhatsApp: true,
+    derivarEstudio: true,
     esTemaSensible: true
   };
 }
 
 export const BASE_CONOCIMIENTO_ASISTENTE = [
+  {
+    id: 'plan_y_cupos',
+    titulo: 'Tu plan y cupos disponibles del mes',
+    frasesClave: [
+      'cual es mi plan',
+      'que plan tengo',
+      'cuantas facturas me quedan',
+      'cuantos gastos me quedan',
+      'cuantos gastos puedo subir',
+      'cuantas facturas puedo hacer',
+      'cupo del mes',
+      'limite del plan'
+    ],
+    palabrasClave: ['plan', 'cupo', 'cupos', 'quedan', 'restantes', 'basico', 'plus', 'elite'],
+    pesoExtra: 4,
+    responder: ({ contextoApp, cliente }) => {
+      const plan = contextoApp?.plan || null;
+      const planNombre = plan?.nombre || cliente?.planInfo?.nombre || 'Plan Básico';
+      if (plan) {
+        const factTxt =
+          plan.maxFacturasMes !== null
+            ? `${plan.facturasUsadas} de ${plan.maxFacturasMes} facturas (te quedan ${plan.facturasRestantes})`
+            : `${plan.facturasUsadas} facturas usadas (ilimitadas en tu plan)`;
+        const gastosTxt =
+          plan.maxGastosMes !== null
+            ? `${plan.gastosUsados} de ${plan.maxGastosMes} gastos (te quedan ${plan.gastosRestantes})`
+            : `${plan.gastosUsados} gastos cargados (ilimitados en tu plan)`;
+        return `Tenés activo el ${planNombre}. Este mes llevás ${factTxt} y ${gastosTxt}.`;
+      }
+      return `Tenés activo el ${planNombre}. Podés revisar tus cupos usados del mes desde "Mi Monotributo → Cuota / VEP" o al pie de la pantalla.`;
+    },
+    accion: { label: 'Ver mi plan', tipo: 'nav', payload: { tab: 'monotributo', subTab: 'cuota' } }
+  },
+  {
+    id: 'honorarios_estudio',
+    titulo: 'Honorarios de GR Estudio',
+    frasesClave: [
+      'de cuanto es el honorario',
+      'cuanto es el honorario',
+      'cuanto pago al estudio',
+      'cuanto son los honorarios',
+      'ya pague los honorarios',
+      'estado de honorarios',
+      'cuando vencen los honorarios'
+    ],
+    palabrasClave: ['honorario', 'honorarios', 'estudio', 'abono', 'mensualidad'],
+    pesoExtra: 4,
+    responder: ({ contextoApp, cliente }) => {
+      const hon = contextoApp?.honorarios;
+      if (hon) {
+        return `Tu honorario mensual de GR Estudio es de ${hon.importeFormateado}, vence el día ${hon.diaVencimiento} de cada mes y figura como ${hon.estado}.`;
+      }
+      const imp = Number(cliente?.honorarioMensual ?? cliente?.Honorario_Mensual ?? 0);
+      const impTxt = imp > 0 ? formatARS(imp) : 'a confirmar';
+      const dia = cliente?.diaVtoHonorario || 10;
+      return `Tu honorario mensual de GR Estudio es de ${impTxt} (vto. día ${dia}). Podés ver su estado y subir el comprobante desde "Mi Monotributo → Cuota / VEP".`;
+    },
+    accion: { label: 'Ver Honorarios en Cuota / VEP', tipo: 'nav', payload: { tab: 'monotributo', subTab: 'cuota' } }
+  },
+  {
+    id: 'alertas_y_documentos',
+    titulo: 'Buzón de Alertas ARCA y Documentos',
+    frasesClave: [
+      'que alertas tengo',
+      'tengo alertas',
+      'buzon de alertas',
+      'donde bajo mi constancia',
+      'donde descargo el vep',
+      'que documentos tengo',
+      'documentos del estudio'
+    ],
+    palabrasClave: ['alertas', 'alerta', 'buzon', 'documentos', 'documento', 'constancia'],
+    pesoExtra: 3,
+    responder: ({ contextoApp }) => {
+      const buz = contextoApp?.buzonAlertas;
+      const docs = contextoApp?.documentosEstudio;
+      if (buz || docs) {
+        const cantAl = buz?.cantidad ?? 0;
+        const cantDoc = docs?.cantidad ?? 0;
+        const titulosAl =
+          cantAl > 0 && Array.isArray(buz?.alertas)
+            ? `: ${buz.alertas.slice(0, 3).map((a) => a.titulo).join(', ')}`
+            : '';
+        return `Tenés ${cantAl} ${cantAl === 1 ? 'alerta' : 'alertas'} en tu Buzón ARCA${titulosAl}, y ${cantDoc} ${cantDoc === 1 ? 'documento disponible' : 'documentos disponibles'} del estudio para ver o descargar en "Mi Monotributo → Cuota / VEP".`;
+      }
+      return 'En "Mi Monotributo → Cuota / VEP" encontrás tu Buzón de Alertas ARCA y la sección "Documentos del Estudio" para descargar tus VEPs, constancias y comprobantes enviados.';
+    },
+    accion: { label: 'Ir a Alertas y Documentos', tipo: 'nav', payload: { tab: 'monotributo', subTab: 'cuota' } }
+  },
   {
     id: 'tu_plata_disponible',
     titulo: 'Tu plata y disponible libre',
@@ -143,21 +314,28 @@ export const BASE_CONOCIMIENTO_ASISTENTE = [
     ],
     palabrasClave: ['retirar', 'sacar', 'gastar', 'libre', 'disponible', 'plata', 'colchon'],
     pesoExtra: 2,
-    responder: ({ resumenFinanciero }) => {
-      if (resumenFinanciero && Number(resumenFinanciero.totalCobradoMes) > 0) {
-        const libre = formatARS(resumenFinanciero.limiteLibre || 0);
+    responder: ({ contextoApp, resumenFinanciero }) => {
+      const tp = contextoApp?.tuPlata || null;
+      const cobrado = tp ? Number(tp.cobradoMes || 0) : Number(resumenFinanciero?.totalCobradoMes || 0);
+      if (cobrado > 0) {
+        const libre = formatARS(tp ? tp.disponibleLibre : resumenFinanciero?.limiteLibre || 0);
         const monoYColchon = formatARS(
-          resumenFinanciero.reservaMonotributoYColchon ??
-            (Number(resumenFinanciero.reservaMonotributo || 0) +
-              Number(resumenFinanciero.colchonFinanciero || 0))
+          tp
+            ? tp.reservaMonotributoYColchon
+            : resumenFinanciero?.reservaMonotributoYColchon ??
+                (Number(resumenFinanciero?.reservaMonotributo || 0) +
+                  Number(resumenFinanciero?.colchonFinanciero || 0))
         );
-        const fijosPend = Number(resumenFinanciero.gastosFijosPendientes || 0);
-        const cuotaPrest = Number(resumenFinanciero.reservaPrestamos || 0);
-        const ingresoPrest = Number(resumenFinanciero.ingresoPrestamosMes || 0);
+        const fijosPend = tp ? Number(tp.gastosFijosPendientesTotal || 0) : Number(resumenFinanciero?.gastosFijosPendientes || 0);
+        const cuotaPrest = tp ? Number(tp.reservaPrestamos || 0) : Number(resumenFinanciero?.reservaPrestamos || 0);
+        const ingresoPrest = tp ? Number(tp.ingresoPrestamosMes || 0) : Number(resumenFinanciero?.ingresoPrestamosMes || 0);
+        const enDeficit = tp ? tp.gastosSuperanCobrado : resumenFinanciero?.gastosSuperanCobrado;
+        const faltante = tp ? tp.faltanteParaCubrir : resumenFinanciero?.faltanteParaCubrir || 0;
+        const mes = tp?.mes || resumenFinanciero?.nombreMes || 'este mes';
 
-        if (resumenFinanciero.gastosSuperanCobrado) {
+        if (enDeficit) {
           return (
-            `Según lo registrado en ${resumenFinanciero.nombreMes || 'este mes'}, tus gastos y obligaciones superan lo cobrado por ${formatARS(resumenFinanciero.faltanteParaCubrir || 0)}, por eso hoy tu disponible libre es $ 0,00.` +
+            `Según lo registrado en ${mes}, tus gastos y obligaciones superan lo cobrado por ${formatARS(faltante)}, por eso hoy tu disponible libre es $ 0,00.` +
             (fijosPend > 0 ? ` Tenés ${formatARS(fijosPend)} en gastos fijos pendientes.` : '') +
             (cuotaPrest > 0 ? ` Tu cuota de préstamo pendiente es de ${formatARS(cuotaPrest)}.` : '') +
             ` Conviene sumar nuevos cobros o reclamar lo que te deben antes de retirar dinero.`
@@ -193,12 +371,18 @@ export const BASE_CONOCIMIENTO_ASISTENTE = [
       'efectivo en caja',
       'banco billetera',
       'te deben',
+      'cuanto me deben',
       'cobros pendientes',
       'de donde sale cada caja'
     ],
     palabrasClave: ['efectivo', 'caja', 'banco', 'billetera', 'deben', 'saldo', 'cobros'],
-    responder: () =>
-      'Efectivo en caja suma tus ventas en efectivo (más ingresos de cambio y menos retiros en Comercio). Banco / Billetera suma cobros por transferencia, QR, Mercado Pago o tarjeta sin duplicar facturas con caja. Te deben agrupa fiados y facturas pendientes de cobro; al marcarlos como cobrados pasan al saldo real.',
+    responder: ({ contextoApp }) => {
+      const tp = contextoApp?.tuPlata;
+      if (tp) {
+        return `Este mes tenés ${formatARS(tp.efectivoEnCaja)} en Efectivo en caja, ${formatARS(tp.bancoBilletera)} en Banco / Billetera y ${formatARS(tp.teDeben)} en Te deben (fiados y facturas pendientes). Efectivo suma caja presencial; Banco suma transferencias/QR sin duplicar con caja.`;
+      }
+      return 'Efectivo en caja suma tus ventas en efectivo (más ingresos de cambio y menos retiros en Comercio). Banco / Billetera suma cobros por transferencia, QR, Mercado Pago o tarjeta sin duplicar facturas con caja. Te deben agrupa fiados y facturas pendientes de cobro; al marcarlos como cobrados pasan al saldo real.';
+    },
     accion: { label: 'Ir a Cobros pendientes', tipo: 'nav', payload: { tab: 'ventas', subTab: 'pendientes' } }
   },
   {
@@ -416,10 +600,18 @@ export const BASE_CONOCIMIENTO_ASISTENTE = [
     ],
     palabrasClave: ['tope', 'topes', 'categoria', 'facturar', 'anual', 'recategorizacion', 'semaforo'],
     pesoExtra: 2,
-    responder: ({ cliente, calculos }) => {
-      const cat = cliente?.Categoria_Actual ? `Categoría ${cliente.Categoria_Actual}` : 'tu categoría actual';
+    responder: ({ contextoApp, cliente, calculos }) => {
+      const cat = contextoApp?.identificacion?.categoria
+        ? contextoApp.identificacion.categoria
+        : cliente?.Categoria_Actual
+          ? `Categoría ${cliente.Categoria_Actual}`
+          : 'tu categoría actual';
+      const topes = contextoApp?.misTopes;
+      if (topes && topes.topeCategoria > 0) {
+        return `En ${cat} llevás facturados ${formatARS(topes.facturacion12m)} en los últimos 12 meses (${topes.pctFacturacionUsado}% del tope de ${formatARS(topes.topeCategoria)}, te quedan ${formatARS(topes.disponibleAntesDeSubir)} antes de recategorizar). En compras/gastos llevás ${formatARS(topes.gastosAcumulados12m)} sobre un límite de ${formatARS(topes.limiteAnualGastos)} (${topes.porcentajeTopeArt20} Art. 20 Ley de Monotributo).`;
+      }
       const tope = calculos?.topeCat ? ` (${formatARS(calculos.topeCat)} anuales)` : '';
-      return `La barra superior y "Mi Monotributo → ¿Cuánto?" suman lo facturado en los últimos 12 meses móviles frente al tope de ${cat}${tope}. Si vas en verde estás cubierto; cerca del 80% conviene simular la próxima factura antes de emitir para anticipar una recategorización.`;
+      return `La barra superior y "Mi Monotributo → Mis Topes" suman lo facturado en los últimos 12 meses móviles frente al tope de ${cat}${tope}. Si vas en verde estás cubierto; cerca del 80% conviene simular la próxima factura antes de emitir.`;
     },
     accion: { label: 'Ver Mis Topes', tipo: 'nav', payload: { tab: 'monotributo', subTab: 'cuanto' } }
   },
@@ -436,7 +628,7 @@ export const BASE_CONOCIMIENTO_ASISTENTE = [
     palabrasClave: ['40', '80', 'art', '20', 'cuentan', 'compras', 'operativos', 'mercaderia'],
     pesoExtra: 2,
     responder: () =>
-      'Para el Monotributo cuentan tus compras de mercadería y gastos operativos vinculados a tu actividad (con factura o ticket respaldado). ARCA controla que en 12 meses no superen el 40% del tope de Categoría K si hacés Servicios, o el 80% si hacés Comercio. Cuotas de préstamos y retiros personales no suman acá.',
+      'Para el Monotributo cuentan tus compras de mercadería y gastos operativos vinculados a tu actividad (con factura o ticket respaldado). Según el Art. 20 de la Ley de Monotributo, ARCA controla que en 12 meses no superen el 40% del tope de Categoría K si hacés Servicios, o el 80% si hacés Comercio. Cuotas de préstamos y retiros personales no suman acá.',
     accion: { label: 'Ver control en Mi Monotributo', tipo: 'nav', payload: { tab: 'monotributo', subTab: 'cuanto' } }
   },
   {
@@ -444,14 +636,24 @@ export const BASE_CONOCIMIENTO_ASISTENTE = [
     titulo: 'Cuota mensual y VEP',
     frasesClave: [
       'cuando vence mi cuota',
+      'cuanto pago de monotributo',
+      'ya pague la cuota',
+      'ya pague el monotributo',
       'descargar vep',
       'pedir vep',
+      'cuando vence mi vep',
       'constancia monotributo',
       'pago vep'
     ],
-    palabrasClave: ['vep', 'vence', 'vencimiento', 'constancia', 'dia 20', 'mensual'],
-    pesoExtra: 2,
-    responder: ({ cliente }) => {
+    palabrasClave: ['vep', 'vence', 'vencimiento', 'constancia', 'dia 20', 'mensual', 'cuota', 'monotributo'],
+    pesoExtra: 3,
+    responder: ({ contextoApp, cliente }) => {
+      const c = contextoApp?.cuotaMonotributo;
+      if (c) {
+        const vtoTxt = c.fechaVencimiento ? `${c.fechaVencimiento} (día ${c.diaVencimiento})` : `día ${c.diaVencimiento}`;
+        const vepTxt = c.vepDisponible ? ' Tenés un VEP listo para descargar.' : '';
+        return `Tu cuota mensual del Monotributo es de ${c.importeFormateado}, vence el ${vtoTxt} y figura como ${c.estado}.${vepTxt} Si subís el comprobante como "Pago VEP / Monotributo", Inicio deja de reservarte ese monto para no contarlo dos veces.`;
+      }
       const dia = cliente?.Dia_Vencimiento || 20;
       const cuota = cliente?.Importe_Cuota > 0 ? ` (${formatARS(cliente.Importe_Cuota)})` : '';
       return `La cuota mensual del Monotributo${cuota} vence habitualmente el día ${dia} de cada mes. En "Mi Monotributo → Cuota / VEP" podés pedir o descargar tu VEP y tu constancia. Si cargás el comprobante como "Pago VEP / Monotributo", Inicio deja de reservarte ese monto para no descontarlo dos veces.`;
@@ -564,9 +766,80 @@ function calcularPuntajeTema(tema, qNormalizada, tokensConsulta) {
   return score;
 }
 
+export function normalizarAccionAsistente(accionRaw = null) {
+  if (!accionRaw || typeof accionRaw !== 'object') return null;
+  const label = String(accionRaw.label || '').trim();
+  const tipo = String(accionRaw.tipo || '').trim();
+  if (!label || !tipo) return null;
+
+  if (tipo === 'tab' || tipo === 'nav') {
+    if (typeof accionRaw.payload === 'string') {
+      const [tabPart, subPart = ''] = accionRaw.payload.split(':');
+      return {
+        label,
+        tipo: 'nav',
+        payload: { tab: tabPart || 'inicio', subTab: subPart }
+      };
+    }
+    const obj = accionRaw.payload && typeof accionRaw.payload === 'object' ? accionRaw.payload : {};
+    return {
+      label,
+      tipo: 'nav',
+      payload: { tab: obj.tab || 'inicio', subTab: obj.subTab || '' }
+    };
+  }
+
+  if (tipo === 'extracto' || tipo === 'gastosFijos') {
+    return { label, tipo, payload: accionRaw.payload ?? null };
+  }
+
+  if (tipo === 'prestamos') {
+    const solapa =
+      typeof accionRaw.payload === 'string'
+        ? accionRaw.payload
+        : accionRaw.payload?.solapa || 'evaluar';
+    return { label, tipo: 'prestamos', payload: { solapa } };
+  }
+
+  return null;
+}
+
+export function parsearRespuestaRemotaAsistente(
+  rawResp = null,
+  { pregunta = '', cliente = null, whatsappEstudio = '' } = {}
+) {
+  const urlWhatsapp = construirUrlWhatsappAsistente({
+    pregunta,
+    cliente,
+    whatsappEstudio
+  });
+  const textoBruto = String(rawResp?.respuesta || '').trim();
+  if (!rawResp?.ok || !textoBruto) {
+    return null;
+  }
+
+  const textoLimpio = sanitizarRespuestaAsistente(textoBruto);
+  if (!textoLimpio) return null;
+
+  const esSensible = Boolean(detectarTemaFiscalSensible(pregunta));
+  const derivarEstudio = Boolean(rawResp?.derivarEstudio) || esSensible;
+
+  return {
+    temaId: 'ia_asistente_gr',
+    titulo: 'Asistente GR',
+    texto: textoLimpio,
+    accion: normalizarAccionAsistente(rawResp?.accion),
+    recomendarWhatsApp: derivarEstudio,
+    derivarEstudio,
+    esTemaSensible: esSensible,
+    modeloUsado: rawResp?.modeloUsado || null,
+    urlWhatsapp
+  };
+}
+
 export function responderConsultaAsistente(
   pregunta = '',
-  { cliente = null, resumenFinanciero = null, calculos = null, whatsappEstudio = '' } = {}
+  { contextoApp = null, cliente = null, resumenFinanciero = null, calculos = null, whatsappEstudio = '' } = {}
 ) {
   const preguntaLimpia = String(pregunta || '').trim();
   const qNorm = normalizarConsultaAsistente(preguntaLimpia);
@@ -580,9 +853,10 @@ export function responderConsultaAsistente(
     return {
       temaId: 'vacio',
       titulo: '¿En qué te ayudo?',
-      texto: 'Escribí tu consulta (por ejemplo: extracto, seña, disponible libre, préstamo o tope) o tocá una de las preguntas rápidas.',
+      texto: 'Escribí tu consulta (por ejemplo: plan, honorarios, extracto, seña, disponible libre o préstamo) o tocá una de las preguntas rápidas.',
       accion: null,
       recomendarWhatsApp: false,
+      derivarEstudio: false,
       esTemaSensible: false,
       urlWhatsapp
     };
@@ -593,6 +867,7 @@ export function responderConsultaAsistente(
   if (sensible) {
     return {
       ...sensible,
+      derivarEstudio: true,
       urlWhatsapp
     };
   }
@@ -611,12 +886,20 @@ export function responderConsultaAsistente(
   }
 
   if (mejorTema && mejorScore >= 2) {
+    const respuestaGenerada = mejorTema.responder({
+      contextoApp,
+      cliente,
+      resumenFinanciero,
+      calculos,
+      pregunta: preguntaLimpia
+    });
     return {
       temaId: mejorTema.id,
       titulo: mejorTema.titulo,
-      texto: mejorTema.responder({ cliente, resumenFinanciero, calculos, pregunta: preguntaLimpia }),
+      texto: sanitizarRespuestaAsistente(respuestaGenerada),
       accion: mejorTema.accion || null,
       recomendarWhatsApp: false,
+      derivarEstudio: false,
       esTemaSensible: false,
       urlWhatsapp
     };
@@ -630,6 +913,7 @@ export function responderConsultaAsistente(
       'No encontré una guía exacta para esa consulta dentro de la app. Para darte una respuesta precisa sobre tu situación, escribinos directo por WhatsApp y te responde GR Estudio.',
     accion: null,
     recomendarWhatsApp: true,
+    derivarEstudio: true,
     esTemaSensible: false,
     urlWhatsapp
   };
