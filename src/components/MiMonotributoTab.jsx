@@ -78,6 +78,7 @@ export default function MiMonotributoTab({
   onGuardarSuscripcionPush,
   onSolicitarVep,
   onSolicitarConstancia,
+  onIrACargarPago,
   onAbrirUpgradePlan,
   onToast
 }) {
@@ -150,13 +151,43 @@ export default function MiMonotributoTab({
   const esExentoCuota = Boolean(
     cliente?.esExentoCuota || calculos?.esExentoCuota || estadoPagoNorm.includes('EXENTO')
   );
+  const esPagoVepPagado =
+    !estadoPagoNorm.includes('NO PAGADO') &&
+    !estadoPagoNorm.includes('PENDIENTE') &&
+    (estadoPagoNorm.includes('PAG') || estadoPagoNorm.includes('CONFIRMAD'));
   const estiloPago = esExentoCuota
     ? { label: 'EXENTO ($0)', cls: 'bg-sky-100 text-petroleo border-petroleo/30' }
-    : estadoPagoNorm.includes('PAG')
+    : esPagoVepPagado
       ? { label: 'Pagado', cls: 'bg-emerald-100 text-emerald-800 border-emerald-200' }
       : estadoPagoNorm.includes('VENC')
         ? { label: 'Vencido', cls: 'bg-red-100 text-red-800 border-red-200' }
-        : { label: 'Pendiente', cls: 'bg-amber-100 text-amber-900 border-amber-200' };
+        : { label: 'Pendiente / No pagado', cls: 'bg-amber-100 text-amber-900 border-amber-200' };
+
+  const honorarioMensualNum = Number(cliente?.honorarioMensual ?? cliente?.Honorario_Mensual ?? 0) || 0;
+  const diaVtoHonNum = Number(cliente?.diaVtoHonorario ?? 10) || 10;
+  const estadoHonNorm = String(cliente?.estadoHonorarios || 'PENDIENTE').toUpperCase();
+  const esHonPagado =
+    !estadoHonNorm.includes('NO PAGADO') &&
+    !estadoHonNorm.includes('PENDIENTE') &&
+    (estadoHonNorm.includes('PAG') || estadoHonNorm.includes('CONFIRMAD'));
+  const estiloHonorarios = esHonPagado
+    ? { label: 'Pagado', cls: 'bg-emerald-100 text-emerald-800 border-emerald-200' }
+    : estadoHonNorm.includes('VENC')
+      ? { label: 'Vencido', cls: 'bg-red-100 text-red-800 border-red-200' }
+      : estadoHonNorm.includes('POR VENCER')
+        ? { label: 'Por vencer', cls: 'bg-amber-100 text-amber-900 border-amber-200' }
+        : { label: 'Pendiente / No pagado', cls: 'bg-amber-100 text-amber-900 border-amber-200' };
+
+  const constanciaVigenteObj =
+    cliente?.constanciaDisponible?.vigente && cliente?.constanciaDisponible?.urlPdf
+      ? cliente.constanciaDisponible
+      : null;
+  const constanciaDesactualizada = Boolean(
+    cliente?.constanciaDisponible && !cliente?.constanciaDisponible?.vigente
+  );
+  const constanciaPendiente = Boolean(
+    cliente?.constanciaSolicitadaPendiente || cliente?.solicitudConstanciaPendiente
+  );
 
   const cuotaDesgloseActual = cliente?.cuotaDesglose || calculos?.cuotaActualDesglose || null;
   const exencionesActivas = Array.isArray(cliente?.exencionesActivas)
@@ -242,23 +273,26 @@ export default function MiMonotributoTab({
   };
 
   const handleDescargarConstancia = () => {
-    if (cliente?.constanciaDisponible?.urlPdf) {
-      window.open(cliente.constanciaDisponible.urlPdf, '_blank', 'noopener,noreferrer');
-      onToast?.('Abriendo Constancia en PDF...');
+    if (constanciaVigenteObj?.urlPdf) {
+      window.open(constanciaVigenteObj.urlPdf, '_blank', 'noopener,noreferrer');
+      onToast?.('Abriendo Constancia vigente en PDF...');
       return;
     }
-    const blob = generarPdfConstancia(cliente);
-    descargarBlob(blob, `Constancia_Monotributo_${cliente.CUIT}.pdf`);
-    onToast?.('Constancia de Monotributo descargada en PDF.');
+    onToast?.(
+      'Tu constancia está desactualizada o sin emitir para el mes actual. Solicitá una renovación al estudio.',
+      'error'
+    );
   };
 
   const handleCompartirConstancia = async () => {
-    const blob = cliente?.constanciaDisponible?.urlPdf ? null : generarPdfConstancia(cliente);
+    if (!constanciaVigenteObj?.urlPdf) {
+      onToast?.('Primero solicitá la constancia vigente del mes al estudio.', 'error');
+      return;
+    }
     const res = await compartirDocumento({
       titulo: `Constancia Monotributo — ${cliente.Cliente}`,
       texto: `Constancia Monotributo (${cliente.Cliente} — CUIT ${formatCUIT(cliente.CUIT)})`,
-      url: cliente?.constanciaDisponible?.urlPdf || undefined,
-      blob,
+      url: constanciaVigenteObj.urlPdf,
       nombreArchivo: `Constancia_Monotributo_${cliente.CUIT}.pdf`
     });
     if (res.shared) {
@@ -426,6 +460,40 @@ export default function MiMonotributoTab({
                 <FileBadge2 className="w-4 h-4 shrink-0" />
                 <span>Constancia Monotributo</span>
               </button>
+            </div>
+
+            {onIrACargarPago && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => onIrACargarPago('Pago VEP / Monotributo')}
+                  className="py-2.5 px-3 rounded-xl border border-petroleo/30 bg-petroleo-50/70 hover:bg-petroleo-50 text-petroleo font-extrabold text-xs transition"
+                >
+                  Subir comprobante de pago VEP
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onIrACargarPago('Pago Honorarios')}
+                  className="py-2.5 px-3 rounded-xl border border-ladrillo/30 bg-amber-50/60 hover:bg-amber-50 text-ladrillo-dark font-extrabold text-xs transition"
+                >
+                  Subir comprobante de Honorarios
+                </button>
+              </div>
+            )}
+
+            {/* TARJETA HONORARIOS DEL ESTUDIO */}
+            <div className="rounded-2xl bg-[#F8FAFC] border border-slate-200/80 p-3 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <span className="text-[10px] font-bold uppercase text-slate-500 block">
+                  Honorarios del Estudio (Vto. día {diaVtoHonNum})
+                </span>
+                <p className="text-sm font-black text-slate-900 tabular-nums">
+                  {honorarioMensualNum > 0 ? formatARS(honorarioMensualNum) : 'A confirmar'}
+                </p>
+              </div>
+              <span className={`text-[11px] font-extrabold px-2.5 py-1 rounded-full border shrink-0 ${estiloHonorarios.cls}`}>
+                {estiloHonorarios.label}
+              </span>
             </div>
 
             {/* ACORDEÓN COMPACTO DESGLOSE DE CUOTA */}
@@ -1025,9 +1093,16 @@ export default function MiMonotributoTab({
             <div className="p-5 space-y-4 text-xs">
               {vepReal && (
                 <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 space-y-2">
-                  <p className="font-black text-emerald-900">
-                    VEP disponible ({vepReal.impuesto})
-                  </p>
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="font-black text-emerald-900">
+                      VEP disponible ({vepReal.impuesto}{vepReal.periodo ? ` · ${vepReal.periodo}` : ''})
+                    </p>
+                    {vepReal.codigoCorrelativo && (
+                      <span className="font-mono text-[10px] font-bold text-emerald-800 bg-white px-2 py-0.5 rounded-full border border-emerald-200">
+                        {vepReal.codigoCorrelativo}
+                      </span>
+                    )}
+                  </div>
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
@@ -1051,7 +1126,11 @@ export default function MiMonotributoTab({
 
               {vepPendiente && (
                 <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 font-bold">
-                  Tenés una solicitud de VEP en proceso.
+                  Tenés una solicitud de VEP en proceso
+                  {cliente?.solicitudVepPendiente?.codigoCorrelativo
+                    ? ` (${cliente.solicitudVepPendiente.codigoCorrelativo})`
+                    : ''}
+                  .
                 </div>
               )}
 
@@ -1129,24 +1208,64 @@ export default function MiMonotributoTab({
               </button>
             </div>
             <div className="p-5 space-y-3 text-xs">
-              <div className="grid grid-cols-2 gap-2.5">
-                <button
-                  type="button"
-                  onClick={handleDescargarConstancia}
-                  className="py-3 rounded-2xl bg-petroleo text-white font-extrabold flex items-center justify-center gap-1.5"
-                >
-                  <Download className="w-4 h-4" />
-                  <span>Descargar PDF</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleCompartirConstancia}
-                  className="py-3 rounded-2xl bg-ladrillo text-white font-extrabold flex items-center justify-center gap-1.5"
-                >
-                  <Share2 className="w-4 h-4" />
-                  <span>Compartir</span>
-                </button>
-              </div>
+              {constanciaVigenteObj ? (
+                <>
+                  <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900 space-y-1">
+                    <p className="font-black">
+                      Constancia vigente ({constanciaVigenteObj.periodo || 'Mes actual'})
+                    </p>
+                    <p className="text-[11px] font-semibold">
+                      Emitida: {constanciaVigenteObj.fechaEmision || 'Reciente'}
+                      {constanciaVigenteObj.codigoCorrelativo
+                        ? ` · ${constanciaVigenteObj.codigoCorrelativo}`
+                        : ''}
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={handleDescargarConstancia}
+                      className="py-3 rounded-2xl bg-petroleo text-white font-extrabold flex items-center justify-center gap-1.5"
+                    >
+                      <Download className="w-4 h-4" />
+                      <span>Descargar PDF</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleCompartirConstancia}
+                      className="py-3 rounded-2xl bg-ladrillo text-white font-extrabold flex items-center justify-center gap-1.5"
+                    >
+                      <Share2 className="w-4 h-4" />
+                      <span>Compartir</span>
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-950 space-y-1">
+                  <p className="font-black">
+                    {constanciaDesactualizada
+                      ? 'Constancia desactualizada o vencida (> 30 días)'
+                      : 'Sin constancia vigente para el mes actual'}
+                  </p>
+                  <p className="text-[11px] font-semibold leading-snug">
+                    Solicitá la constancia actualizada al estudio para descargar el PDF oficial del período actual.
+                    {cliente?.constanciaDisponible?.ultimaFechaEmision
+                      ? ` Última emisión: ${cliente.constanciaDisponible.ultimaFechaEmision}.`
+                      : ''}
+                  </p>
+                </div>
+              )}
+
+              {constanciaPendiente && (
+                <div className="p-2.5 rounded-xl bg-sky-50 border border-sky-200 text-sky-900 font-bold">
+                  Pedido pendiente en curso
+                  {cliente?.solicitudConstanciaPendiente?.codigoCorrelativo
+                    ? ` (${cliente.solicitudConstanciaPendiente.codigoCorrelativo})`
+                    : ''}
+                  .
+                </div>
+              )}
+
               <button
                 type="button"
                 disabled={enviandoConstancia}

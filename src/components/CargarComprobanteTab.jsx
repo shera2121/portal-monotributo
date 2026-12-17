@@ -109,6 +109,10 @@ export default function CargarComprobanteTab({
   const [entidadExtractoOtro, setEntidadExtractoOtro] = useState(false);
 
   const [fecha, setFecha] = useState(getHoyISO());
+  const [periodoPago, setPeriodoPago] = useState(() => {
+    const p = getHoyISO().split('-');
+    return `${p[1]}/${p[0]}`;
+  });
   const [importeStr, setImporteStr] = useState('');
   const [estadoPago, setEstadoPago] = useState('Pagado'); // 'Pagado' | 'Pendiente de Pago' | 'Pago Parcial'
   const [montoParcialStr, setMontoParcialStr] = useState('');
@@ -192,6 +196,33 @@ export default function CargarComprobanteTab({
   const esModoConciliacion =
     clasificacion === 'Resumen Bancario / Mercado Pago' ||
     String(tipoOperacion || '').toUpperCase() === 'CONCILIACION';
+  const esPagoVep =
+    !esModoConciliacion &&
+    (clasificacion === 'Pago VEP / Monotributo' ||
+      String(tipoOperacion || '').toUpperCase() === 'PAGO_VEP');
+  const esPagoHonorarios =
+    !esModoConciliacion &&
+    (clasificacion === 'Pago Honorarios' ||
+      String(tipoOperacion || '').toUpperCase() === 'PAGO_HONORARIOS');
+
+  useEffect(() => {
+    if (!clasificacionInicial?.clasificacion) return;
+    setClasificacion(clasificacionInicial.clasificacion);
+    if (clasificacionInicial.clasificacion === 'Pago VEP / Monotributo') {
+      setTipoOperacion('PAGO_VEP');
+      setProveedor('ARCA - Monotributo');
+      if (!importeStr && Number(cliente?.Importe_Cuota) > 0) {
+        setImporteStr(String(cliente.Importe_Cuota));
+      }
+    } else if (clasificacionInicial.clasificacion === 'Pago Honorarios') {
+      setTipoOperacion('PAGO_HONORARIOS');
+      setProveedor('GR Estudio');
+      if (!importeStr && Number(cliente?.honorarioMensual ?? cliente?.Honorario_Mensual) > 0) {
+        setImporteStr(String(cliente.honorarioMensual ?? cliente.Honorario_Mensual));
+      }
+    }
+    onConsumirClasificacionInicial?.();
+  }, [clasificacionInicial]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Detección EN TIEMPO REAL (no bloquea extractos bancarios/MP en Modo Conciliación)
   const chequeoTiempoReal = useMemo(() => {
@@ -767,8 +798,17 @@ export default function CargarComprobanteTab({
           estadoPago === 'Pendiente de Pago' ? 'Cuenta Corriente' : medioCobroGasto,
         estadoFiscal: 'COMPROBANTE_GASTO',
         tipoComprobante: tipoComprobante.trim(),
-        tipoOperacion: esModoConciliacion ? 'CONCILIACION' : tipoOperacion.trim(),
+        tipoOperacion: esModoConciliacion
+          ? 'CONCILIACION'
+          : esPagoVep
+            ? 'PAGO_VEP'
+            : esPagoHonorarios
+              ? 'PAGO_HONORARIOS'
+              : tipoOperacion.trim(),
         fecha: fecha || '',
+        ...(esPagoVep || esPagoHonorarios
+          ? { periodoPago: periodoPago.trim(), periodo: periodoPago.trim() }
+          : {}),
         importe: esModoConciliacion ? (importeStr ? importeNum : 0) : importeStr ? importeNum : 0,
         proveedor: proveedor.trim(),
         entidad: esModoConciliacion ? proveedor.trim() : '',
@@ -1701,6 +1741,26 @@ export default function CargarComprobanteTab({
               </div>
             ) : (
               <>
+                {(esPagoVep || esPagoHonorarios) && (
+                  <div className="p-3 rounded-2xl bg-sky-50 border border-sky-200 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-extrabold text-petroleo">
+                        {esPagoVep
+                          ? 'Pago de VEP Monotributo (impacta en Control VEP)'
+                          : 'Pago de Honorarios (registra gasto del mes en Estudio)'}
+                      </span>
+                      <input
+                        type="text"
+                        value={periodoPago}
+                        onChange={(e) => setPeriodoPago(e.target.value)}
+                        placeholder="MM/yyyy"
+                        aria-label="Período de pago MM/yyyy"
+                        className="w-24 px-2.5 py-1 rounded-xl border border-sky-300 bg-white text-xs font-mono font-bold text-petroleo text-center"
+                      />
+                    </div>
+                  </div>
+                )}
+
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="block text-[11px] font-bold text-slate-600 mb-1">Fecha</label>

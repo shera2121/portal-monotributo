@@ -912,6 +912,23 @@ export const normalizarCliente = (raw = {}, index = 0) => {
     Estado_Pago: esExentoCuota
       ? 'EXENTO ($0)'
       : String(raw.Estado_Pago || raw.estadoPago || raw['Estado Mes'] || raw['Estado Mes Actual'] || 'PENDIENTE').trim(),
+    Honorario_Mensual: parseMontoSeguro(
+      raw.Honorario_Mensual ?? raw.honorarioMensual ?? raw['Honorario Mensual ($)'] ?? raw['Honorario Mensual'],
+      0
+    ),
+    honorarioMensual: parseMontoSeguro(
+      raw.honorarioMensual ?? raw.Honorario_Mensual ?? raw['Honorario Mensual ($)'] ?? raw['Honorario Mensual'],
+      0
+    ),
+    diaVtoHonorario: Number(raw.diaVtoHonorario ?? raw.Dia_Vto_Honorario ?? 10) || 10,
+    estadoHonorarios: String(
+      raw.estadoHonorarios ?? raw.estadoHonorariosMes ?? raw['Estado Honorarios Mes'] ?? 'PENDIENTE'
+    ).trim() || 'PENDIENTE',
+    honorariosUltimoPago: raw.honorariosUltimoPago || null,
+    vepUltimoPago: raw.vepUltimoPago || null,
+    constanciaSolicitadaPendiente: Boolean(raw.constanciaSolicitadaPendiente),
+    solicitudConstanciaPendiente: raw.solicitudConstanciaPendiente || null,
+    vencimientoPlan: String(raw.vencimientoPlan || '').trim(),
     Modalidad_ARCA: modalidadArcaRaw,
     Modo_Facturacion: modalidadArcaRaw,
     arcaModo,

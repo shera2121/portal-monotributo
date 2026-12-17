@@ -394,6 +394,9 @@ function normalizarSolicitudesDocumentos(data = {}, cuitCliente = '') {
 
       return {
         id: String(row.id || row.ID || row.Id || `SOL-${idx + 1}`),
+        codigoCorrelativo: String(row.codigoCorrelativo || row['Código Correlativo'] || '').trim(),
+        fechaSolicitudTexto: String(row.fechaSolicitudTexto || '').trim(),
+        fechaEmision: String(row.fechaEmision || row['Fecha Emisión PDF'] || '').trim(),
         cuit: cleanCUIT(row.cuit || row.CUIT || cuitNorm),
         fecha: limpiarFechasLargasEnTexto(
           String(
@@ -739,7 +742,41 @@ export function normalizarRespuestaPortal(data, cuitBuscado = '', pinBuscado = '
       solicitudVepPendiente:
         data.cliente.solicitudVepPendiente !== undefined
           ? data.cliente.solicitudVepPendiente
-          : data.solicitudVepPendiente
+          : data.solicitudVepPendiente,
+      vepUltimoPago:
+        data.cliente.vepUltimoPago !== undefined ? data.cliente.vepUltimoPago : data.vepUltimoPago,
+      honorarioMensual:
+        data.cliente.honorarioMensual !== undefined
+          ? data.cliente.honorarioMensual
+          : (data.honorarioMensual ?? data.cliente.Honorario_Mensual),
+      diaVtoHonorario:
+        data.cliente.diaVtoHonorario !== undefined
+          ? data.cliente.diaVtoHonorario
+          : (data.diaVtoHonorario ?? data.cliente.Dia_Vto_Honorario),
+      estadoHonorarios:
+        data.cliente.estadoHonorarios !== undefined
+          ? data.cliente.estadoHonorarios
+          : (data.estadoHonorarios ?? data.cliente.estadoHonorariosMes),
+      honorariosUltimoPago:
+        data.cliente.honorariosUltimoPago !== undefined
+          ? data.cliente.honorariosUltimoPago
+          : data.honorariosUltimoPago,
+      constanciaDisponible:
+        data.cliente.constanciaDisponible !== undefined
+          ? data.cliente.constanciaDisponible
+          : data.constanciaDisponible,
+      constanciaSolicitadaPendiente:
+        data.cliente.constanciaSolicitadaPendiente !== undefined
+          ? data.cliente.constanciaSolicitadaPendiente
+          : data.constanciaSolicitadaPendiente,
+      solicitudConstanciaPendiente:
+        data.cliente.solicitudConstanciaPendiente !== undefined
+          ? data.cliente.solicitudConstanciaPendiente
+          : data.solicitudConstanciaPendiente,
+      vencimientoPlan:
+        data.cliente.vencimientoPlan !== undefined
+          ? data.cliente.vencimientoPlan
+          : data.vencimientoPlan
     };
     const cli = normalizarCliente(clienteConModalidad);
     const cuitBuscadoNorm = cleanCUIT(cuitBuscado);
@@ -1504,6 +1541,8 @@ export async function uploadReceipt({
     medioCobro: String(payload?.medioCobro || '').trim(),
     estadoFiscal: String(payload?.estadoFiscal || 'COMPROBANTE_GASTO').trim(),
     ...(payload?.categoriaGasto ? { categoriaGasto: String(payload.categoriaGasto).trim() } : {}),
+    ...(payload?.periodoPago ? { periodoPago: String(payload.periodoPago).trim() } : {}),
+    ...(payload?.periodo ? { periodo: String(payload.periodo).trim() } : {}),
     ...(estadoPagoNorm ? { estadoPago: estadoPagoNorm } : {}),
     ...(montoCanceladoNorm !== undefined ? { montoCancelado: montoCanceladoNorm } : {})
   };

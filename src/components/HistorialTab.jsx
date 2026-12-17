@@ -796,10 +796,18 @@ export default function HistorialTab({
                     <div className="min-w-0">
                       <p className="text-xs sm:text-sm font-black text-petroleo leading-snug">
                         {tipoLimpio}
+                        {doc.codigoCorrelativo ? (
+                          <span className="ml-1.5 font-mono text-[10px] font-bold text-slate-500">
+                            · {doc.codigoCorrelativo}
+                          </span>
+                        ) : null}
                       </p>
-                      {doc.fecha && (
+                      {(doc.fechaEmision || doc.fechaSolicitudTexto || doc.fecha) && (
                         <span className="text-[11px] text-slate-500 font-semibold">
-                          {formatFechaAR(doc.fecha)}
+                          {doc.fechaEmision
+                            ? `Emitido: ${doc.fechaEmision}`
+                            : doc.fechaSolicitudTexto || formatFechaAR(doc.fecha)}
+                          {doc.periodo ? ` · Período ${doc.periodo}` : ''}
                         </span>
                       )}
                     </div>

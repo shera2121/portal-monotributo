@@ -1325,10 +1325,11 @@ function ClientPortalApp() {
       } else {
         await cargarDatosCliente(sesion, { silencioso: true });
       }
+      const codeCorr = res?.item?.codigoCorrelativo || res?.codigoCorrelativo || '';
       mostrarToast(
         esSesionDemo
           ? DEMO_SIMULATED_ACTION_MESSAGE
-          : `Solicitud de VEP (${payload.impuesto}) enviada al estudio.`
+          : `Solicitud de VEP (${payload.impuesto})${codeCorr ? ` · ${codeCorr}` : ''} enviada al estudio.`
       );
     } catch (err) {
       if (err?.suspension?.suspendido === true) {
@@ -1350,10 +1351,11 @@ function ClientPortalApp() {
       } else {
         await cargarDatosCliente(sesion, { silencioso: true });
       }
+      const codeConst = res?.item?.codigoCorrelativo || res?.codigoCorrelativo || '';
       mostrarToast(
         esSesionDemo
           ? DEMO_SIMULATED_ACTION_MESSAGE
-          : 'Pedido de constancia actualizada enviado al estudio.'
+          : `Pedido de constancia actualizada${codeConst ? ` · ${codeConst}` : ''} enviado al estudio.`
       );
     } catch (err) {
       if (err?.suspension?.suspendido === true) {
@@ -2206,6 +2208,12 @@ function ClientPortalApp() {
                 }
                 onSolicitarVep={handleSolicitarVep}
                 onSolicitarConstancia={handleSolicitarConstancia}
+                onIrACargarPago={(clasif) => {
+                  setClasificacionGastoInicial({ clasificacion: clasif, nonce: Date.now() });
+                  setGastosSubTabExterna('cargar');
+                  setGastosSubTabNonce((n) => n + 1);
+                  setTabActiva('gastos');
+                }}
                 onAbrirUpgradePlan={abrirUpgradePlan}
                 onToast={mostrarToast}
               />
