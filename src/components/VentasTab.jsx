@@ -16,6 +16,7 @@ import {
 } from '../utils/planFeatures.js';
 import CajaRapidaPanel from './CajaRapidaPanel.jsx';
 import ClientesTab from './ClientesTab.jsx';
+import ErrorBoundary from './ErrorBoundary.jsx';
 import FacturarTab from './FacturarTab.jsx';
 import HistorialTab from './HistorialTab.jsx';
 import PendientesTab from './PendientesTab.jsx';
@@ -234,35 +235,43 @@ export default function VentasTab({
       )}
 
       {(vistaEfectiva === 'factura' || vistaEfectiva === 'presupuesto') && (
-        <FacturarTab
-          key={`${cliente?.CUIT || 'cli'}-${unidadActiva?.id || 'u'}-${vistaEfectiva}`}
-          cliente={cliente}
-          planInfo={planInfo}
-          ventas={ventas}
-          sesionPin={sesionPin}
-          unidadActiva={unidadActiva}
-          modoSeccionInicial={vistaEfectiva === 'presupuesto' ? 'presupuesto' : 'factura'}
-          ocultarSelectorModo
-          prefillVenta={prefillVenta}
-          onLimpiarPrefillVenta={() => setPrefillVenta(null)}
-          onFacturaEmitida={(info) => {
-            if (Array.isArray(info?.movimientosIds) && info.movimientosIds.length > 0) {
-              onMarcarMovimientosFacturados?.(info.movimientosIds, {
-                numeroComprobante: info.numeroComprobante,
-                cae: info.cae,
-                vtoCae: info.vtoCae
-              });
-            }
-          }}
-          onNotificarAlertaEstudio={onNotificarAlertaEstudio}
-          clientePreseleccionado={clientePreseleccionado}
-          onLimpiarClientePreseleccionado={() => setClientePreseleccionado(null)}
-          onIrAHistorial={() => setVista('historial')}
-          onSolicitarFactura={onSolicitarFactura}
-          onGuardarPdfEstilizado={onGuardarPdfEstilizado}
-          onAbrirUpgradePlan={onAbrirUpgradePlan}
-          onToast={onToast}
-        />
+        <ErrorBoundary
+          compacto
+          nombreModulo={vistaEfectiva === 'presupuesto' ? 'Presupuestos' : 'Factura C'}
+          resetKey={`${cliente?.CUIT || 'cli'}-${vistaEfectiva}`}
+          onReset={() => setVista(vistaEfectiva)}
+          onVolverInicio={() => setVista(defaultVistaPorUnidad(unidadActiva))}
+        >
+          <FacturarTab
+            key={`${cliente?.CUIT || 'cli'}-${unidadActiva?.id || 'u'}-${vistaEfectiva}`}
+            cliente={cliente}
+            planInfo={planInfo}
+            ventas={ventas}
+            sesionPin={sesionPin}
+            unidadActiva={unidadActiva}
+            modoSeccionInicial={vistaEfectiva === 'presupuesto' ? 'presupuesto' : 'factura'}
+            ocultarSelectorModo
+            prefillVenta={prefillVenta}
+            onLimpiarPrefillVenta={() => setPrefillVenta(null)}
+            onFacturaEmitida={(info) => {
+              if (Array.isArray(info?.movimientosIds) && info.movimientosIds.length > 0) {
+                onMarcarMovimientosFacturados?.(info.movimientosIds, {
+                  numeroComprobante: info.numeroComprobante,
+                  cae: info.cae,
+                  vtoCae: info.vtoCae
+                });
+              }
+            }}
+            onNotificarAlertaEstudio={onNotificarAlertaEstudio}
+            clientePreseleccionado={clientePreseleccionado}
+            onLimpiarClientePreseleccionado={() => setClientePreseleccionado(null)}
+            onIrAHistorial={() => setVista('historial')}
+            onSolicitarFactura={onSolicitarFactura}
+            onGuardarPdfEstilizado={onGuardarPdfEstilizado}
+            onAbrirUpgradePlan={onAbrirUpgradePlan}
+            onToast={onToast}
+          />
+        </ErrorBoundary>
       )}
 
       {vistaEfectiva === 'clientes' && (

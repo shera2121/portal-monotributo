@@ -79,6 +79,7 @@ import {
   validarCoherenciaRG5616
 } from '../utils/rg5616.js';
 import { parsearDictadoFactura } from '../utils/voiceParser.js';
+import ErrorBoundary from './ErrorBoundary.jsx';
 import LoadingOverlay from './LoadingOverlay.jsx';
 import MarcaDisenoModal from './MarcaDisenoModal.jsx';
 import PresupuestosPanel from './PresupuestosPanel.jsx';
@@ -1373,13 +1374,21 @@ export default function FacturarTab({
       )}
 
       {modoSeccion === 'presupuesto' ? (
-        <PresupuestosPanel
-          cliente={cliente}
-          diseno={disenoMarca}
-          onAbrirDiseno={() => setModalDisenoAbierto(true)}
-          onConvertirAFactura={handleConvertirPresupuestoAFactura}
-          onToast={onToast}
-        />
+        <ErrorBoundary
+          compacto
+          nombreModulo="Presupuestos"
+          resetKey={`${cliente?.CUIT || 'cli'}-presupuesto`}
+          onReset={() => setModoSeccion('presupuesto')}
+          onVolverInicio={() => setModoSeccion('factura')}
+        >
+          <PresupuestosPanel
+            cliente={cliente}
+            diseno={disenoMarca}
+            onAbrirDiseno={() => setModalDisenoAbierto(true)}
+            onConvertirAFactura={handleConvertirPresupuestoAFactura}
+            onToast={onToast}
+          />
+        </ErrorBoundary>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-6 items-start">
           {/* Cabecera simplificada Hacer Factura C */}

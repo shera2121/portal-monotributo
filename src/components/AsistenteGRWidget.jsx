@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { consultarAsistenteGR } from '../services/api.js';
 import {
+  BURBUJA_AUTO_HIDE_MOBILE_MS,
   STORAGE_BURBUJA_ASISTENTE_KEY,
   construirUrlWhatsappAsistente,
   debeMostrarBurbujaAsistente,
@@ -70,6 +71,7 @@ export default function AsistenteGRWidget({
   const [consulta, setConsulta] = useState('');
   const [consultandoIa, setConsultandoIa] = useState(false);
   const [burbujaCerrada, setBurbujaCerrada] = useState(() => leerBurbujaCerradaSession());
+  const [burbujaAutoOculta, setBurbujaAutoOculta] = useState(false);
   const mensajesFinRef = useRef(null);
   const inputRef = useRef(null);
   const requestEpochRef = useRef(0);
@@ -87,8 +89,19 @@ export default function AsistenteGRWidget({
   const mostrarBurbuja = debeMostrarBurbujaAsistente({
     abierto,
     ocultarBoton,
-    burbujaCerrada
+    burbujaCerrada,
+    burbujaAutoOculta
   });
+
+  useEffect(() => {
+    if (!mostrarBurbuja || typeof window === 'undefined') return undefined;
+    const esMovil = typeof window.innerWidth === 'number' && window.innerWidth < 1024;
+    if (!esMovil) return undefined;
+    const timer = setTimeout(() => {
+      setBurbujaAutoOculta(true);
+    }, BURBUJA_AUTO_HIDE_MOBILE_MS);
+    return () => clearTimeout(timer);
+  }, [mostrarBurbuja]);
 
   const urlWhatsappDirecto = useMemo(
     () => construirUrlWhatsappAsistente({ cliente, whatsappEstudio }),
@@ -468,11 +481,11 @@ export default function AsistenteGRWidget({
         }`}
       >
         {mostrarBurbuja && (
-          <div className="relative flex items-center bg-hueso/95 sm:bg-white border border-petroleo/25 shadow-lg rounded-2xl pl-3 pr-1.5 py-1.5 transition-all duration-300 motion-reduce:transition-none">
+          <div className="relative flex items-center bg-hueso/95 sm:bg-white border border-petroleo/25 shadow-lg rounded-2xl pl-2.5 pr-1 py-1 sm:pl-3 sm:pr-1.5 sm:py-1.5 transition-all duration-300 motion-reduce:transition-none">
             <button
               type="button"
               onClick={() => setAbierto(true)}
-              className="inline-flex items-center gap-1.5 whitespace-nowrap text-xs sm:text-sm font-semibold text-petroleo pr-1.5 focus:outline-none"
+              className="inline-flex items-center gap-1.5 whitespace-nowrap text-[11px] sm:text-sm font-semibold text-petroleo pr-1 sm:pr-1.5 focus:outline-none"
             >
               <span className="w-2 h-2 rounded-full bg-ladrillo shrink-0" />
               <span className="sm:hidden">¿Tenés dudas?</span>

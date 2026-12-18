@@ -82,6 +82,13 @@ export const CLASIFICACIONES_COMPROBANTE = [
   'Ticket / Otro'
 ];
 
+export const CLASIFICACIONES_GASTOS_COMUNES = [
+  'Compra / Proveedor',
+  'Gasto operativo',
+  'Resumen Bancario / Mercado Pago',
+  'Ticket / Otro'
+];
+
 export function obtenerClasificacionGastoPorUnidad(unidadActiva = null, cliente = null) {
   const tipoUnidad = String(unidadActiva?.tipo || '').trim().toUpperCase();
   if (tipoUnidad === 'COMERCIO') return 'Compra / Proveedor';

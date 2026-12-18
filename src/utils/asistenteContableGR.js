@@ -4,6 +4,7 @@ import { formatARS, formatCUIT } from './fiscalCalculations.js';
 
 export const WHATSAPP_ESTUDIO_DEFAULT = '5493874071920';
 export const STORAGE_BURBUJA_ASISTENTE_KEY = 'gr_asistente_burbuja_oculta';
+export const BURBUJA_AUTO_HIDE_MOBILE_MS = 5500;
 
 const TEXTOS_BURBUJA_POR_TAB = {
   inicio: '¿Tenés dudas?',
@@ -20,9 +21,10 @@ export function obtenerTextoBurbujaAsistente(activeTab = 'inicio') {
 export function debeMostrarBurbujaAsistente({
   abierto = false,
   ocultarBoton = false,
-  burbujaCerrada = false
+  burbujaCerrada = false,
+  burbujaAutoOculta = false
 } = {}) {
-  return Boolean(!abierto && !ocultarBoton && !burbujaCerrada);
+  return Boolean(!abierto && !ocultarBoton && !burbujaCerrada && !burbujaAutoOculta);
 }
 
 /**
@@ -728,20 +730,45 @@ export const BASE_CONOCIMIENTO_ASISTENTE = [
       'pedir vep',
       'cuando vence mi vep',
       'constancia monotributo',
-      'pago vep'
+      'pago vep',
+      'debito automatico',
+      'debito cbu',
+      'debito rechazado',
+      'vep de rescate',
+      'se debita solo',
+      'no me debitaron'
     ],
-    palabrasClave: ['vep', 'vence', 'vencimiento', 'constancia', 'dia 20', 'mensual', 'cuota', 'monotributo'],
+    palabrasClave: [
+      'vep',
+      'vence',
+      'vencimiento',
+      'constancia',
+      'dia 20',
+      'mensual',
+      'cuota',
+      'monotributo',
+      'debito',
+      'automatico',
+      'rechazado',
+      'rescate'
+    ],
     pesoExtra: 3,
     responder: ({ contextoApp, cliente }) => {
       const c = contextoApp?.cuotaMonotributo;
       if (c) {
         const vtoTxt = c.fechaVencimiento ? `${c.fechaVencimiento} (día ${c.diaVencimiento})` : `día ${c.diaVencimiento}`;
+        if (c.esDebitoAutomatico && c.debitoRechazadoMes) {
+          return `Tu cuota es de ${c.importeFormateado} (${c.medioPagoLabel}) y este mes figura como Débito rechazado. Pedí tu VEP de rescate en "Mi Monotributo → Cuota / VEP" y subí el comprobante desde ahí cuando lo pagues.`;
+        }
+        if (c.esDebitoAutomatico && !c.esExento) {
+          return `Tenés Débito automático activo (${c.medioPagoLabel}) para tu cuota de ${c.importeFormateado}. Recordá tener saldo disponible en tu cuenta o tarjeta antes del día ${c.diaVencimiento} (vence ${vtoTxt}). No generes un VEP manual para evitar pagar doble.`;
+        }
         const vepTxt = c.vepDisponible ? ' Tenés un VEP listo para descargar.' : '';
-        return `Tu cuota mensual del Monotributo es de ${c.importeFormateado}, vence el ${vtoTxt} y figura como ${c.estado}.${vepTxt} Si subís el comprobante como "Pago VEP / Monotributo", Inicio deja de reservarte ese monto para no contarlo dos veces.`;
+        return `Tu cuota mensual del Monotributo es de ${c.importeFormateado}, vence el ${vtoTxt} y figura como ${c.estado}.${vepTxt} Si subís el comprobante en "Mi Monotributo → Cuota / VEP", Inicio deja de reservarte ese monto para no contarlo dos veces.`;
       }
       const dia = cliente?.Dia_Vencimiento || 20;
       const cuota = cliente?.Importe_Cuota > 0 ? ` (${formatARS(cliente.Importe_Cuota)})` : '';
-      return `La cuota mensual del Monotributo${cuota} vence habitualmente el día ${dia} de cada mes. En "Mi Monotributo → Cuota / VEP" podés pedir o descargar tu VEP y tu constancia. Si cargás el comprobante como "Pago VEP / Monotributo", Inicio deja de reservarte ese monto para no descontarlo dos veces.`;
+      return `La cuota mensual del Monotributo${cuota} vence habitualmente el día ${dia} de cada mes. En "Mi Monotributo → Cuota / VEP" podés pedir/descargar tu VEP o informar tu débito automático y pago de Honorarios para que Inicio no los reserve dos veces.`;
     },
     accion: { label: 'Ir a Cuota / VEP', tipo: 'nav', payload: { tab: 'monotributo', subTab: 'cuota' } }
   },

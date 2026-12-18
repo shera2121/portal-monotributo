@@ -33,7 +33,7 @@ import {
 } from '../utils/fiscalCalculations.js';
 import { comprimirImagenParaOcr, formatBytes } from '../utils/imageCompressor.js';
 import {
-  CLASIFICACIONES_COMPROBANTE,
+  CLASIFICACIONES_GASTOS_COMUNES,
   DEFAULT_JURISDICCION_IIBB,
   ENTIDADES_EXTRACTO_RAPIDAS,
   normalizarRespuestaOcr,
@@ -52,7 +52,7 @@ import {
 import LoadingOverlay from './LoadingOverlay.jsx';
 import VoiceInputButton from './VoiceInputButton.jsx';
 
-const CLASIFICACIONES = CLASIFICACIONES_COMPROBANTE;
+const CLASIFICACIONES = CLASIFICACIONES_GASTOS_COMUNES;
 const OCR_TIMEOUT_MS = 25000;
 
 const PATRON_ARCHIVO_EXTRACTO =
@@ -74,6 +74,7 @@ export default function CargarComprobanteTab({
   onAnalizarComprobante,
   onSubirComprobante,
   onIrAHistorial,
+  onIrAMiMonotributoPago,
   onAbrirUpgradePlan,
   onToast
 }) {
@@ -1560,6 +1561,19 @@ export default function CargarComprobanteTab({
                 );
               })}
             </div>
+
+            {onIrAMiMonotributoPago && (
+              <button
+                type="button"
+                onClick={() => onIrAMiMonotributoPago('PAGO_VEP')}
+                className="w-full text-left px-3 py-2 rounded-xl bg-hueso/55 hover:bg-hueso border border-hueso-border text-[11px] font-bold text-petroleo transition flex items-center justify-between gap-2"
+              >
+                <span>
+                  ¿Pagaste tu cuota de Monotributo (VEP) u Honorarios?{' '}
+                  <strong className="underline text-ladrillo">Informalo en Mi Monotributo →</strong>
+                </span>
+              </button>
+            )}
 
             {/* Imputación a Unidad de Explotación o Compartido (solo si el cliente tiene 2-3 unidades) */}
             {Array.isArray(unidades) && unidades.length >= 2 && (

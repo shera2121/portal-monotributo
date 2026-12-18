@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { Check, Crown, Lock, Sparkles, X } from 'lucide-react';
+import { Check, Crown, Lock, MessageCircle, Sparkles, X } from 'lucide-react';
 import { ESTUDIO_INFO } from '../config.js';
 import { cleanCUIT, formatCUIT } from '../utils/fiscalCalculations.js';
 import {

@@ -4,6 +4,12 @@ import {
   parseMontoSeguro
 } from './fiscalCalculations.js';
 import {
+  esDebitoRechazadoMes,
+  esMedioDebitoAutomatico,
+  normalizarMedioPagoMono,
+  obtenerEtiquetaMedioPagoMono
+} from './medioPagoMono.js';
+import {
   FEATURE_LABELS_ES,
   resolvePlanConfig,
   resolvePlanesComparativa
@@ -124,6 +130,10 @@ export function construirContextoAsistenteApp({
   const fechaVtoRaw = cliente?.Fecha_Proximo_Vencimiento || '';
   const fechaVtoFmt = fechaVtoRaw ? formatFechaAR(fechaVtoRaw) : '';
   const diaVtoCuota = Math.max(1, Math.min(28, Number(cliente?.Dia_Vencimiento ?? 20) || 20));
+  const medioPagoMono = normalizarMedioPagoMono(cliente);
+  const esDebitoAuto = esMedioDebitoAutomatico(medioPagoMono);
+  const debitoRechazadoMes = Boolean(esDebitoAuto && !esExentoCuota && esDebitoRechazadoMes(cliente));
+  const medioPagoLabel = obtenerEtiquetaMedioPagoMono(medioPagoMono);
 
   const vepDisponible = Boolean(
     cliente?.vepDisponible &&
@@ -251,6 +261,10 @@ export function construirContextoAsistenteApp({
       fechaVencimiento: fechaVtoFmt,
       diaVencimiento: diaVtoCuota,
       estado: cuotaEstado,
+      medioPagoMono,
+      medioPagoLabel,
+      esDebitoAutomatico: esDebitoAuto,
+      debitoRechazadoMes,
       detalle: desgloseSrc
         ? {
             impuesto: r2(desgloseSrc.impuesto || 0),

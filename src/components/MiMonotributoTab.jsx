@@ -48,6 +48,12 @@ import {
   resolvePlanConfig,
   resolvePlanesComparativa
 } from '../utils/planFeatures.js';
+import {
+  obtenerCanalCortoDebito,
+  resolverEstadoVisualCuota
+} from '../utils/medioPagoMono.js';
+import ComprobantePagoModal from './ComprobantePagoModal.jsx';
+import ErrorBoundary from './ErrorBoundary.jsx';
 import HistorialTab from './HistorialTab.jsx';
 import LoadingOverlay from './LoadingOverlay.jsx';
 import SimuladorTab from './SimuladorTab.jsx';
@@ -85,7 +91,7 @@ export default function MiMonotributoTab({
   onGuardarSuscripcionPush,
   onSolicitarVep,
   onSolicitarConstancia,
-  onIrACargarPago,
+  onSubirComprobante,
   onAbrirUpgradePlan,
   onToast
 }) {
@@ -117,9 +123,10 @@ export default function MiMonotributoTab({
     }
   }, [subTabExterna, subTabNonce]);
 
-  // VEP & Constancia Modals
+  // VEP, Constancia & Pagos Modals
   const [modalVep, setModalVep] = useState(false);
   const [modalConstancia, setModalConstancia] = useState(false);
+  const [modalPagoTipo, setModalPagoTipo] = useState(null); // null | 'PAGO_VEP' | 'PAGO_HONORARIOS'
   const [vepImpuesto, setVepImpuesto] = useState('Monotributo');
   const [vepPeriodo, setVepPeriodo] = useState(getPeriodoActual());
   const [vepRed, setVepRed] = useState('PagoMisCuentas');
@@ -161,21 +168,19 @@ export default function MiMonotributoTab({
   const gastosMesUso = Number(planActivo?.usoActual?.gastosMes ?? 0);
   const extractosMesUso = Number(planActivo?.usoActual?.extractosMes ?? 0);
 
-  const estadoPagoNorm = String(cliente?.Estado_Pago || 'PENDIENTE').toUpperCase();
-  const esExentoCuota = Boolean(
-    cliente?.esExentoCuota || calculos?.esExentoCuota || estadoPagoNorm.includes('EXENTO')
-  );
-  const esPagoVepPagado =
-    !estadoPagoNorm.includes('NO PAGADO') &&
-    !estadoPagoNorm.includes('PENDIENTE') &&
-    (estadoPagoNorm.includes('PAG') || estadoPagoNorm.includes('CONFIRMAD'));
-  const estiloPago = esExentoCuota
-    ? { label: 'EXENTO ($0)', cls: 'bg-sky-100 text-petroleo border-petroleo/30' }
-    : esPagoVepPagado
-      ? { label: 'Pagado', cls: 'bg-emerald-100 text-emerald-800 border-emerald-200' }
-      : estadoPagoNorm.includes('VENC')
-        ? { label: 'Vencido', cls: 'bg-red-100 text-red-800 border-red-200' }
-        : { label: 'Pendiente / No pagado', cls: 'bg-amber-100 text-amber-900 border-amber-200' };
+  const estadoCuotaVisual = resolverEstadoVisualCuota(cliente, calculos);
+  const esExentoCuota = estadoCuotaVisual.exento;
+  const estiloPago = {
+    label: estadoCuotaVisual.label,
+    cls: estadoCuotaVisual.cls
+  };
+  const {
+    esDebitoActivo,
+    debitoRechazado,
+    medioPagoMono,
+    pagado: cuotaYaPagada
+  } = estadoCuotaVisual;
+  const canalDebitoCorto = obtenerCanalCortoDebito(medioPagoMono);
 
   const honorarioMensualNum = Number(cliente?.honorarioMensual ?? cliente?.Honorario_Mensual ?? 0) || 0;
   const diaVtoHonNum = Number(cliente?.diaVtoHonorario ?? 10) || 10;
@@ -347,6 +352,29 @@ export default function MiMonotributoTab({
     onToast?.('Solicitud registrada y derivada a GR Estudio por WhatsApp.');
   };
 
+  const handleAvisarCambioADebitoAutomatico = () => {
+    onNotificarAlertaEstudio?.({
+      tipoAlerta: 'SOLICITUD_CAMBIO_DEBITO_AUTOMATICO',
+      detalle: 'El contribuyente informó que adhirió o cambió su cuota de Monotributo a débito automático.'
+    });
+    const msgWhatsapp = `Hola GR Estudio! Soy ${cliente?.Cliente || 'contribuyente'} (CUIT ${formatCUIT(
+      cliente?.CUIT
+    )}). Te aviso que pasé mi cuota de Monotributo a Débito Automático para que actualicen mi medio de pago en el portal.`;
+    const telEstudio = String(ESTUDIO_INFO.whatsappContacto || '').replace(/\D/g, '');
+    const waUrl = telEstudio
+      ? `https://wa.me/${telEstudio}?text=${encodeURIComponent(msgWhatsapp)}`
+      : `https://wa.me/?text=${encodeURIComponent(msgWhatsapp)}`;
+    window.open(waUrl, '_blank', 'noopener,noreferrer');
+    onToast?.('Aviso de débito automático enviado a GR Estudio.');
+  };
+
+  const handleAbrirVepRescate = () => {
+    setVepImpuesto('Monotributo');
+    setVepPeriodo(getPeriodoActual());
+    setVepNota('Débito automático rechazado / no debitado — solicito VEP de rescate');
+    setModalVep(true);
+  };
+
   const overlayMsg = activandoPush
     ? 'Activando notificaciones...'
     : enviandoVep || enviandoConstancia
@@ -455,16 +483,44 @@ export default function MiMonotributoTab({
               </div>
             </div>
 
+            {/* AVISO CONTEXTUAL DÉBITO AUTOMÁTICO O RESCATE */}
+            {!esExentoCuota && !cuotaYaPagada && esDebitoActivo && (
+              <div className="rounded-2xl bg-sky-50 border border-sky-200 px-3.5 py-2.5 text-[11px] font-semibold text-petroleo leading-snug">
+                Tu cuota se debita automáticamente por <strong>{canalDebitoCorto}</strong> alrededor del día{' '}
+                {cliente?.Dia_Vencimiento || 20}. <strong>No generes un VEP manual</strong> para evitar pagar doble.
+              </div>
+            )}
+
+            {debitoRechazado && (
+              <div className="rounded-2xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-[11px] font-bold text-red-900 leading-snug flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                <span>
+                  El débito automático de este mes no pudo realizarse. Generá o pedí tu VEP de rescate e informá el comprobante acá abajo.
+                </span>
+              </div>
+            )}
+
             {/* 2 BOTONES PRINCIPALES ARRIBA DEL PLIEGUE */}
             <div className="grid grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                onClick={() => setModalVep(true)}
-                className="py-3 px-3 rounded-2xl bg-petroleo hover:bg-petroleo-dark text-white font-extrabold text-xs flex items-center justify-center gap-1.5 shadow-sm transition active:scale-[0.98]"
-              >
-                <Receipt className="w-4 h-4 shrink-0" />
-                <span>Pedir / Descargar VEP</span>
-              </button>
+              {esDebitoActivo && onSubirComprobante ? (
+                <button
+                  type="button"
+                  onClick={() => setModalPagoTipo('PAGO_VEP')}
+                  className="py-3 px-3 rounded-2xl bg-petroleo hover:bg-petroleo-dark text-white font-extrabold text-xs flex items-center justify-center gap-1.5 shadow-sm transition active:scale-[0.98]"
+                >
+                  <Receipt className="w-4 h-4 shrink-0" />
+                  <span>Informar débito / resumen</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setModalVep(true)}
+                  className="py-3 px-3 rounded-2xl bg-petroleo hover:bg-petroleo-dark text-white font-extrabold text-xs flex items-center justify-center gap-1.5 shadow-sm transition active:scale-[0.98]"
+                >
+                  <Receipt className="w-4 h-4 shrink-0" />
+                  <span>{debitoRechazado ? 'Pedir / Descargar VEP rescate' : 'Pedir / Descargar VEP'}</span>
+                </button>
+              )}
 
               <button
                 type="button"
@@ -476,23 +532,46 @@ export default function MiMonotributoTab({
               </button>
             </div>
 
-            {onIrACargarPago && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+            {onSubirComprobante && (
+              <div className={`grid grid-cols-1 ${esDebitoActivo ? '' : 'sm:grid-cols-2'} gap-2 pt-1`}>
+                {!esDebitoActivo && (
+                  <button
+                    type="button"
+                    onClick={() => setModalPagoTipo('PAGO_VEP')}
+                    className="py-2.5 px-3 rounded-xl border border-petroleo/30 bg-petroleo-50/70 hover:bg-petroleo-50 text-petroleo font-extrabold text-xs transition"
+                  >
+                    Subir comprobante de pago VEP
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={() => onIrACargarPago('Pago VEP / Monotributo')}
-                  className="py-2.5 px-3 rounded-xl border border-petroleo/30 bg-petroleo-50/70 hover:bg-petroleo-50 text-petroleo font-extrabold text-xs transition"
-                >
-                  Subir comprobante de pago VEP
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onIrACargarPago('Pago Honorarios')}
+                  onClick={() => setModalPagoTipo('PAGO_HONORARIOS')}
                   className="py-2.5 px-3 rounded-xl border border-ladrillo/30 bg-amber-50/60 hover:bg-amber-50 text-ladrillo-dark font-extrabold text-xs transition"
                 >
                   Subir comprobante de Honorarios
                 </button>
               </div>
+            )}
+
+            {esDebitoActivo ? (
+              <button
+                type="button"
+                onClick={handleAbrirVepRescate}
+                className="w-full text-center text-[11px] font-bold text-slate-600 hover:text-ladrillo underline pt-0.5 transition"
+              >
+                ¿No se debitó / rebotó? Pedir VEP de rescate
+              </button>
+            ) : (
+              !esExentoCuota &&
+              !debitoRechazado && (
+                <button
+                  type="button"
+                  onClick={handleAvisarCambioADebitoAutomatico}
+                  className="w-full text-center text-[11px] font-bold text-petroleo/80 hover:text-petroleo underline pt-0.5 transition"
+                >
+                  ¿Cambiaste a débito automático? Avisanos
+                </button>
+              )
             )}
 
             {/* TARJETA HONORARIOS DEL ESTUDIO */}
@@ -1388,6 +1467,27 @@ export default function MiMonotributoTab({
           </div>
         </div>
       )}
+      {/* MODAL ÚNICO DE PAGO VEP / DÉBITO AUTOMÁTICO / HONORARIOS */}
+      <ErrorBoundary
+        compacto
+        nombreModulo="Comprobante de pago"
+        resetKey={`pago-${modalPagoTipo || 'cerrado'}`}
+        onReset={() => setModalPagoTipo(null)}
+        onVolverInicio={() => setModalPagoTipo(null)}
+      >
+        <ComprobantePagoModal
+          abierto={Boolean(modalPagoTipo)}
+          tipoPago={modalPagoTipo || 'PAGO_VEP'}
+          modoDebitoAutomatico={Boolean(modalPagoTipo === 'PAGO_VEP' && esDebitoActivo)}
+          medioPagoMono={medioPagoMono}
+          cliente={cliente}
+          calculos={calculos}
+          modoDemo={esSesionDemo}
+          onSubirComprobante={onSubirComprobante}
+          onCerrar={() => setModalPagoTipo(null)}
+          onToast={onToast}
+        />
+      </ErrorBoundary>
     </div>
   );
 }

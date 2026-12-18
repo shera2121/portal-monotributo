@@ -91,6 +91,12 @@ import {
   resolvePlanesComparativa
 } from './utils/planFeatures.js';
 import {
+  guardarSnapshotPortal,
+  leerSnapshotPortal,
+  limpiarSnapshotPortal,
+  limpiarTodosSnapshotsPortal
+} from './utils/portalSnapshotCache.js';
+import {
   eliminarStorageSeguro,
   guardarJsonSeguro,
   leerJsonSeguro
@@ -267,6 +273,7 @@ function ClientPortalApp() {
     parametrosUrl.sharedParam === '1' ? 1 : 0
   );
   const [cargando, setCargando] = useState(false);
+  const [sincronizandoFondo, setSincronizandoFondo] = useState(false);
   const [accionGlobalMsg, setAccionGlobalMsg] = useState('');
   const [errorLogin, setErrorLogin] = useState('');
   const [suspensionInfo, setSuspensionInfo] = useState(null);
@@ -356,10 +363,12 @@ function ClientPortalApp() {
     peticionPortalEnCursoRef.current = null;
     peticionCuitEnCursoRef.current = '';
     verificacionInicialPromesa = null;
+    limpiarSnapshotPortal(cuitIntentado || sesion?.cuit);
     eliminarStorageSeguro(SESSION_KEY);
     setSesion(null);
     setPortalData(null);
     setCargando(false);
+    setSincronizandoFondo(false);
     setVerificandoSesionInicial(false);
     setTabActiva('inicio');
     setErrorLogin('');
@@ -380,10 +389,12 @@ function ClientPortalApp() {
     peticionPortalEnCursoRef.current = null;
     peticionCuitEnCursoRef.current = '';
     verificacionInicialPromesa = null;
+    limpiarSnapshotPortal(cuitIntentado || sesion?.cuit);
     eliminarStorageSeguro(SESSION_KEY);
     setSesion(null);
     setPortalData(null);
     setCargando(false);
+    setSincronizandoFondo(false);
     setVerificandoSesionInicial(false);
     setTabActiva('inicio');
     setErrorLogin('');
@@ -403,7 +414,7 @@ function ClientPortalApp() {
 
   const cargarDatosCliente = async (
     credenciales,
-    { silencioso = false, esVerificacionInicial = false } = {}
+    { silencioso = false, esVerificacionInicial = false, refrescoFondo = false } = {}
   ) => {
     const esLinkFirmado = Boolean(
       credenciales?.urlParams?.sigParam &&
@@ -443,6 +454,7 @@ function ClientPortalApp() {
       peticionCuitEnCursoRef.current = '';
       verificacionInicialPromesa = null;
       limpiarCacheDemoResidual();
+      limpiarSnapshotPortal(cuitEnMemoria);
       setPortalData(null);
       setSesion(null);
       eliminarStorageSeguro(SESSION_KEY);
@@ -452,12 +464,16 @@ function ClientPortalApp() {
 
     const epochPeticion = sesionEpochRef.current;
 
-    if (!silencioso) {
+    if (refrescoFondo) {
+      setSincronizandoFondo(true);
+    } else if (!silencioso) {
       setCargando(true);
       setSuspensionInfo(null);
       setPlanBloqueadoInfo(null);
     }
-    setErrorLogin('');
+    if (!refrescoFondo) {
+      setErrorLogin('');
+    }
     const ejecutarCarga = (async () => {
     try {
       const data = await getPortalData({
@@ -521,6 +537,7 @@ function ClientPortalApp() {
         eliminarStorageSeguro(SESSION_KEY);
       } else {
         guardarJsonSeguro(SESSION_KEY, { cuit: cuitRespuesta, pin: pinRespuesta });
+        guardarSnapshotPortal(cuitRespuesta, data);
       }
       return true;
     } catch (err) {
@@ -532,8 +549,10 @@ function ClientPortalApp() {
         return 'suspendido';
       }
       const msg = err?.message || 'No se pudo iniciar sesión. Revisá tus datos.';
-      setErrorLogin(msg);
-      if (!silencioso && !esVerificacionInicial) mostrarToast(msg, 'error');
+      if (!refrescoFondo) {
+        setErrorLogin(msg);
+      }
+      if (!silencioso && !refrescoFondo && !esVerificacionInicial) mostrarToast(msg, 'error');
       return false;
     } finally {
       const esPeticionActiva =
@@ -543,8 +562,9 @@ function ClientPortalApp() {
         peticionPortalEnCursoRef.current = null;
         peticionCuitEnCursoRef.current = '';
       }
-      if (!silencioso && esPeticionActiva) {
-        setCargando(false);
+      if (esPeticionActiva) {
+        if (refrescoFondo) setSincronizandoFondo(false);
+        if (!silencioso) setCargando(false);
       }
     }
     })();
@@ -589,6 +609,41 @@ function ClientPortalApp() {
         'No se pudo validar la huella o el PIN del celular. Intentá nuevamente o ingresá con tu CUIT y PIN del estudio.'
       );
     }
+
+    const cuitLimpio = cleanCUIT(res.cuit);
+    const pinLimpio = String(res.pin || '').trim();
+    const snapshot = leerSnapshotPortal(cuitLimpio);
+
+    // Patrón stale-while-revalidate: ingreso instantáneo (< 300ms) con snapshot sanitizado en caché
+    if (snapshot && pinLimpio && !detectarPlanNoHabilitado(snapshot, snapshot?.cliente || null)) {
+      setSuspensionInfo(null);
+      setPlanBloqueadoInfo(null);
+      setErrorLogin('');
+      setPortalData(snapshot);
+      setSesion({ cuit: cuitLimpio, pin: pinLimpio });
+      guardarJsonSeguro(SESSION_KEY, { cuit: cuitLimpio, pin: pinLimpio });
+      setTabActiva('inicio');
+      setCargando(false);
+      setVerificandoSesionInicial(false);
+      setSincronizandoFondo(true);
+
+      void Promise.allSettled([
+        cargarDatosCliente(
+          { cuit: cuitLimpio, pin: pinLimpio },
+          { silencioso: true, refrescoFondo: true }
+        ),
+        obtenerPendientesCliente({ cuit: cuitLimpio, pin: pinLimpio }).then((pendRes) => {
+          if (Array.isArray(pendRes?.pendientes)) {
+            setCantidadPendientes(pendRes.pendientes.length);
+          }
+          if (pendRes?.totalACobrar !== undefined && pendRes?.totalACobrar !== null) {
+            setTotalACobrarBackend(Number(pendRes.totalACobrar) || 0);
+          }
+        })
+      ]);
+      return;
+    }
+
     const estadoLogin = await cargarDatosCliente({ cuit: res.cuit, pin: res.pin });
     if (estadoLogin === 'suspendido' || estadoLogin === 'sin_plan') {
       return;
@@ -1076,12 +1131,15 @@ function ClientPortalApp() {
     verificacionInicialPromesa = null;
     desactivarSesionDemoSessionStorage();
     limpiarCacheDemoResidual();
+    limpiarSnapshotPortal(sesion?.cuit || clienteActual?.CUIT);
+    limpiarTodosSnapshotsPortal();
     eliminarStorageSeguro(SESSION_KEY);
     setSesion(null);
     setPortalData(null);
     setSuspensionInfo(null);
     setPlanBloqueadoInfo(null);
     setCargando(false);
+    setSincronizandoFondo(false);
     setTabActiva('inicio');
     setBannerBiometriaOculto(false);
     setErrorLogin('');
@@ -2096,6 +2154,17 @@ function ClientPortalApp() {
                 </div>
               )}
 
+            {sincronizandoFondo && !cargando && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="mb-3 px-3 py-1.5 rounded-full bg-petroleo-50 border border-petroleo/20 text-[11px] font-bold text-petroleo inline-flex items-center gap-1.5"
+              >
+                <RefreshCw className="w-3 h-3 animate-spin text-ladrillo shrink-0" />
+                <span>Actualizando datos...</span>
+              </div>
+            )}
+
             {ultimoEnvioTelemetria && (
               <div className="mb-3 px-3 py-2 rounded-2xl bg-slate-100 border border-slate-200 text-[11px] font-semibold text-slate-700 flex items-center justify-between gap-2">
                 <span className="truncate">{ultimoEnvioTelemetria}</span>
@@ -2112,6 +2181,11 @@ function ClientPortalApp() {
 
             <ErrorBoundary resetKey={`${clienteActual.CUIT}-${tabActiva}`}>
             {tabActiva === 'inicio' && (
+              <ErrorBoundary
+                nombreModulo="Inicio"
+                resetKey={`${clienteActual.CUIT}-inicio`}
+                onVolverInicio={() => setTabActiva('inicio')}
+              >
               <InicioTab
                 key={clienteActual.CUIT}
                 cliente={clienteActual}
@@ -2192,9 +2266,15 @@ function ClientPortalApp() {
                   window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
               />
+              </ErrorBoundary>
             )}
 
             {tabActiva === 'ventas' && (
+              <ErrorBoundary
+                nombreModulo="Ventas"
+                resetKey={`${clienteActual.CUIT}-ventas-${ventasSubTabNonce}`}
+                onVolverInicio={() => setTabActiva('inicio')}
+              >
               <VentasTab
                 key={clienteActual.CUIT}
                 cliente={clienteActual}
@@ -2238,9 +2318,15 @@ function ClientPortalApp() {
                 onAbrirUpgradePlan={abrirUpgradePlan}
                 onToast={mostrarToast}
               />
+              </ErrorBoundary>
             )}
 
             {tabActiva === 'gastos' && (
+              <ErrorBoundary
+                nombreModulo="Gastos"
+                resetKey={`${clienteActual.CUIT}-gastos-${gastosSubTabNonce}`}
+                onVolverInicio={() => setTabActiva('inicio')}
+              >
               <GastosTab
                 key={clienteActual.CUIT}
                 cliente={clienteActual}
@@ -2269,14 +2355,27 @@ function ClientPortalApp() {
                   analyzeReceipt({ cuit: sesion?.cuit || clienteActual.CUIT, pin: sesion?.pin || '', payload })
                 }
                 onSubirComprobante={handleSubirComprobante}
+                onIrAMiMonotributoPago={() => {
+                  setClasificacionGastoInicial(null);
+                  setMonotributoSubTabExterna('cuota');
+                  setMonotributoSubTabNonce((n) => n + 1);
+                  setTabActiva('monotributo');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
                 onRefrescar={handleRefrescar}
                 actualizando={cargando}
                 onAbrirUpgradePlan={abrirUpgradePlan}
                 onToast={mostrarToast}
               />
+              </ErrorBoundary>
             )}
 
             {tabActiva === 'monotributo' && (
+              <ErrorBoundary
+                nombreModulo="Mi Monotributo"
+                resetKey={`${clienteActual.CUIT}-monotributo-${monotributoSubTabNonce}`}
+                onVolverInicio={() => setTabActiva('inicio')}
+              >
               <MiMonotributoTab
                 key={clienteActual.CUIT}
                 cliente={clienteActual}
@@ -2304,15 +2403,11 @@ function ClientPortalApp() {
                 }
                 onSolicitarVep={handleSolicitarVep}
                 onSolicitarConstancia={handleSolicitarConstancia}
-                onIrACargarPago={(clasif) => {
-                  setClasificacionGastoInicial({ clasificacion: clasif, nonce: Date.now() });
-                  setGastosSubTabExterna('cargar');
-                  setGastosSubTabNonce((n) => n + 1);
-                  setTabActiva('gastos');
-                }}
+                onSubirComprobante={handleSubirComprobante}
                 onAbrirUpgradePlan={abrirUpgradePlan}
                 onToast={mostrarToast}
               />
+              </ErrorBoundary>
             )}
             </ErrorBoundary>
 
@@ -2466,17 +2561,28 @@ function ClientPortalApp() {
               </button>
             </div>
             <div className="p-4">
-              <LegalPrivacidadCard
-                cliente={clienteActual}
-                consentimiento={consentimientoActual}
-                onRevocarConsentimiento={handleRevocarConsentimiento}
-                onVerPolitica={() => {
-                  setModalLegalPerfil(false);
-                  setModalPrivacidad(true);
-                }}
-                onToast={mostrarToast}
+              <ErrorBoundary
                 compacto
-              />
+                nombreModulo="Legal y Privacidad"
+                resetKey={`legal-${modalLegalPerfil}`}
+                onReset={() => setModalLegalPerfil(false)}
+                onVolverInicio={() => {
+                  setModalLegalPerfil(false);
+                  setTabActiva('inicio');
+                }}
+              >
+                <LegalPrivacidadCard
+                  cliente={clienteActual}
+                  consentimiento={consentimientoActual}
+                  onRevocarConsentimiento={handleRevocarConsentimiento}
+                  onVerPolitica={() => {
+                    setModalLegalPerfil(false);
+                    setModalPrivacidad(true);
+                  }}
+                  onToast={mostrarToast}
+                  compacto
+                />
+              </ErrorBoundary>
             </div>
           </div>
         </div>
@@ -2578,28 +2684,47 @@ function ClientPortalApp() {
         </div>
       )}
       {/* MODAL MEJORA DE PLAN (BASICO / PLUS / ELITE) */}
-      <UpgradePlanModal
-        abierto={upgradeModal.abierto}
-        motivo={upgradeModal.motivo}
-        recursoBloqueado={upgradeModal.recursoBloqueado}
-        planActual={clienteActual?.planInfo || null}
-        cliente={clienteActual}
-        onCerrar={() => setUpgradeModal({ abierto: false, motivo: '', recursoBloqueado: '' })}
-      />
+      <ErrorBoundary
+        compacto
+        nombreModulo="Planes Monotributo"
+        resetKey={`upgrade-${upgradeModal.abierto}`}
+        onReset={() => setUpgradeModal({ abierto: false, motivo: '', recursoBloqueado: '' })}
+        onVolverInicio={() => {
+          setUpgradeModal({ abierto: false, motivo: '', recursoBloqueado: '' });
+          setTabActiva('inicio');
+        }}
+      >
+        <UpgradePlanModal
+          abierto={upgradeModal.abierto}
+          motivo={upgradeModal.motivo}
+          recursoBloqueado={upgradeModal.recursoBloqueado}
+          planActual={clienteActual?.planInfo || null}
+          cliente={clienteActual}
+          onCerrar={() => setUpgradeModal({ abierto: false, motivo: '', recursoBloqueado: '' })}
+        />
+      </ErrorBoundary>
 
       {/* MODAL POLÍTICA DE PRIVACIDAD Y TÉRMINOS DE USO (LEY 25.326) */}
-      <PrivacyPolicyModal
-        abierto={modalPrivacidad}
-        onCerrar={() => setModalPrivacidad(false)}
-        onAceptar={
-          !clienteActual
-            ? () => {
-                registrarConsentimientoPrivacidad(true);
-                setModalPrivacidad(false);
-              }
-            : undefined
-        }
-      />
+      <ErrorBoundary
+        compacto
+        nombreModulo="Política de Privacidad"
+        resetKey={`priv-${modalPrivacidad}`}
+        onReset={() => setModalPrivacidad(false)}
+        onVolverInicio={() => setModalPrivacidad(false)}
+      >
+        <PrivacyPolicyModal
+          abierto={modalPrivacidad}
+          onCerrar={() => setModalPrivacidad(false)}
+          onAceptar={
+            !clienteActual
+              ? () => {
+                  registrarConsentimientoPrivacidad(true);
+                  setModalPrivacidad(false);
+                }
+              : undefined
+          }
+        />
+      </ErrorBoundary>
     </>
   );
 }

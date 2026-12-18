@@ -1,6 +1,7 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App.jsx';
+import ErrorBoundary from './components/ErrorBoundary.jsx';
 import './index.css';
 
 // Registro automático del Service Worker solo en producción;
@@ -31,6 +32,13 @@ if (typeof window !== 'undefined') {
 
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
-    <App />
+    <ErrorBoundary
+      nombreModulo="Portal GR Estudio"
+      onVolverInicio={() => {
+        if (typeof window !== 'undefined') window.location.assign('/');
+      }}
+    >
+      <App />
+    </ErrorBoundary>
   </React.StrictMode>
 );

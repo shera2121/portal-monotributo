@@ -41,6 +41,7 @@ export default function GastosTab({
   onGastoFijoPagadoConBoleta,
   onAnalizarComprobante,
   onSubirComprobante,
+  onIrAMiMonotributoPago,
   onRefrescar,
   actualizando = false,
   onAbrirUpgradePlan,
@@ -135,6 +136,7 @@ export default function GastosTab({
           onGastoFijoPagadoConBoleta={onGastoFijoPagadoConBoleta}
           onAnalizarComprobante={onAnalizarComprobante}
           onSubirComprobante={onSubirComprobante}
+          onIrAMiMonotributoPago={onIrAMiMonotributoPago}
           onIrAHistorial={() => setVista('mis-gastos')}
           onAbrirUpgradePlan={onAbrirUpgradePlan}
           onToast={onToast}
