@@ -800,7 +800,31 @@ export function normalizarRespuestaPortal(data, cuitBuscado = '', pinBuscado = '
       vencimientoPlan:
         data.cliente.vencimientoPlan !== undefined
           ? data.cliente.vencimientoPlan
-          : data.vencimientoPlan
+          : data.vencimientoPlan,
+      Medio_Pago_Mono:
+        data.cliente.Medio_Pago_Mono ??
+        data.cliente.medioPagoMono ??
+        data.Medio_Pago_Mono ??
+        data.medioPagoMono ??
+        'VEP',
+      medioPagoMono:
+        data.cliente.medioPagoMono ??
+        data.cliente.Medio_Pago_Mono ??
+        data.medioPagoMono ??
+        data.Medio_Pago_Mono ??
+        'VEP',
+      Debito_Rechazado_Mes:
+        data.cliente.Debito_Rechazado_Mes ??
+        data.cliente.debitoRechazadoMes ??
+        data.Debito_Rechazado_Mes ??
+        data.debitoRechazadoMes ??
+        false,
+      debitoRechazadoMes:
+        data.cliente.debitoRechazadoMes ??
+        data.cliente.Debito_Rechazado_Mes ??
+        data.debitoRechazadoMes ??
+        data.Debito_Rechazado_Mes ??
+        false
     };
     const cli = normalizarCliente(clienteConModalidad);
     const cuitBuscadoNorm = cleanCUIT(cuitBuscado);
@@ -878,6 +902,8 @@ export function normalizarRespuestaPortal(data, cuitBuscado = '', pinBuscado = '
 
     return {
       cliente: cli,
+      medioPagoMono: cli.medioPagoMono,
+      debitoRechazadoMes: cli.debitoRechazadoMes,
       consentimiento: consentimientoNorm,
       resumen12Meses: resumen,
       ventas: ventasNorm.items,
@@ -1027,7 +1053,10 @@ export async function getPortalData({ cuit, pin, urlParams = null, urlManual = n
       exp: urlParams.expParam,
       sig: urlParams.sigParam
     });
-    const res = await fetch(`${urlBase}${sep}${qFirmado.toString()}`, { redirect: 'follow' });
+    const res = await fetch(`${urlBase}${sep}${qFirmado.toString()}`, {
+      redirect: 'follow',
+      cache: 'no-store'
+    });
     const json = await res.json();
     const suspFirmado = detectarSuspensionAcceso(json, json?.cliente || null);
     if (suspFirmado) return suspFirmado;
@@ -1051,7 +1080,10 @@ export async function getPortalData({ cuit, pin, urlParams = null, urlManual = n
     chat_id: pinLimpio
   });
 
-  const res = await fetch(`${urlBase}${sep}${qNuevo.toString()}`, { redirect: 'follow' });
+  const res = await fetch(`${urlBase}${sep}${qNuevo.toString()}`, {
+    redirect: 'follow',
+    cache: 'no-store'
+  });
   const data = await res.json();
 
   // Verificar suspensión/baja ANTES de evaluar errores genéricos

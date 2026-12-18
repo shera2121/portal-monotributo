@@ -1165,11 +1165,11 @@ export default function MiMonotributoTab({
                     }`}
                   >
                     <span className="text-[10px] font-bold uppercase block opacity-75">Superficie</span>
-                    <strong className="text-sm font-black block mt-0.5">
-                      {rm.parametrosFisicos.superficieTotalM2} m²
+                    <strong className="text-sm font-black block mt-0.5 tabular-nums whitespace-nowrap">
+                      {Number(rm.parametrosFisicos.superficieTotalM2 || 0).toLocaleString('es-AR')} m²
                     </strong>
                     <span className="text-[11px] opacity-75 block">
-                      Máx: {rm.parametrosFisicos.limiteSuperficieM2} m²
+                      Máx: {Number(rm.parametrosFisicos.limiteSuperficieM2 || 0).toLocaleString('es-AR')} m²
                     </span>
                   </div>
 
@@ -1183,39 +1183,38 @@ export default function MiMonotributoTab({
                     <span className="text-[10px] font-bold uppercase inline-flex items-center gap-0.5 opacity-75">
                       <Zap className="w-3 h-3" /> Energía
                     </span>
-                    <strong className="text-sm font-black block mt-0.5">
-                      {rm.parametrosFisicos.energiaTotalKwh} kWh
+                    <strong className="text-sm font-black block mt-0.5 tabular-nums whitespace-nowrap">
+                      {Number(rm.parametrosFisicos.energiaTotalKwh || 0).toLocaleString('es-AR')} kWh
                     </strong>
                     <span className="text-[11px] opacity-75 block">
-                      Máx: {rm.parametrosFisicos.limiteEnergiaKwh}
+                      Máx: {Number(rm.parametrosFisicos.limiteEnergiaKwh || 0).toLocaleString('es-AR')} kWh/año
                     </span>
                   </div>
+                </div>
 
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                   <div
-                    className={`col-span-2 rounded-2xl p-3 border ${
+                    className={`rounded-2xl p-3 border ${
                       rm.parametrosFisicos.superaAlquiler
                         ? 'bg-red-50 border-red-300 text-red-900'
                         : 'bg-[#F8FAFC] border-slate-200 text-slate-800'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2 flex-wrap">
-                      <div>
-                        <span className="text-[10px] font-bold uppercase inline-flex items-center gap-1 opacity-75">
-                          <Building2 className="w-3 h-3" /> Alquiler anual
-                        </span>
-                        <strong className="text-sm font-black block mt-0.5 tabular-nums">
-                          {formatARS(rm.parametrosFisicos.alquilerTotalAnual)}
-                        </strong>
-                      </div>
-                      <div className="text-right">
-                        <span className="text-[10px] font-bold uppercase block opacity-75">
-                          Tope permitido
-                        </span>
-                        <strong className="text-xs font-black tabular-nums">
-                          {formatARS(rm.parametrosFisicos.limiteAlquilerAnual)}
-                        </strong>
-                      </div>
-                    </div>
+                    <span className="text-[10px] font-bold uppercase inline-flex items-center gap-1 opacity-75">
+                      <Building2 className="w-3 h-3" /> Alquiler anual
+                    </span>
+                    <strong className="text-sm font-black block mt-0.5 tabular-nums whitespace-nowrap">
+                      {formatARS(rm.parametrosFisicos.alquilerTotalAnual)}
+                    </strong>
+                  </div>
+
+                  <div className="rounded-2xl p-3 border bg-[#F8FAFC] border-slate-200 text-slate-800">
+                    <span className="text-[10px] font-bold uppercase block opacity-75">
+                      Tope alquiler permitido
+                    </span>
+                    <strong className="text-sm font-black block mt-0.5 tabular-nums whitespace-nowrap">
+                      {formatARS(rm.parametrosFisicos.limiteAlquilerAnual)}
+                    </strong>
                   </div>
                 </div>
 

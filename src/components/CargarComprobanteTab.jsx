@@ -38,6 +38,7 @@ import {
   ENTIDADES_EXTRACTO_RAPIDAS,
   normalizarRespuestaOcr,
   obtenerClasificacionGastoPorUnidad,
+  obtenerEtiquetaVisibleClasificacion,
   obtenerOpcionesMesExtracto
 } from '../utils/ocrMapper.js';
 import { normalizarClasificacionGastoFijo } from '../utils/gastosFijos.js';
@@ -1120,22 +1121,33 @@ export default function CargarComprobanteTab({
         {(!permiteLecturaIa || !permiteDictadoVoz) && (
           <button
             type="button"
-            onClick={() =>
+            onClick={() => {
+              const mismoPlanIaVoz = minPlanIa.codigo === minPlanVoz.codigo;
+              const motivoUnificado =
+                !permiteLecturaIa && !permiteDictadoVoz && mismoPlanIaVoz
+                  ? `Lectura automática con IA y dictado por voz disponibles desde ${minPlanIa.nombreVisible}. Igual podés cargar el archivo y completar los datos a mano.`
+                  : !permiteLecturaIa && !permiteDictadoVoz
+                    ? `Lectura automática con IA (${minPlanIa.label.toLowerCase()}) y dictado por voz (${minPlanVoz.label.toLowerCase()}) amplían la automatización de cargas. Igual podés cargar el archivo y completar los datos a mano.`
+                    : !permiteLecturaIa
+                      ? `La lectura automática con IA está ${minPlanIa.label.toLowerCase()}. Igual podés cargar el archivo y completar los datos a mano.`
+                      : `El dictado por voz está ${minPlanVoz.label.toLowerCase()}. Igual podés cargar el archivo y completar los datos a mano.`;
               onAbrirUpgradePlan?.({
-                motivo: `La lectura automática con IA (${minPlanIa.label.toLowerCase()}) y el dictado por voz (${minPlanVoz.label.toLowerCase()}) amplían la automatización de cargas. Igual podés cargar el archivo y completar los datos a mano.`,
+                motivo: motivoUnificado,
                 recursoBloqueado: 'Lectura automática con IA y Voz'
-              })
-            }
+              });
+            }}
             className="w-full text-left p-3 rounded-2xl bg-slate-50 hover:bg-hueso/60 border border-slate-200 text-xs text-slate-700 flex items-center justify-between gap-2.5 transition"
           >
             <span className="inline-flex items-start gap-2 min-w-0">
               <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
               <span className="leading-snug">
-                {!permiteLecturaIa && !permiteDictadoVoz
-                  ? `Lectura automática con IA (${minPlanIa.label}) y dictado por voz (${minPlanVoz.label}). `
-                  : !permiteLecturaIa
-                    ? `Lectura automática con IA: ${minPlanIa.label}. `
-                    : `Dictado por voz: ${minPlanVoz.label}. `}
+                {!permiteLecturaIa && !permiteDictadoVoz && minPlanIa.codigo === minPlanVoz.codigo
+                  ? `Lectura automática con IA y dictado por voz disponibles desde ${minPlanIa.nombreVisible}. `
+                  : !permiteLecturaIa && !permiteDictadoVoz
+                    ? `Lectura automática con IA (${minPlanIa.label}) y dictado por voz (${minPlanVoz.label}). `
+                    : !permiteLecturaIa
+                      ? `Lectura automática con IA (${minPlanIa.label}). `
+                      : `Dictado por voz (${minPlanVoz.label}). `}
                 <strong className="text-petroleo">Igual podés cargar el archivo ahora.</strong>
               </span>
             </span>
@@ -1529,12 +1541,9 @@ export default function CargarComprobanteTab({
             <div className="grid grid-cols-2 gap-2">
               {CLASIFICACIONES.map((item) => {
                 const seleccionada = clasificacion === item;
-                const etiquetaVisible =
-                  item === 'Compra / Proveedor'
-                    ? 'Compra de mercadería'
-                    : item === 'Gasto operativo'
-                      ? 'Gastos operativos'
-                      : item;
+                const etiquetaVisible = obtenerEtiquetaVisibleClasificacion(item);
+                const subtituloVisible =
+                  item === 'Gasto operativo' ? 'Luz, internet, alquiler, insumos' : '';
                 return (
                   <button
                     key={item}
@@ -1556,7 +1565,16 @@ export default function CargarComprobanteTab({
                         : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-petroleo/40'
                     }`}
                   >
-                    {etiquetaVisible}
+                    <span className="block">{etiquetaVisible}</span>
+                    {subtituloVisible && (
+                      <span
+                        className={`block text-[10px] font-medium leading-tight mt-0.5 ${
+                          seleccionada ? 'text-white/80' : 'text-slate-500'
+                        }`}
+                      >
+                        {subtituloVisible}
+                      </span>
+                    )}
                   </button>
                 );
               })}

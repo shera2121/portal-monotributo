@@ -89,6 +89,12 @@ export const CLASIFICACIONES_GASTOS_COMUNES = [
   'Ticket / Otro'
 ];
 
+export function obtenerEtiquetaVisibleClasificacion(item = '') {
+  if (item === 'Compra / Proveedor') return 'Compra de mercadería';
+  if (item === 'Gasto operativo') return 'Gastos del negocio';
+  return String(item || '');
+}
+
 export function obtenerClasificacionGastoPorUnidad(unidadActiva = null, cliente = null) {
   const tipoUnidad = String(unidadActiva?.tipo || '').trim().toUpperCase();
   if (tipoUnidad === 'COMERCIO') return 'Compra / Proveedor';

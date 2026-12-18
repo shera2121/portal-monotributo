@@ -1447,7 +1447,7 @@ function ClientPortalApp() {
         nuevoPortalData.consentimiento || nuevoPortalData.cliente?.consentimiento || null;
       const consPrevio = prev?.consentimiento || prev?.cliente?.consentimiento || null;
       const consFinal = consNuevo || consPrevio;
-      return {
+      const actualizado = {
         ...nuevoPortalData,
         ...(consFinal ? { consentimiento: consFinal } : {}),
         cliente: nuevoPortalData.cliente
@@ -1457,6 +1457,10 @@ function ClientPortalApp() {
             }
           : nuevoPortalData.cliente
       };
+      if (!esSesionDemo && actualizado?.cliente?.CUIT) {
+        guardarSnapshotPortal(actualizado.cliente.CUIT, actualizado);
+      }
+      return actualizado;
     });
   };
 

@@ -313,7 +313,7 @@ export default function GastosFijosModal({
                           <span className="text-[10px] font-bold text-slate-500">
                             {gasto.clasificacionGasto === 'Pago Honorarios'
                               ? 'Pago Honorarios'
-                              : 'Gasto operativo'}
+                              : 'Gastos del negocio'}
                           </span>
                         </div>
 

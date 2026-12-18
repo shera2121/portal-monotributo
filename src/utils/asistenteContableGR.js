@@ -715,7 +715,7 @@ export const BASE_CONOCIMIENTO_ASISTENTE = [
     palabrasClave: ['40', '80', 'art', '20', 'cuentan', 'compras', 'operativos', 'mercaderia'],
     pesoExtra: 2,
     responder: () =>
-      'Para el Monotributo cuentan tus compras de mercadería y gastos operativos vinculados a tu actividad (con factura o ticket respaldado). Según el Art. 20 de la Ley de Monotributo, ARCA controla que en 12 meses no superen el 40% del tope de Categoría K si hacés Servicios, o el 80% si hacés Comercio. Cuotas de préstamos y retiros personales no suman acá.',
+      'Para el Monotributo cuentan tus compras de mercadería y gastos del negocio vinculados a tu actividad (luz, internet, alquiler, insumos con factura o ticket respaldado). Según el Art. 20 de la Ley de Monotributo, ARCA controla que en 12 meses no superen el 40% del tope de Categoría K si hacés Servicios, o el 80% si hacés Comercio. Cuotas de préstamos y retiros personales no suman acá.',
     accion: { label: 'Ver control en Mi Monotributo', tipo: 'nav', payload: { tab: 'monotributo', subTab: 'cuanto' } }
   },
   {

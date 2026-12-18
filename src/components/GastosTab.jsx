@@ -151,7 +151,7 @@ export default function GastosTab({
               <div>
                 <h3 className="text-base font-black text-petroleo">Resumen de {periodoActual}</h3>
                 <p className="text-[11px] text-slate-500">
-                  Compra de mercadería vs. Gastos operativos
+                  Compra de mercadería vs. Gastos del negocio
                 </p>
               </div>
               <strong className="text-base font-black text-ladrillo tabular-nums">
@@ -172,7 +172,7 @@ export default function GastosTab({
               <div className="rounded-2xl bg-[#F8FAFC] border border-slate-200 p-3 space-y-1">
                 <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase text-slate-600">
                   <Receipt className="w-3.5 h-3.5 text-petroleo shrink-0" />
-                  Gastos operativos
+                  Gastos del negocio
                 </span>
                 <strong className="text-sm sm:text-base font-black text-slate-900 tabular-nums block">
                   {formatARS(resumenMensual.totalOperativos)}

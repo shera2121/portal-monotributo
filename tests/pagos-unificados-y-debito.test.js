@@ -2,9 +2,15 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { normalizarRespuestaPortal } from '../src/services/api.js';
+import {
+  guardarSnapshotPortal,
+  leerSnapshotPortal
+} from '../src/utils/portalSnapshotCache.js';
 import {
   CLASIFICACIONES_COMPROBANTE,
-  CLASIFICACIONES_GASTOS_COMUNES
+  CLASIFICACIONES_GASTOS_COMUNES,
+  obtenerEtiquetaVisibleClasificacion
 } from '../src/utils/ocrMapper.js';
 import {
   MEDIOS_PAGO_MONO,
@@ -113,4 +119,117 @@ test('contextoAsistenteApp y Asistente GR reflejan Débito Automático y rescate
   });
   assert.match(r2.texto, /Débito rechazado/i);
   assert.match(r2.texto, /VEP de rescate/i);
+});
+
+test('Integración tramo completo Directorio Clientes (col Y vacía, col Z DEBITO_AUTOMATICO_CBU) -> normalizarRespuestaPortal -> snapshot -> MiMonotributoTab', () => {
+  const prevWindow = globalThis.window;
+  const store = new Map();
+  globalThis.window = {
+    localStorage: {
+      get length() {
+        return store.size;
+      },
+      key(i) {
+        return Array.from(store.keys())[i] ?? null;
+      },
+      getItem(k) {
+        return store.has(k) ? store.get(k) : null;
+      },
+      setItem(k, v) {
+        store.set(k, String(v));
+      },
+      removeItem(k) {
+        store.delete(k);
+      }
+    }
+  };
+
+  try {
+    const cuit = '20900000015';
+    // Snapshot viejo guardado previamente en modo VEP
+    guardarSnapshotPortal(cuit, {
+      ok: true,
+      cliente: {
+        Cliente: 'PRUEBA SISTEMA SALTA',
+        CUIT: cuit,
+        Categoria_Actual: 'C',
+        Estado_Pago: 'PENDIENTE',
+        medioPagoMono: 'VEP',
+        debitoRechazadoMes: false
+      }
+    });
+    assert.equal(leerSnapshotPortal(cuit).cliente.medioPagoMono, 'VEP');
+
+    // Respuesta real de Bot 1 PROD para fila con col Y (Unidades_Explotacion) vacía y col Z (Medio_Pago_Mono) = DEBITO_AUTOMATICO_CBU
+    const bot1Resp = {
+      ok: true,
+      medioPagoMono: 'DEBITO_AUTOMATICO_CBU',
+      debitoRechazadoMes: false,
+      cliente: {
+        Cliente: 'PRUEBA SISTEMA SALTA',
+        CUIT: cuit,
+        Chat_ID: '4829',
+        PIN: '4829',
+        Categoria_Actual: 'C',
+        Actividad: 'Servicios',
+        Importe_Cuota: 80520.12,
+        Dia_Vencimiento: 20,
+        Estado_Pago: 'PENDIENTE',
+        Unidades_Explotacion: null,
+        Medio_Pago_Mono: 'DEBITO_AUTOMATICO_CBU',
+        medioPagoMono: 'DEBITO_AUTOMATICO_CBU',
+        Debito_Rechazado_Mes: false,
+        debitoRechazadoMes: false,
+        planPortal: 'PLUS',
+        planInfo: { codigo: 'PLUS', nombre: 'Plan Plus', estadoCuenta: 'Activo' }
+      },
+      ventas: [],
+      comprasGastos: [],
+      alertasArca: []
+    };
+
+    const portalNorm = normalizarRespuestaPortal(bot1Resp, cuit, '4829');
+    assert.ok(portalNorm);
+    assert.equal(portalNorm.medioPagoMono, 'DEBITO_AUTOMATICO_CBU');
+    assert.equal(portalNorm.debitoRechazadoMes, false);
+    assert.equal(portalNorm.cliente.Medio_Pago_Mono, 'DEBITO_AUTOMATICO_CBU');
+    assert.equal(portalNorm.cliente.medioPagoMono, 'DEBITO_AUTOMATICO_CBU');
+    assert.equal(portalNorm.cliente.debitoRechazadoMes, false);
+    assert.equal(portalNorm.cliente.unidadesExplotacion, null);
+
+    // Simula el refresco / guardado de snapshot que pisa la caché anterior en VEP
+    guardarSnapshotPortal(cuit, portalNorm);
+    const snapActualizado = leerSnapshotPortal(cuit);
+    assert.equal(snapActualizado.cliente.medioPagoMono, 'DEBITO_AUTOMATICO_CBU');
+    assert.equal(snapActualizado.cliente.debitoRechazadoMes, false);
+
+    // Verifica que MiMonotributoTab (via resolverEstadoVisualCuota) renderiza Débito automático activo (CBU)
+    const estadoVisual = resolverEstadoVisualCuota(snapActualizado.cliente);
+    assert.equal(estadoVisual.esDebitoActivo, true);
+    assert.equal(estadoVisual.debitoRechazado, false);
+    assert.equal(estadoVisual.label, 'Débito automático activo (CBU)');
+  } finally {
+    if (prevWindow === undefined) delete globalThis.window;
+    else globalThis.window = prevWindow;
+  }
+});
+
+test('UX: Gastos del negocio visible manteniendo valor interno, banner unificado y tarjetas separadas en MiMonotributoTab', () => {
+  assert.equal(obtenerEtiquetaVisibleClasificacion('Gasto operativo'), 'Gastos del negocio');
+  assert.equal(obtenerEtiquetaVisibleClasificacion('Compra / Proveedor'), 'Compra de mercadería');
+  assert.equal(CLASIFICACIONES_GASTOS_COMUNES.includes('Gasto operativo'), true);
+
+  const cargarSrc = fs.readFileSync(path.resolve('src/components/CargarComprobanteTab.jsx'), 'utf8');
+  assert.match(cargarSrc, /obtenerEtiquetaVisibleClasificacion/);
+  assert.match(cargarSrc, /Luz, internet, alquiler, insumos/);
+  assert.match(cargarSrc, /Lectura automática con IA y dictado por voz disponibles desde/);
+
+  const gastosSrc = fs.readFileSync(path.resolve('src/components/GastosTab.jsx'), 'utf8');
+  assert.match(gastosSrc, /Gastos del negocio/);
+
+  const monoSrc = fs.readFileSync(path.resolve('src/components/MiMonotributoTab.jsx'), 'utf8');
+  assert.match(monoSrc, /grid grid-cols-1 sm:grid-cols-2 gap-3/);
+  assert.match(monoSrc, /Tope alquiler permitido/);
+  assert.match(monoSrc, /whitespace-nowrap/);
+  assert.match(monoSrc, /kWh\/año/);
 });

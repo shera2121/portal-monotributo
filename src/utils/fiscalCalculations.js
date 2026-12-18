@@ -855,6 +855,52 @@ export const normalizarCliente = (raw = {}, index = 0) => {
     (Boolean(raw.facturacionAutomatica) ||
       /autom[aá]tico|automatico_ws|direct/i.test(modalidadArcaRaw));
 
+  const estadoPagoCalc = esExentoCuota
+    ? 'EXENTO ($0)'
+    : String(raw.Estado_Pago || raw.estadoPago || raw['Estado Mes'] || raw['Estado Mes Actual'] || 'PENDIENTE').trim();
+
+  const medioPagoMonoNorm = (() => {
+    const up = String(
+      raw.medioPagoMono ??
+        raw.Medio_Pago_Mono ??
+        raw.medio_pago_mono ??
+        raw['Medio Pago Mono'] ??
+        ''
+    )
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .trim()
+      .toUpperCase();
+    if (up.includes('TARJETA')) return 'DEBITO_AUTOMATICO_TARJETA';
+    if (up.includes('DEBITO') || up.includes('CBU') || up.includes('AUTO')) {
+      return 'DEBITO_AUTOMATICO_CBU';
+    }
+    return 'VEP';
+  })();
+
+  const estadoPagoUpperCalc = estadoPagoCalc
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase();
+  const esCuotaPagadaCalc =
+    !esExentoCuota &&
+    !estadoPagoUpperCalc.includes('NO PAGADO') &&
+    !estadoPagoUpperCalc.includes('PENDIENTE') &&
+    !estadoPagoUpperCalc.includes('RECHAZ') &&
+    (estadoPagoUpperCalc.includes('PAG') ||
+      estadoPagoUpperCalc.includes('CONFIRMAD') ||
+      estadoPagoUpperCalc.includes('AL DIA'));
+  const debitoRechazadoRaw =
+    raw.debitoRechazadoMes ?? raw.Debito_Rechazado_Mes ?? raw.debito_rechazado_mes ?? false;
+  const debitoRechazadoNorm =
+    !esExentoCuota &&
+    !esCuotaPagadaCalc &&
+    (debitoRechazadoRaw === true ||
+      /^(TRUE|SI|1)$/i.test(String(debitoRechazadoRaw || '').trim()) ||
+      /RECHAZ/i.test(String(debitoRechazadoRaw || '')) ||
+      estadoPagoUpperCalc.includes('DEBITO_RECHAZADO') ||
+      estadoPagoUpperCalc.includes('DEBITO RECHAZADO'));
+
   return {
     Cliente: String(raw.Cliente || raw.nombre || raw['Cliente (Telegram)'] || raw['Nombre'] || `Cliente #${index + 1}`).trim(),
     NombreFantasia: String(raw.NombreFantasia || raw.nombreFantasia || '').trim(),
@@ -909,9 +955,11 @@ export const normalizarCliente = (raw = {}, index = 0) => {
         raw.Motivo ||
         ''
     ).trim(),
-    Estado_Pago: esExentoCuota
-      ? 'EXENTO ($0)'
-      : String(raw.Estado_Pago || raw.estadoPago || raw['Estado Mes'] || raw['Estado Mes Actual'] || 'PENDIENTE').trim(),
+    Estado_Pago: estadoPagoCalc,
+    Medio_Pago_Mono: medioPagoMonoNorm,
+    medioPagoMono: medioPagoMonoNorm,
+    Debito_Rechazado_Mes: Boolean(debitoRechazadoNorm),
+    debitoRechazadoMes: Boolean(debitoRechazadoNorm),
     Honorario_Mensual: parseMontoSeguro(
       raw.Honorario_Mensual ?? raw.honorarioMensual ?? raw['Honorario Mensual ($)'] ?? raw['Honorario Mensual'],
       0
