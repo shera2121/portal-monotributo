@@ -27,6 +27,8 @@ import {
   DEFAULT_FAST_UPLOAD_URL,
   FAST_ANALYZE_URL,
   DEFAULT_FAST_ANALYZE_URL,
+  RECEPTOR_ARCA_URL,
+  DEFAULT_RECEPTOR_ARCA_URL,
   USE_MOCK_DATA,
   DEMO_CREDENTIALS
 } from '../config.js';
@@ -1806,8 +1808,8 @@ export async function uploadReceipt({
 
 /**
  * 2A. Consultar datos fiscales del receptor en Padrón ARCA (RG 5616)
- * GET https://puente-arca-estudio.vercel.app/api/receptor?cuit=...
- * Devuelve { ok, cuit, razonSocial, domicilio, condicionIvaReceptorId, condicionIvaDescripcion, fallbackManual, error }
+ * GET https://centro-contro-lgr.vercel.app/api/portal/receptor?cuit=... (proxy autenticado server-side)
+ * Nunca envía secretos de puente-arca-estudio desde el navegador.
  */
 export async function consultarReceptorArca(cuitRaw, { signal } = {}) {
   const cuitLimpio = cleanCUIT(cuitRaw);
@@ -1838,7 +1840,7 @@ export async function consultarReceptorArca(cuitRaw, { signal } = {}) {
   }
 
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 8000);
+  const timeoutId = setTimeout(() => controller.abort(), 11000);
   const onExternalAbort = () => controller.abort();
   if (signal) {
     if (signal.aborted) {
@@ -1848,8 +1850,15 @@ export async function consultarReceptorArca(cuitRaw, { signal } = {}) {
     signal.addEventListener('abort', onExternalAbort, { once: true });
   }
 
+  const endpointBase = String(
+    RECEPTOR_ARCA_URL || DEFAULT_RECEPTOR_ARCA_URL || `${PUENTE_ARCA_URL}/api/receptor`
+  ).replace(/\/+$/, '');
+
+  const msgFallbackAmigable =
+    'No pudimos traer los datos automáticos de ARCA. Completá el nombre y la condición fiscal a mano y seguí sin problema.';
+
   try {
-    const url = `${PUENTE_ARCA_URL}/api/receptor?cuit=${encodeURIComponent(cuitLimpio)}`;
+    const url = `${endpointBase}?cuit=${encodeURIComponent(cuitLimpio)}`;
     const res = await fetch(url, {
       method: 'GET',
       headers: { Accept: 'application/json' },
@@ -1858,29 +1867,53 @@ export async function consultarReceptorArca(cuitRaw, { signal } = {}) {
 
     const data = await res.json().catch(() => ({}));
     if (!res.ok || data?.ok === false) {
+      const code = String(data?.code || data?.codigo || `HTTP_${res.status}`).trim();
+      const entorno = String(data?.entorno || '').trim().toUpperCase();
+      console.warn('[consultarReceptorArca] Fallback manual:', {
+        cuit: cuitLimpio,
+        httpStatus: res.status,
+        code,
+        entorno: entorno || undefined,
+        motivo: String(data?.error || data?.mensaje || `HTTP ${res.status}`).slice(0, 220)
+      });
       return {
         ok: false,
+        cuit: cuitLimpio,
+        code,
+        ...(entorno ? { entorno } : {}),
         fallbackManual: true,
-        error:
-          'No se encontró en padrón automático; completá razón social y condición frente al IVA manualmente.'
+        error: msgFallbackAmigable
       };
     }
 
-    const src = data?.receptor && typeof data.receptor === 'object' ? data.receptor : data;
+    const src =
+      data?.receptor && typeof data.receptor === 'object'
+        ? data.receptor
+        : data?.datosGenerales && typeof data.datosGenerales === 'object'
+          ? data.datosGenerales
+          : data;
+
+    const apellido = String(src?.apellido ?? data?.apellido ?? '').trim();
+    const nombre = String(src?.nombre ?? data?.nombre ?? '').trim();
+    const apellidoNombre =
+      String(src?.apellidoNombre ?? data?.apellidoNombre ?? '').trim() ||
+      [apellido, nombre].filter(Boolean).join(' ').trim();
+
     const razonSocial = String(
       src?.razonSocial ||
         src?.razon_social ||
         src?.denominacion ||
         src?.nombreCompleto ||
-        src?.apellidoNombre ||
-        src?.nombre ||
+        data?.razonSocial ||
+        data?.denominacion ||
+        apellidoNombre ||
         ''
     ).trim();
 
-    const domicilioObj = src?.domicilioFiscal || src?.domicilio;
+    const domicilioObj = src?.domicilioFiscal || src?.domicilio || data?.domicilioFiscal || data?.domicilio;
     let domicilio = '';
-    let localidad = String(src?.localidad || '').trim();
-    let provincia = String(src?.descripcionProvincia || src?.provincia || '').trim();
+    let localidad = String(src?.localidad || data?.localidad || '').trim();
+    let provincia = String(src?.descripcionProvincia || src?.provincia || data?.provincia || '').trim();
     if (typeof domicilioObj === 'string') {
       domicilio = domicilioObj.trim();
     } else if (domicilioObj && typeof domicilioObj === 'object') {
@@ -1901,6 +1934,13 @@ export async function consultarReceptorArca(cuitRaw, { signal } = {}) {
       domicilio = String(src?.direccion || src?.domicilio_fiscal || '').trim();
     }
 
+    if (!provincia && domicilio) {
+      const paren = domicilio.match(/\(([^()]+)\)\s*$/);
+      if (paren && paren[1].trim()) {
+        provincia = paren[1].trim();
+      }
+    }
+
     const idCandidato =
       src?.condicionIvaReceptorId ??
       src?.cond_iva_id ??
@@ -1911,11 +1951,14 @@ export async function consultarReceptorArca(cuitRaw, { signal } = {}) {
       null;
 
     const descCandidata = String(
-      src?.condicionIvaDescripcion ||
+      src?.condicionIvaTexto ||
+        src?.condicionIvaDesc ||
+        src?.condicionIvaDescripcion ||
         src?.condicionIva ||
         src?.condicion_iva ||
-        src?.condicionIvaTexto ||
         src?.descripcionCondicionIva ||
+        data?.condicionIvaTexto ||
+        data?.condicionIvaDesc ||
         data?.condicionIvaDescripcion ||
         data?.condicionIva ||
         ''
@@ -1923,6 +1966,16 @@ export async function consultarReceptorArca(cuitRaw, { signal } = {}) {
 
     const condResuelta = resolverCondicionIvaRG5616(idCandidato, descCandidata);
     const sinCondicion = !condResuelta;
+    const entorno = String(data?.entorno || src?.entorno || '').trim().toUpperCase();
+    const estadoClave = String(data?.estadoClave || src?.estadoClave || '').trim();
+
+    if (sinCondicion) {
+      console.warn('[consultarReceptorArca] Respuesta sin condición IVA reconocible:', {
+        cuit: cuitLimpio,
+        entorno: entorno || undefined,
+        tieneRazonSocial: Boolean(razonSocial)
+      });
+    }
 
     return {
       ok: !sinCondicion || Boolean(razonSocial),
@@ -1933,20 +1986,23 @@ export async function consultarReceptorArca(cuitRaw, { signal } = {}) {
       provincia,
       condicionIvaReceptorId: condResuelta?.id || null,
       condicionIvaDescripcion: condResuelta?.descripcion || '',
+      ...(entorno ? { entorno } : {}),
+      ...(estadoClave ? { estadoClave } : {}),
       fallbackManual: Boolean(sinCondicion || data?.fallbackManual || data?.modoPrueba),
-      error: sinCondicion
-        ? 'No se encontró en padrón automático; completá razón social y condición frente al IVA manualmente.'
-        : ''
+      error: sinCondicion ? msgFallbackAmigable : ''
     };
   } catch (err) {
     if (err?.name === 'AbortError' && signal?.aborted) {
       return { ok: false, aborted: true, fallbackManual: false };
     }
+    console.warn('[consultarReceptorArca] Error de red/timeout:', {
+      cuit: cuitLimpio,
+      motivo: String(err?.message || err?.name || 'error de red').slice(0, 200)
+    });
     return {
       ok: false,
       fallbackManual: true,
-      error:
-        'No se encontró en padrón automático; completá razón social y condición frente al IVA manualmente.'
+      error: msgFallbackAmigable
     };
   } finally {
     clearTimeout(timeoutId);

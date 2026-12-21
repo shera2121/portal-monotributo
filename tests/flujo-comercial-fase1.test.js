@@ -47,6 +47,7 @@ import {
   leerContactosManuales,
   upsertContactoManual
 } from '../src/utils/agendaClientes.js';
+import { consultarReceptorArca } from '../src/services/api.js';
 import { isFeatureEnabled, resolvePlanConfig } from '../src/utils/planFeatures.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -561,5 +562,94 @@ test('Activaciones y Planes, ErrorBoundary, mensajes cotidianos y validez de imp
     'planesComparativa'
   ]) {
     assert.ok(apiSrc.includes(campo), `api.js debe preservar "${campo}"`);
+  }
+});
+
+test('consultarReceptorArca: usa proxy /api/portal/receptor sin secretos, parsea 30703088534 y variantes, y loguea warn en fallback', async () => {
+  const fetchOrig = globalThis.fetch;
+  const warnOrig = console.warn;
+  const warns = [];
+  const llamadas = [];
+  console.warn = (...args) => warns.push(args);
+
+  try {
+    // 1. Respuesta real exitosa (MercadoLibre S.R.L. en PROD)
+    globalThis.fetch = async (url, init) => {
+      llamadas.push({ url: String(url), headers: init?.headers || {} });
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          cuit: '30703088534',
+          razonSocial: 'MERCADOLIBRE S.R.L.',
+          domicilio: 'CASEROS AV. 3039 PISO 2 (CIUDAD AUTONOMA BUENOS AIRES)',
+          condicionIvaReceptorId: 1,
+          condicionIvaTexto: 'IVA Responsable Inscripto',
+          entorno: 'PROD',
+          estadoClave: 'ACTIVO'
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    };
+
+    const okRes = await consultarReceptorArca('30-70308853-4');
+    assert.equal(okRes.ok, true);
+    assert.equal(okRes.razonSocial, 'MERCADOLIBRE S.R.L.');
+    assert.equal(okRes.condicionIvaReceptorId, 1);
+    assert.equal(okRes.condicionIvaDescripcion, 'IVA Responsable Inscripto');
+    assert.equal(okRes.provincia, 'CIUDAD AUTONOMA BUENOS AIRES');
+    assert.equal(okRes.fallbackManual, false);
+    assert.match(llamadas[0].url, /\/api\/portal\/receptor\?cuit=30703088534$/);
+    assert.doesNotMatch(llamadas[0].url, /secret=/i);
+    assert.equal(llamadas[0].headers['x-api-secret'], undefined);
+    assert.equal(
+      extraerLocalidadProvincia('MITRE BARTOLOME 326 P4 D428 (CIUDAD AUTONOMA BUENOS AIRES)'),
+      'CIUDAD AUTONOMA BUENOS AIRES'
+    );
+
+    // 2. Variantes apellido/nombre + condicionIvaDesc + domicilioFiscal objeto
+    globalThis.fetch = async () =>
+      new Response(
+        JSON.stringify({
+          ok: true,
+          apellido: 'GOMEZ',
+          nombre: 'MARIA',
+          condicionIvaDesc: 'Responsable Monotributo',
+          domicilioFiscal: {
+            direccion: 'BELGRANO 123',
+            localidad: 'SALTA',
+            descripcionProvincia: 'SALTA'
+          }
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    const varRes = await consultarReceptorArca('27254443331');
+    assert.equal(varRes.ok, true);
+    assert.equal(varRes.razonSocial, 'GOMEZ MARIA');
+    assert.equal(varRes.condicionIvaReceptorId, 6);
+    assert.equal(varRes.localidad, 'SALTA');
+    assert.equal(varRes.provincia, 'SALTA');
+
+    // 3. Respuesta real HOMO PADRON_SIN_CONSTANCIA para 30703088534 -> fallbackManual + console.warn
+    globalThis.fetch = async () =>
+      new Response(
+        JSON.stringify({
+          ok: false,
+          code: 'PADRON_SIN_CONSTANCIA',
+          entorno: 'HOMO',
+          error:
+            'Padrón ARCA (30703088534): La CUIT registra una o más actividades económicas que no pertenecen al nomenclador de actividades vigente F. 883 RG AFIP3587/13'
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    const failRes = await consultarReceptorArca('30703088534');
+    assert.equal(failRes.ok, false);
+    assert.equal(failRes.fallbackManual, true);
+    assert.equal(failRes.code, 'PADRON_SIN_CONSTANCIA');
+    assert.equal(failRes.entorno, 'HOMO');
+    assert.ok(warns.length >= 1);
+    assert.match(String(warns[0][0]), /consultarReceptorArca/);
+  } finally {
+    globalThis.fetch = fetchOrig;
+    console.warn = warnOrig;
   }
 });

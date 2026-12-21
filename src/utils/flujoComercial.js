@@ -439,6 +439,10 @@ export function extraerLocalidadProvincia(domicilio = '', { localidad = '', prov
   }
   const raw = String(domicilio || '').trim();
   if (!raw) return '';
+  const paren = raw.match(/\(([^()]+)\)\s*$/);
+  if (paren && paren[1].trim()) {
+    return paren[1].trim();
+  }
   const partes = raw
     .split(',')
     .map((p) => p.trim())

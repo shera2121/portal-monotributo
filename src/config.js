@@ -61,6 +61,16 @@ export const FAST_ANALYZE_URL = String(
 ).trim();
 
 /**
+ * 2E. URL DEL PROXY AUTENTICADO DE PADRÓN ARCA (Centro de Control Vercel)
+ * Nunca exponer API_SECRET del puente ARCA en el navegador.
+ */
+export const DEFAULT_RECEPTOR_ARCA_URL =
+  'https://centro-contro-lgr.vercel.app/api/portal/receptor';
+export const RECEPTOR_ARCA_URL = String(
+  metaEnv.VITE_RECEPTOR_ARCA_URL || DEFAULT_RECEPTOR_ARCA_URL
+).trim();
+
+/**
  * 3. MODO DE FACTURACIÓN DIRECTA CON ARCA (SEGURIDAD)
  * MANTENER EN false: Por seguridad contable, todas las solicitudes de
  * Facturas C y Notas de Crédito C ingresan con estado "Solicitada"
