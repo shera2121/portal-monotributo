@@ -83,6 +83,7 @@ export default function CajaRapidaPanel({
   onFacturarMovimiento,
   onFacturarAgrupados,
   onLiberarFacturaPedida,
+  onAnularFacturaMovimiento = null,
   onIrANuevaFactura,
   onCerrarCajaDiaria,
   onNotificarAlertaEstudio,
@@ -882,7 +883,10 @@ export default function CajaRapidaPanel({
                 {movimientosListaDia.map((mov) => {
                   const yaFacturado = mov.estadoFiscal === ESTADOS_FISCALES.FACTURADO_ARCA;
                   const facturaPedida = mov.estadoFiscal === ESTADOS_FISCALES.FACTURA_PEDIDA;
-                  const bloqueadoPorFactura = yaFacturado || facturaPedida;
+                  const anulacionPedida = mov.estadoFiscal === ESTADOS_FISCALES.ANULACION_PEDIDA;
+                  const anuladaNc = mov.estadoFiscal === ESTADOS_FISCALES.ANULADA_NC;
+                  const bloqueadoPorFactura =
+                    yaFacturado || facturaPedida || anulacionPedida || anuladaNc;
                   const esAjuste = esAjusteEfectivo(mov);
                   const esRetiro = mov.subtipoAjuste === SUBTIPOS_AJUSTE_EFECTIVO.RETIRO_CAJA;
                   const digital = !esAjuste && esCobroDigital(mov.medioCobro);
@@ -957,7 +961,16 @@ export default function CajaRapidaPanel({
                       </div>
 
                       <div className="flex items-center justify-between gap-2 flex-wrap">
-                        {yaFacturado ? (
+                        {anuladaNc ? (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-extrabold bg-red-100 text-red-900 border border-red-200 px-2.5 py-0.5 rounded-full">
+                            Anulada (NC C){mov.ncNumero ? ` · ${mov.ncNumero}` : ''}
+                          </span>
+                        ) : anulacionPedida ? (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-extrabold bg-amber-100 text-amber-950 border border-amber-300 px-2.5 py-0.5 rounded-full">
+                            <Clock className="w-3 h-3" />
+                            Anulación pedida
+                          </span>
+                        ) : yaFacturado ? (
                           <span className="inline-flex items-center gap-1 text-[10px] font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-200 px-2.5 py-0.5 rounded-full">
                             <CheckCircle2 className="w-3 h-3" />
                             Facturada {mov.numeroComprobante ? `(${mov.numeroComprobante})` : ''}
@@ -1029,6 +1042,16 @@ export default function CajaRapidaPanel({
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
+
+                          {yaFacturado && onAnularFacturaMovimiento && mov.numeroComprobante && (
+                            <button
+                              type="button"
+                              onClick={() => onAnularFacturaMovimiento(mov)}
+                              className="py-1.5 px-2.5 rounded-xl bg-red-50 hover:bg-red-100 border border-red-200 text-red-700 font-extrabold text-[10px] transition"
+                            >
+                              Anular
+                            </button>
+                          )}
 
                           {facturaPedida && onLiberarFacturaPedida && (
                             <button

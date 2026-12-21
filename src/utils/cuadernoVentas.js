@@ -40,6 +40,8 @@ export const ESTADOS_FISCALES = {
   ANOTADO_CUADERNO: 'ANOTADO_CUADERNO',
   FACTURA_PEDIDA: 'FACTURA_PEDIDA',
   FACTURADO_ARCA: 'FACTURADO_ARCA',
+  ANULACION_PEDIDA: 'ANULACION_PEDIDA',
+  ANULADA_NC: 'ANULADA_NC',
   FIADO_PENDIENTE: 'FIADO_PENDIENTE',
   AJUSTE_EFECTIVO: 'AJUSTE_EFECTIVO'
 };
@@ -351,7 +353,7 @@ export function editarMovimientoCuaderno(cuitRaw, movimientoId, cambios = {}, { 
   if (!objetivo) {
     return { ok: false, error: 'Movimiento no encontrado.', movimientos: existentes };
   }
-  if (objetivo.estadoFiscal === ESTADOS_FISCALES.FACTURADO_ARCA) {
+  if (objetivo.estadoFiscal === ESTADOS_FISCALES.FACTURADO_ARCA || objetivo.estadoFiscal === ESTADOS_FISCALES.ANULACION_PEDIDA || objetivo.estadoFiscal === ESTADOS_FISCALES.ANULADA_NC) {
     return {
       ok: false,
       bloqueadoArca: true,
@@ -429,7 +431,7 @@ export function eliminarMovimientoCuaderno(cuitRaw, movimientoId, { isDemo = fal
   if (!objetivo) {
     return { ok: false, error: 'Movimiento no encontrado.', movimientos: existentes };
   }
-  if (objetivo.estadoFiscal === ESTADOS_FISCALES.FACTURADO_ARCA) {
+  if (objetivo.estadoFiscal === ESTADOS_FISCALES.FACTURADO_ARCA || objetivo.estadoFiscal === ESTADOS_FISCALES.ANULACION_PEDIDA || objetivo.estadoFiscal === ESTADOS_FISCALES.ANULADA_NC) {
     return {
       ok: false,
       bloqueadoArca: true,
@@ -586,10 +588,85 @@ export function liberarMovimientoFacturaPedida(
   return { ok: true, movimiento: actualizado, movimientos: nuevos };
 }
 
+function coincideMovimientoConFacturaRef(m, numeroComprobante = '', cae = '') {
+  const nroBuscado = String(numeroComprobante || '').trim().replace(/\s+/g, '');
+  const caeBuscado = String(cae || '').trim();
+  const nroMov = String(m?.numeroComprobante || m?.numeroFactura || '').trim().replace(/\s+/g, '');
+  const caeMov = String(m?.cae || '').trim();
+  if (caeBuscado && caeMov && caeBuscado === caeMov) return true;
+  if (nroBuscado && nroMov && nroBuscado === nroMov) return true;
+  return false;
+}
+
+export function marcarMovimientosAnulacionPedida(
+  cuitRaw,
+  { numeroComprobante = '', cae = '', requestId = '' } = {},
+  { isDemo = false } = {}
+) {
+  const existentes = leerMovimientosCuaderno(cuitRaw, { isDemo });
+  let cambios = 0;
+  const nuevos = existentes.map((m) => {
+    if (!coincideMovimientoConFacturaRef(m, numeroComprobante, cae)) return m;
+    if (m.estadoFiscal === ESTADOS_FISCALES.ANULADA_NC) return m;
+    cambios += 1;
+    return {
+      ...m,
+      estadoFiscal: ESTADOS_FISCALES.ANULACION_PEDIDA,
+      anulacionRequestId: String(requestId || '')
+    };
+  });
+  if (cambios > 0) guardarMovimientosCuaderno(cuitRaw, nuevos, { isDemo });
+  return { movimientos: nuevos, cambios };
+}
+
+export function marcarMovimientosAnuladosPorNc(
+  cuitRaw,
+  { numeroComprobante = '', cae = '', ncNumero = '', ncCae = '' } = {},
+  { isDemo = false } = {}
+) {
+  const existentes = leerMovimientosCuaderno(cuitRaw, { isDemo });
+  let cambios = 0;
+  const nuevos = existentes.map((m) => {
+    if (!coincideMovimientoConFacturaRef(m, numeroComprobante, cae)) return m;
+    cambios += 1;
+    return {
+      ...m,
+      estadoFiscal: ESTADOS_FISCALES.ANULADA_NC,
+      ncNumero: String(ncNumero || ''),
+      ncCae: String(ncCae || ''),
+      anulacionRequestId: ''
+    };
+  });
+  if (cambios > 0) guardarMovimientosCuaderno(cuitRaw, nuevos, { isDemo });
+  return { movimientos: nuevos, cambios };
+}
+
+export function liberarMovimientosAnulacionPedida(
+  cuitRaw,
+  { numeroComprobante = '', cae = '' } = {},
+  { isDemo = false } = {}
+) {
+  const existentes = leerMovimientosCuaderno(cuitRaw, { isDemo });
+  let cambios = 0;
+  const nuevos = existentes.map((m) => {
+    if (!coincideMovimientoConFacturaRef(m, numeroComprobante, cae)) return m;
+    if (m.estadoFiscal !== ESTADOS_FISCALES.ANULACION_PEDIDA) return m;
+    cambios += 1;
+    return {
+      ...m,
+      estadoFiscal: ESTADOS_FISCALES.FACTURADO_ARCA,
+      anulacionRequestId: ''
+    };
+  });
+  if (cambios > 0) guardarMovimientosCuaderno(cuitRaw, nuevos, { isDemo });
+  return { movimientos: nuevos, cambios };
+}
+
 /**
- * Reconcilia movimientos en FACTURA_PEDIDA contra el backend:
+ * Reconcilia movimientos en FACTURA_PEDIDA, FACTURADO_ARCA o ANULACION_PEDIDA contra el backend:
  * - Si aparece la factura Emitida (con CAE), promueve a FACTURADO_ARCA.
  * - Si aparece el pedido Cancelado / Rechazado / Anulado sin CAE, destraba a ANOTADO_CUADERNO.
+ * - Si una factura emitida fue Anulada por Nota de Crédito C, actualiza a ANULADA_NC.
  */
 export function reconciliarMovimientosConVentasArca(
   cuitRaw,
@@ -606,7 +683,21 @@ export function reconciliarMovimientosConVentasArca(
       !String(v.cae || '').trim() &&
       /cancelad|rechazad|anulad/i.test(String(v.estado || ''))
   );
-  if (existentes.length === 0 || (emitidas.length === 0 && canceladasSinCae.length === 0)) {
+  const facturasAnuladasConNc = listaVentas.filter(
+    (v) => /anulad/i.test(String(v.estado || '')) && String(v.numeroComprobante || '').trim()
+  );
+  const ncsEmitidas = listaVentas.filter(
+    (v) =>
+      (Number(v.cbteTipo) === 13 || /nota\s+de\s+cr[eé]dito/i.test(String(v.tipoComprobante || ''))) &&
+      (String(v.cae || '').trim() || /emitida/i.test(String(v.estado || '')))
+  );
+  if (
+    existentes.length === 0 ||
+    (emitidas.length === 0 &&
+      canceladasSinCae.length === 0 &&
+      facturasAnuladasConNc.length === 0 &&
+      ncsEmitidas.length === 0)
+  ) {
     return { movimientos: existentes, cambios: 0 };
   }
 
@@ -637,7 +728,36 @@ export function reconciliarMovimientosConVentasArca(
 
   let cambios = 0;
   const actualizados = existentes.map((m) => {
-    if (!m || m.estadoFiscal !== ESTADOS_FISCALES.FACTURA_PEDIDA) return m;
+    if (!m) return m;
+
+    if (
+      m.estadoFiscal === ESTADOS_FISCALES.FACTURADO_ARCA ||
+      m.estadoFiscal === ESTADOS_FISCALES.ANULACION_PEDIDA
+    ) {
+      const nroMov = String(m.numeroComprobante || m.numeroFactura || '').trim();
+      const ncMatch = nroMov
+        ? ncsEmitidas.find((nc) => {
+            const ref = `${nc.facturaAsociada || ''} ${nc.descripcion || ''} ${nc.observacion || ''}`;
+            return ref.includes(nroMov);
+          })
+        : null;
+      const facAnulada = nroMov
+        ? facturasAnuladasConNc.find((v) => String(v.numeroComprobante || '').trim() === nroMov)
+        : null;
+      if (ncMatch || facAnulada) {
+        cambios += 1;
+        return {
+          ...m,
+          estadoFiscal: ESTADOS_FISCALES.ANULADA_NC,
+          ncNumero: String(ncMatch?.numeroComprobante || facAnulada?.ncNumero || m.ncNumero || ''),
+          ncCae: String(ncMatch?.cae || m.ncCae || ''),
+          anulacionRequestId: ''
+        };
+      }
+      return m;
+    }
+
+    if (m.estadoFiscal !== ESTADOS_FISCALES.FACTURA_PEDIDA) return m;
 
     const match = emitidas.find((v) => coincideMovimientoVenta(m, v));
     if (match) {
@@ -792,6 +912,7 @@ export function calcularTableroDia(
   let retirosEfectivoHoy = 0;
 
   delDiaVentasCobradas.forEach((m) => {
+    if (m.estadoFiscal === ESTADOS_FISCALES.ANULADA_NC) return;
     const imp = parseMontoSeguro(m.importe, 0);
     vendidoHoy += imp;
     if (esCobroDigital(m.medioCobro)) {
@@ -799,7 +920,10 @@ export function calcularTableroDia(
     } else {
       ventasEfectivoHoy += imp;
     }
-    if (m.estadoFiscal === ESTADOS_FISCALES.FACTURADO_ARCA) {
+    if (
+      m.estadoFiscal === ESTADOS_FISCALES.FACTURADO_ARCA ||
+      m.estadoFiscal === ESTADOS_FISCALES.ANULACION_PEDIDA
+    ) {
       facturadoHoy += imp;
     }
   });

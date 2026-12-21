@@ -61,7 +61,10 @@ import {
   eliminarMovimientoCuaderno,
   leerMovimientosCuaderno,
   liberarMovimientoFacturaPedida,
+  liberarMovimientosAnulacionPedida,
   marcarCajaCerrada,
+  marcarMovimientosAnulacionPedida,
+  marcarMovimientosAnuladosPorNc,
   marcarMovimientosFacturados,
   marcarMovimientosFacturaPedida,
   reconciliarMovimientosConVentasArca,
@@ -1243,6 +1246,36 @@ function ClientPortalApp() {
     }
   };
 
+  const handleMarcarMovimientosAnulacionPedida = (ref = {}) => {
+    if (!clienteActual) return;
+    const { movimientos: actualizados, cambios } = marcarMovimientosAnulacionPedida(
+      clienteActual.CUIT,
+      ref,
+      { isDemo: esSesionDemo }
+    );
+    if (cambios > 0) setMovimientosCuaderno(actualizados);
+  };
+
+  const handleMarcarMovimientosAnuladosNc = (ref = {}) => {
+    if (!clienteActual) return;
+    const { movimientos: actualizados, cambios } = marcarMovimientosAnuladosPorNc(
+      clienteActual.CUIT,
+      ref,
+      { isDemo: esSesionDemo }
+    );
+    if (cambios > 0) setMovimientosCuaderno(actualizados);
+  };
+
+  const handleLiberarMovimientosAnulacionPedida = (ref = {}) => {
+    if (!clienteActual) return;
+    const { movimientos: actualizados, cambios } = liberarMovimientosAnulacionPedida(
+      clienteActual.CUIT,
+      ref,
+      { isDemo: esSesionDemo }
+    );
+    if (cambios > 0) setMovimientosCuaderno(actualizados);
+  };
+
   const handleCerrarCajaDiaria = async (resumen) => {
     if (!clienteActual) return;
     await cerrarCajaDiaria({
@@ -2376,6 +2409,9 @@ function ClientPortalApp() {
                 onMarcarMovimientosFacturados={handleMarcarMovimientosFacturados}
                 onMarcarMovimientosFacturaPedida={handleMarcarMovimientosFacturaPedida}
                 onLiberarMovimientoFacturaPedida={handleLiberarMovimientoFacturaPedida}
+                onMarcarMovimientosAnulacionPedida={handleMarcarMovimientosAnulacionPedida}
+                onMarcarMovimientosAnuladosNc={handleMarcarMovimientosAnuladosNc}
+                onLiberarMovimientosAnulacionPedida={handleLiberarMovimientosAnulacionPedida}
                 onReconciliarMovimientosCuaderno={handleReconciliarMovimientosCuaderno}
                 onCerrarCajaDiaria={handleCerrarCajaDiaria}
                 onNotificarAlertaEstudio={handleNotificarAlertaEstudio}

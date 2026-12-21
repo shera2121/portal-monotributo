@@ -24,6 +24,7 @@ export const DEFAULT_PLANES_COMPARATIVA = [
     habilitaCuadernoCaja: false,
     habilitaAgruparVentasDia: false,
     habilitaPresupuestosPdf: false,
+    habilitaDisenoFactura: false,
     habilitaEvaluadorPrestamos: false,
     habilitaGastosFijos: true,
     habilitaSubidaExtractos: true,
@@ -62,6 +63,7 @@ export const DEFAULT_PLANES_COMPARATIVA = [
     habilitaCuadernoCaja: true,
     habilitaAgruparVentasDia: true,
     habilitaPresupuestosPdf: false,
+    habilitaDisenoFactura: false,
     habilitaEvaluadorPrestamos: true,
     habilitaGastosFijos: true,
     habilitaSubidaExtractos: true,
@@ -100,6 +102,7 @@ export const DEFAULT_PLANES_COMPARATIVA = [
     habilitaCuadernoCaja: true,
     habilitaAgruparVentasDia: true,
     habilitaPresupuestosPdf: true,
+    habilitaDisenoFactura: true,
     habilitaEvaluadorPrestamos: true,
     habilitaGastosFijos: true,
     habilitaSubidaExtractos: true,
@@ -126,6 +129,7 @@ export const FEATURE_LABELS_ES = {
   habilitaCuadernoCaja: 'Cuaderno de Caja Rápida',
   habilitaAgruparVentasDia: 'Agrupar ventas del día en 1 Factura C',
   habilitaPresupuestosPdf: 'Presupuestos PDF con marca',
+  habilitaDisenoFactura: 'Diseño de comprobantes con tu logo y colores',
   habilitaEvaluadorPrestamos: 'Evaluador de Préstamos / CFT',
   habilitaGastosFijos: 'Seguimiento de Gastos Fijos',
   habilitaSubidaExtractos: 'Subida y conciliación de extractos Banco / MP',
@@ -140,6 +144,7 @@ const LEGACY_FEATURE_KEY_MAP = {
   habilitaCuadernoCaja: 'cuadernoCaja',
   habilitaAgruparVentasDia: 'agruparVentasDia',
   habilitaPresupuestosPdf: 'presupuestosMarca',
+  habilitaDisenoFactura: 'disenoFactura',
   habilitaEvaluadorPrestamos: 'evaluadorPrestamos',
   habilitaGastosFijos: 'gastosFijos',
   habilitaSubidaExtractos: 'subidaExtractos',
@@ -183,6 +188,16 @@ function formatCanalesConsultaText(raw, fallback = '') {
   return s || fallback;
 }
 
+function parseBooleanFlag(val) {
+  if (typeof val === 'boolean') return val;
+  if (typeof val === 'string') {
+    const clean = val.trim().toUpperCase();
+    if (clean === 'SI' || clean === 'SÍ' || clean === 'TRUE' || clean === '1' || clean === 'YES') return true;
+    if (clean === 'NO' || clean === 'FALSE' || clean === '0') return false;
+  }
+  return undefined;
+}
+
 /**
  * Resuelve la matriz pública de planes comparativos ordenados por `ordenVisual`.
  */
@@ -200,10 +215,22 @@ export function resolvePlanesComparativa(source) {
   return [...rawList]
     .map((item) => {
       const base = getDefaultPlanByCode(item?.codigoPlan || item?.codigo);
+      const disenoRaw = parseBooleanFlag(
+        item?.habilitaDisenoFactura ?? item?.Habilita_Diseno_Factura
+      );
+      const presupRaw = parseBooleanFlag(
+        item?.habilitaPresupuestosPdf ?? item?.Habilita_Presupuestos_PDF
+      );
       return {
         ...base,
         ...item,
         codigoPlan: normalizePlanCode(item?.codigoPlan || item?.codigo, base.codigoPlan),
+        habilitaDisenoFactura:
+          disenoRaw !== undefined
+            ? disenoRaw
+            : presupRaw !== undefined
+              ? presupRaw
+              : base.habilitaDisenoFactura,
         honorarioMensualArs:
           Number(item?.honorarioMensualArs ?? item?.honorarioMensual ?? base.honorarioMensualArs) ||
           base.honorarioMensualArs,
@@ -305,10 +332,24 @@ export function resolvePlanConfig(source) {
   };
 
   for (const [cfgKey, legacyKey] of Object.entries(LEGACY_FEATURE_KEY_MAP)) {
-    if (typeof rawConfig?.[cfgKey] === 'boolean') {
-      merged[cfgKey] = rawConfig[cfgKey];
+    const rawFlag =
+      cfgKey === 'habilitaDisenoFactura'
+        ? parseBooleanFlag(
+            rawConfig?.habilitaDisenoFactura ??
+              rawConfig?.Habilita_Diseno_Factura ??
+              rawConfig?.permisos?.disenoFactura
+          )
+        : parseBooleanFlag(rawConfig?.[cfgKey]);
+    if (rawFlag !== undefined) {
+      merged[cfgKey] = rawFlag;
     } else if (typeof legacyFeatures?.[legacyKey] === 'boolean') {
       merged[cfgKey] = legacyFeatures[legacyKey];
+    } else if (
+      cfgKey === 'habilitaDisenoFactura' &&
+      typeof rawConfig?.habilitaPresupuestosPdf === 'boolean'
+    ) {
+      // Fallback retrocompatible mientras Config_Planes_Monotributo no tenga la columna Habilita_Diseno_Factura
+      merged[cfgKey] = rawConfig.habilitaPresupuestosPdf;
     } else {
       merged[cfgKey] = Boolean(fallback[cfgKey]);
     }

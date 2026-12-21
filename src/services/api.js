@@ -2019,13 +2019,26 @@ export async function requestInvoice({ cuit, pin, payload }) {
   if (estaEnModoDemo()) {
     await esperar(380);
     const db = obtenerDbDemo();
+    const cbteTipoDemo =
+      Number(payload.cbteTipo) ||
+      (String(payload.tipoComprobante || '').toLowerCase().includes('crédito') ? 13 : 11);
+    const esNcDemo = cbteTipoDemo === 13;
+    const forzarManualDemo = Boolean(payload?.forzarColaManual || payload?.forzarColaEstudio);
+    const emitirAutoDemo = Boolean(payload?.arcaDirectMode && !forzarManualDemo);
+    const pvDemo = Number(payload.puntoVenta) || db.cliente?.Punto_Venta || 1;
+    const nroSeqDemo = String((db.ventas?.length || 0) + 1).padStart(8, '0');
+    const nroDemoFmt = `${String(pvDemo).padStart(5, '0')}-${nroSeqDemo}`;
+    const caeDemo = emitirAutoDemo ? `76${String(Date.now()).slice(-12)}` : '';
+    const vtoCaeDemo = emitirAutoDemo ? getHoyISO() : '';
+
     const nueva = {
       id: `V-${Date.now()}`,
-      tipoComprobante: payload.tipoComprobante,
-      cbteTipo: payload.cbteTipo || (String(payload.tipoComprobante || '').toLowerCase().includes('crédito') ? 13 : 11),
+      tipoComprobante: payload.tipoComprobante || (esNcDemo ? 'Nota de Crédito C' : 'Factura C'),
+      cbteTipo: cbteTipoDemo,
       facturaAsociada: payload.facturaAsociada || '',
-      numeroComprobante: 'Pendiente de emisión',
-      cae: '',
+      numeroComprobante: emitirAutoDemo ? nroDemoFmt : 'Pendiente de emisión',
+      cae: caeDemo,
+      vtoCae: vtoCaeDemo,
       fecha: payload.fecha || getHoyISO(),
       periodo: (payload.fecha || getHoyISO()).slice(0, 7),
       concepto: payload.concepto,
@@ -2044,8 +2057,8 @@ export async function requestInvoice({ cuit, pin, payload }) {
       medioCobro: payload.medioCobro || payload.condicionVenta || '',
       unidadExplotacion: payload.unidadExplotacion || '',
       tipoUnidad: payload.tipoUnidad || '',
-      estadoFiscal: 'FACTURADO_ARCA',
-      puntoVenta: Number(payload.puntoVenta) || db.cliente?.Punto_Venta || 1,
+      estadoFiscal: emitirAutoDemo ? 'FACTURADO_ARCA' : 'FACTURA_PEDIDA',
+      puntoVenta: pvDemo,
       descripcion: payload.descripcion,
       importe: Number(payload.importe) || 0,
       estadoPago: payload.estadoPago || 'Cobrada',
@@ -2053,25 +2066,44 @@ export async function requestInvoice({ cuit, pin, payload }) {
         payload.montoCancelado !== undefined
           ? Number(payload.montoCancelado) || 0
           : Number(payload.importe) || 0,
-      estado: 'Solicitada',
-      motivoObservacion: '',
+      estado: emitirAutoDemo
+        ? esNcDemo
+          ? 'NC EMITIDA ✅'
+          : 'Emitida'
+        : 'Pendiente de Emisión (Estudio)',
+      motivoObservacion: payload.motivoAnulacion || '',
       archivoUrl: ''
     };
 
-    db.ventas = [nueva, ...(db.ventas || [])];
-    if (db.cliente?.planInfo?.usoActual) {
+    let ventasActualizadas = [nueva, ...(db.ventas || [])];
+    if (esNcDemo && emitirAutoDemo && payload.facturaAsociada) {
+      ventasActualizadas = ventasActualizadas.map((v) => {
+        if (v.id === nueva.id) return v;
+        if (String(v.numeroComprobante || '').trim() === String(payload.facturaAsociada).trim()) {
+          return { ...v, estado: 'Anulada', ncNumero: nroDemoFmt };
+        }
+        return v;
+      });
+    }
+    db.ventas = ventasActualizadas;
+
+    // REGLA FISCAL: Las Notas de Crédito C (COD. 013) NUNCA incrementan facturasMes
+    if (!esNcDemo && db.cliente?.planInfo?.usoActual) {
       db.cliente.planInfo.usoActual.facturasMes =
         (Number(db.cliente.planInfo.usoActual.facturasMes) || 0) + 1;
     }
     guardarDbDemo(db);
-    const forzarManualDemo = Boolean(payload?.forzarColaManual || payload?.forzarColaEstudio);
     return {
       ok: true,
       demo: true,
       isDemo: true,
-      modo: 'COLA_ESTUDIO',
+      modo: emitirAutoDemo ? 'HOMO' : 'COLA_ESTUDIO',
       derivadoAEstudio: forzarManualDemo,
       requestId: String(payload?.requestId || '').trim(),
+      cae: caeDemo,
+      vtoCae: vtoCaeDemo,
+      nroFormateado: emitirAutoDemo ? nroDemoFmt : '',
+      ncFormateada: esNcDemo && emitirAutoDemo ? nroDemoFmt : '',
       item: nueva,
       portalData: db,
       mensaje: DEMO_SIMULATED_ACTION_MESSAGE

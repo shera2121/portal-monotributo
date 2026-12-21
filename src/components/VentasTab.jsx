@@ -3,6 +3,7 @@ import {
   BookOpen,
   Clock,
   FileSpreadsheet,
+  Palette,
   Receipt,
   Users,
   Wallet
@@ -15,11 +16,18 @@ import {
 import {
   ESTADOS_PRESUPUESTO,
   construirVentaDesdePresupuesto,
+  leerAnulacionesLocales,
+  liberarAnulacionPedidaLocal,
+  reconciliarAnulacionesConVentas,
   reconciliarPresupuestosConVentas,
+  registrarAnulacionEmitidaLocal,
+  registrarAnulacionPedidaLocal,
   resolverModalidadFacturacion
 } from '../utils/flujoComercial.js';
 import {
   actualizarPresupuestoCliente,
+  guardarDisenoCliente,
+  leerDisenoCliente,
   leerPresupuestosCliente
 } from '../utils/marcaDiseno.js';
 import {
@@ -28,11 +36,13 @@ import {
   resolvePlanConfig,
   resolvePlanesComparativa
 } from '../utils/planFeatures.js';
+import AnularFacturaModal from './AnularFacturaModal.jsx';
 import CajaRapidaPanel from './CajaRapidaPanel.jsx';
 import ClientesTab from './ClientesTab.jsx';
 import ErrorBoundary from './ErrorBoundary.jsx';
 import FacturarTab from './FacturarTab.jsx';
 import HistorialTab from './HistorialTab.jsx';
+import MarcaDisenoModal from './MarcaDisenoModal.jsx';
 import PendientesTab from './PendientesTab.jsx';
 import SelectorUnidadesBar from './SelectorUnidadesBar.jsx';
 
@@ -57,6 +67,9 @@ export default function VentasTab({
   onMarcarMovimientosFacturados,
   onMarcarMovimientosFacturaPedida,
   onLiberarMovimientoFacturaPedida,
+  onMarcarMovimientosAnulacionPedida,
+  onMarcarMovimientosAnuladosNc,
+  onLiberarMovimientosAnulacionPedida,
   onReconciliarMovimientosCuaderno,
   onCerrarCajaDiaria,
   onNotificarAlertaEstudio,
@@ -75,6 +88,12 @@ export default function VentasTab({
   const [cajaSubTab, setCajaSubTab] = useState('caja');
   const [prefillVenta, setPrefillVenta] = useState(null);
   const [clientePreseleccionado, setClientePreseleccionado] = useState(null);
+  const [modalDisenoGlobal, setModalDisenoGlobal] = useState(false);
+  const [disenoVersion, setDisenoVersion] = useState(0);
+  const [facturaAAnular, setFacturaAAnular] = useState(null);
+  const [anulacionesMapa, setAnulacionesMapa] = useState(() =>
+    leerAnulacionesLocales(cliente?.CUIT)
+  );
 
   const esComercio = unidadActiva?.tipo === 'COMERCIO';
   const modalidadFacturacion = resolverModalidadFacturacion(cliente, {
@@ -84,8 +103,10 @@ export default function VentasTab({
   const planesComparativa = resolvePlanesComparativa({ cliente, planInfo });
   const permiteCuadernoCaja = isFeatureEnabled(planCfg, 'habilitaCuadernoCaja');
   const permitePresupuestos = isFeatureEnabled(planCfg, 'habilitaPresupuestosPdf');
+  const permiteDisenoFactura = isFeatureEnabled(planCfg, 'habilitaDisenoFactura');
   const minPlanCaja = findMinPlanForFeature(planesComparativa, 'habilitaCuadernoCaja');
   const minPlanPresupuestos = findMinPlanForFeature(planesComparativa, 'habilitaPresupuestosPdf');
+  const minPlanDiseno = findMinPlanForFeature(planesComparativa, 'habilitaDisenoFactura');
 
   // Sincronizar vista predeterminada al cambiar unidad activa (COMERCIO -> Caja Rápida, SERVICIOS -> Factura C)
   useEffect(() => {
@@ -119,8 +140,94 @@ export default function VentasTab({
     } else {
       reconciliarMovimientosConVentasArca(cuitCli, ventas);
     }
+
+    const { mapa: mapaRec } = reconciliarAnulacionesConVentas(cuitCli, ventas);
+    setAnulacionesMapa(mapaRec);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ventas, cliente?.CUIT]);
+
+  const handleAnulacionCompletada = (info = {}) => {
+    const cuitCli = cliente?.CUIT || '';
+    const nroFac = String(info.numeroFactura || '').trim();
+    if (!nroFac) return;
+    if (info.tipo === 'EMITIDA') {
+      const nuevoMapa = registrarAnulacionEmitidaLocal(cuitCli, info);
+      setAnulacionesMapa(nuevoMapa);
+      onMarcarMovimientosAnuladosNc?.({
+        numeroComprobante: nroFac,
+        cae: info.caeFactura || '',
+        ncNumero: info.ncNumero || '',
+        ncCae: info.ncCae || ''
+      });
+      // Marcar presupuesto vinculado como Anulada (NC C) si existe
+      leerPresupuestosCliente(cuitCli).forEach((pres) => {
+        if (String(pres?.facturaVinculada?.numeroComprobante || '').trim() === nroFac) {
+          actualizarPresupuestoCliente(cuitCli, pres.id, {
+            anuladaNc: true,
+            ncNumero: info.ncNumero || '',
+            anulacionPedida: false
+          });
+        }
+      });
+    } else if (info.tipo === 'PEDIDA') {
+      const nuevoMapa = registrarAnulacionPedidaLocal(cuitCli, info);
+      setAnulacionesMapa(nuevoMapa);
+      onMarcarMovimientosAnulacionPedida?.({
+        numeroComprobante: nroFac,
+        cae: info.caeFactura || '',
+        requestId: info.requestId || ''
+      });
+      leerPresupuestosCliente(cuitCli).forEach((pres) => {
+        if (String(pres?.facturaVinculada?.numeroComprobante || '').trim() === nroFac) {
+          actualizarPresupuestoCliente(cuitCli, pres.id, {
+            anulacionPedida: true
+          });
+        }
+      });
+    }
+    onRefrescar?.();
+  };
+
+  const handleDestrabarAnulacion = (numeroFactura = '', cae = '') => {
+    const cuitCli = cliente?.CUIT || '';
+    const nuevoMapa = liberarAnulacionPedidaLocal(cuitCli, numeroFactura);
+    setAnulacionesMapa(nuevoMapa);
+    onLiberarMovimientosAnulacionPedida?.({ numeroComprobante: numeroFactura, cae });
+    leerPresupuestosCliente(cuitCli).forEach((pres) => {
+      if (String(pres?.facturaVinculada?.numeroComprobante || '').trim() === String(numeroFactura || '').trim()) {
+        actualizarPresupuestoCliente(cuitCli, pres.id, { anulacionPedida: false });
+      }
+    });
+    onToast?.('Listo: se destrabó el pedido de anulación.', 'info');
+  };
+
+  const handleAnularDesdeMovimiento = (mov) => {
+    if (!mov) return;
+    const nroMov = String(mov.numeroComprobante || mov.numeroFactura || '').trim();
+    const matchVenta = (Array.isArray(ventas) ? ventas : []).find(
+      (v) =>
+        (mov.cae && String(v.cae || '').trim() === String(mov.cae).trim()) ||
+        (nroMov && String(v.numeroComprobante || '').trim() === nroMov)
+    );
+    if (matchVenta) {
+      setFacturaAAnular(matchVenta);
+      return;
+    }
+    if (nroMov) {
+      setFacturaAAnular({
+        tipoComprobante: 'Factura C',
+        cbteTipo: 11,
+        numeroComprobante: nroMov,
+        puntoVenta: mov.puntoVentaArca || unidadActiva?.puntoVentaArca || 1,
+        fecha: mov.fecha,
+        receptorNombre: mov.clienteNombre || 'Consumidor Final',
+        receptorDocumento: mov.receptorDocumento || '',
+        importe: mov.importe,
+        cae: mov.cae || '',
+        estado: 'Emitida'
+      });
+    }
+  };
 
   // Navegación directa desde alertas accionables de Inicio
   useEffect(() => {
@@ -262,42 +369,53 @@ export default function VentasTab({
         onSeleccionarUnidad={onSeleccionarUnidad}
       />
 
-      {/* Sub-navegación limpia de Mis Ventas */}
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
-        {botonesVista.map(({ id, label, Icon }) => {
-          const activa = vistaEfectiva === id;
-          return (
-            <button
-              key={id}
-              type="button"
-              onClick={() => {
-                if (id === 'caja' && !permiteCuadernoCaja) {
-                  onAbrirUpgradePlan?.({
-                    motivo: `El Cuaderno de Caja Rápida está ${minPlanCaja.label.toLowerCase()}.`,
-                    recursoBloqueado: 'Cuaderno de Caja Rápida'
-                  });
-                  return;
-                }
-                if (id === 'presupuesto' && !permitePresupuestos) {
-                  onAbrirUpgradePlan?.({
-                    motivo: `Los presupuestos personalizados con tu marca y logo están ${minPlanPresupuestos.label.toLowerCase()}.`,
-                    recursoBloqueado: 'Presupuestos con marca'
-                  });
-                  return;
-                }
-                setVista(id);
-              }}
-              className={`px-3 py-2 rounded-2xl text-xs font-extrabold inline-flex items-center gap-1.5 shrink-0 border transition ${
-                activa
-                  ? 'bg-petroleo text-white border-petroleo shadow-sm'
-                  : 'bg-white text-slate-600 border-slate-200 hover:border-petroleo/40'
-              }`}
-            >
-              <Icon className="w-3.5 h-3.5 shrink-0" />
-              <span>{label}</span>
-            </button>
-          );
-        })}
+      {/* Sub-navegación limpia de Mis Ventas + acceso rápido a diseño */}
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar min-w-0">
+          {botonesVista.map(({ id, label, Icon }) => {
+            const activa = vistaEfectiva === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => {
+                  if (id === 'caja' && !permiteCuadernoCaja) {
+                    onAbrirUpgradePlan?.({
+                      motivo: `El Cuaderno de Caja Rápida está ${minPlanCaja.label.toLowerCase()}.`,
+                      recursoBloqueado: 'Cuaderno de Caja Rápida'
+                    });
+                    return;
+                  }
+                  if (id === 'presupuesto' && !permitePresupuestos) {
+                    onAbrirUpgradePlan?.({
+                      motivo: `Los presupuestos personalizados con tu marca y logo están ${minPlanPresupuestos.label.toLowerCase()}.`,
+                      recursoBloqueado: 'Presupuestos con marca'
+                    });
+                    return;
+                  }
+                  setVista(id);
+                }}
+                className={`px-3 py-2 rounded-2xl text-xs font-extrabold inline-flex items-center gap-1.5 shrink-0 border transition ${
+                  activa
+                    ? 'bg-petroleo text-white border-petroleo shadow-sm'
+                    : 'bg-white text-slate-600 border-slate-200 hover:border-petroleo/40'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5 shrink-0" />
+                <span>{label}</span>
+              </button>
+            );
+          })}
+        </div>
+        <button
+          type="button"
+          onClick={() => setModalDisenoGlobal(true)}
+          title="Personalizar diseño de mis comprobantes"
+          className="px-2.5 py-2 rounded-2xl text-[11px] font-extrabold inline-flex items-center gap-1.5 shrink-0 border border-hueso-border bg-hueso/80 hover:bg-hueso text-petroleo transition mb-1"
+        >
+          <Palette className="w-3.5 h-3.5 text-ladrillo shrink-0" />
+          <span className="hidden sm:inline">Personalizar diseño</span>
+        </button>
       </div>
 
       {esComercio && vistaEfectiva === 'caja' && (
@@ -324,6 +442,7 @@ export default function VentasTab({
             onFacturarMovimiento={handleFacturarMovimientoIndividual}
             onFacturarAgrupados={handleFacturarAgrupados}
             onLiberarFacturaPedida={onLiberarMovimientoFacturaPedida}
+            onAnularFacturaMovimiento={handleAnularDesdeMovimiento}
             onIrANuevaFactura={handleIrANuevaFactura}
             onCerrarCajaDiaria={onCerrarCajaDiaria}
             onNotificarAlertaEstudio={onNotificarAlertaEstudio}
@@ -403,6 +522,12 @@ export default function VentasTab({
             onSolicitarFactura={onSolicitarFactura}
             onGuardarPdfEstilizado={onGuardarPdfEstilizado}
             onAbrirUpgradePlan={onAbrirUpgradePlan}
+            onAbrirDiseno={() => setModalDisenoGlobal(true)}
+            onAnularFactura={(v) => setFacturaAAnular(v)}
+            anulacionesMapa={anulacionesMapa}
+            permiteDisenoFactura={permiteDisenoFactura}
+            minPlanDiseno={minPlanDiseno}
+            disenoVersion={disenoVersion}
             onToast={onToast}
           />
         </ErrorBoundary>
@@ -470,7 +595,62 @@ export default function VentasTab({
             soloSolapa="ventas"
             actualizando={actualizando}
             onRefrescar={onRefrescar}
+            anulacionesMapa={anulacionesMapa}
+            permiteDisenoFactura={permiteDisenoFactura}
+            onAnularFactura={(v) => setFacturaAAnular(v)}
+            onDestrabarAnulacion={handleDestrabarAnulacion}
             onToast={onToast}
+          />
+        </ErrorBoundary>
+      )}
+
+      {modalDisenoGlobal && (
+        <ErrorBoundary
+          compacto
+          nombreModulo="Personalizar diseño"
+          resetKey={`diseno-${cliente?.CUIT || 'cli'}`}
+          onReset={() => setModalDisenoGlobal(false)}
+          onVolverInicio={() => setModalDisenoGlobal(false)}
+        >
+          <MarcaDisenoModal
+            key={`${cliente?.CUIT || 'cli'}-global-${modalDisenoGlobal}`}
+            abierto={modalDisenoGlobal}
+            cliente={cliente}
+            disenoInicial={leerDisenoCliente(cliente?.CUIT, cliente)}
+            permiteDisenoFactura={permiteDisenoFactura}
+            minPlanDiseno={minPlanDiseno}
+            onAbrirUpgradePlan={onAbrirUpgradePlan}
+            onGuardar={(nuevoDiseno) => {
+              guardarDisenoCliente(cliente?.CUIT, nuevoDiseno);
+              setDisenoVersion((v) => v + 1);
+              onToast?.('Diseño de comprobantes guardado.', 'success');
+            }}
+            onCerrar={() => setModalDisenoGlobal(false)}
+          />
+        </ErrorBoundary>
+      )}
+
+      {facturaAAnular && (
+        <ErrorBoundary
+          compacto
+          nombreModulo="Anular factura"
+          resetKey={`anular-${facturaAAnular?.numeroComprobante || 'fac'}`}
+          onReset={() => setFacturaAAnular(null)}
+          onVolverInicio={() => setFacturaAAnular(null)}
+        >
+          <AnularFacturaModal
+            key={`${facturaAAnular?.id || facturaAAnular?.numeroComprobante || 'nc'}`}
+            abierto={Boolean(facturaAAnular)}
+            factura={facturaAAnular}
+            cliente={cliente}
+            sesionPin={sesionPin}
+            unidadActiva={unidadActiva}
+            esModoAutomatico={modalidadFacturacion.esAutomatico}
+            permiteDisenoFactura={permiteDisenoFactura}
+            onSolicitarFactura={onSolicitarFactura}
+            onAnulacionCompletada={handleAnulacionCompletada}
+            onToast={onToast}
+            onCerrar={() => setFacturaAAnular(null)}
           />
         </ErrorBoundary>
       )}

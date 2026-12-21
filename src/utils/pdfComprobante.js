@@ -8,16 +8,15 @@ import {
   formatFechaAR,
   getHoyISO
 } from './fiscalCalculations.js';
-import { DISENO_DEFAULT } from './marcaDiseno.js';
+import {
+  DISENO_DEFAULT,
+  hexARgb,
+  normalizarEstiloPlantilla,
+  obtenerTextoContrasteRgb
+} from './marcaDiseno.js';
 
 function hexToRgb(hex) {
-  const limpio = String(hex || '#111827').replace('#', '').trim();
-  if (!/^[0-9a-fA-F]{6}$/.test(limpio)) return [17, 24, 39];
-  return [
-    parseInt(limpio.slice(0, 2), 16),
-    parseInt(limpio.slice(2, 4), 16),
-    parseInt(limpio.slice(4, 6), 16)
-  ];
+  return hexARgb(hex);
 }
 
 function mezclarConBlanco([r, g, b], factor = 0.88) {
@@ -178,84 +177,31 @@ function obtenerDimensionesLogo(dataUrl) {
 
 function dibujarDecoracionSuperior(doc, estilo, rgb, rgbSoft, rgbMid) {
   const W = 210;
-  if (estilo === 'ondas') {
-    // Onda suave secundaria
-    doc.setFillColor(...rgbMid);
-    doc.lines(
-      [
-        [70, 14, 140, -6, W, 10],
-        [0, -28],
-        [-W, 0]
-      ],
-      0,
-      20,
-      [1, 1],
-      'F',
-      true
-    );
-    // Onda principal superior
+  if (estilo === 'moderno') {
+    // Encabezado destacado en color de marca
     doc.setFillColor(...rgb);
-    doc.lines(
-      [
-        [65, -8, 135, 16, W, 4],
-        [0, -18],
-        [-W, 0]
-      ],
-      0,
-      14,
-      [1, 1],
-      'F',
-      true
-    );
+    doc.rect(0, 0, W, 10, 'F');
+    doc.setFillColor(...rgbMid);
+    doc.rect(0, 10, W, 1.5, 'F');
   } else if (estilo === 'minimalista') {
     // Línea divisoria fina en color principal
     doc.setFillColor(...rgb);
     doc.rect(14, 10, W - 28, 1.2, 'F');
-  } else if (estilo === 'dinamico') {
-    // Cinta diagonal moderna en encabezado superior derecho
-    doc.setFillColor(...rgbSoft);
-    doc.triangle(105, 0, W, 0, W, 38, 'F');
-    doc.setFillColor(...rgb);
-    doc.triangle(132, 0, W, 0, W, 28, 'F');
-    doc.setFillColor(...rgb);
-    doc.rect(0, 0, 5, 44, 'F');
   } else {
-    // Clásico: acento sutil superior izquierdo + bloque superior redondeado se dibuja en cabecera
+    // Clásico: sobrio blanco con línea superior discreta apta para impresión
     doc.setFillColor(...rgb);
-    doc.rect(0, 0, W, 4, 'F');
+    doc.rect(0, 0, W, 3.2, 'F');
   }
 }
 
 function dibujarDecoracionInferior(doc, estilo, rgb, rgbSoft, rgbMid) {
   const W = 210;
   const H = 297;
-  if (estilo === 'ondas') {
+  if (estilo === 'moderno') {
     doc.setFillColor(...rgbSoft);
-    doc.lines(
-      [
-        [75, -14, 145, 8, W, -8],
-        [0, 22],
-        [-W, 0]
-      ],
-      0,
-      H - 14,
-      [1, 1],
-      'F',
-      true
-    );
+    doc.rect(0, H - 10, W, 10, 'F');
     doc.setFillColor(...rgb);
-    doc.lines(
-      [
-        [65, 8, 140, -12, W, -3],
-        [0, 14],
-        [-W, 0]
-      ],
-      0,
-      H - 8,
-      [1, 1],
-      'F',
-      true
-    );
+    doc.rect(0, H - 4, W, 4, 'F');
   } else if (estilo === 'minimalista') {
     doc.setFillColor(...rgb);
     doc.rect(14, H - 12, 34, 2.2, 'F');
@@ -264,32 +210,18 @@ function dibujarDecoracionInferior(doc, estilo, rgb, rgbSoft, rgbMid) {
     doc.setDrawColor(215, 220, 226);
     doc.setLineWidth(0.3);
     doc.line(14, H - 15, W - 14, H - 15);
-  } else if (estilo === 'dinamico') {
-    doc.setFillColor(...rgbSoft);
-    doc.triangle(0, H, 0, H - 22, 115, H, 'F');
-    doc.setFillColor(...rgb);
-    doc.triangle(W, H, W, H - 18, 92, H, 'F');
   } else {
-    // Clásico: barra inferior recta sólida
-    doc.setFillColor(...rgb);
-    doc.rect(0, H - 9, W, 9, 'F');
+    // Clásico: barra inferior recta fina
+    doc.setDrawColor(...rgb);
+    doc.setLineWidth(0.8);
+    doc.line(14, H - 10, W - 14, H - 10);
   }
 }
 
-function dibujarIconoSaludoCordial(doc, x, y, rgb) {
-  // Ícono vectorial cálido (círculo de acento + check/sonrisa cordial) para estilo Dinámico
-  doc.setFillColor(...rgb);
-  doc.circle(x + 4, y + 4, 4, 'F');
-  doc.setDrawColor(255, 255, 255);
-  doc.setLineWidth(0.6);
-  doc.circle(x + 2.7, y + 3.2, 0.4, 'F');
-  doc.circle(x + 5.3, y + 3.2, 0.4, 'F');
-  doc.lines([[1.2, 1.3, 2.4, 1.3, 3.6, 0]], x + 2.2, y + 4.9, [1, 1], 'S');
-}
-
 /**
- * Motor unificado de generación de PDF para PRESUPUESTO y FACTURA ARCA.
- * Respeta el logotipo del cliente, el estilo de plantilla (1 a 4) y el color principal elegido.
+ * Motor unificado de generación de PDF para PRESUPUESTO, FACTURA C y NOTA DE CRÉDITO C.
+ * Respeta el logotipo del cliente, las 3 plantillas limpias (Clásico, Moderno, Minimalista)
+ * y el color principal elegido con contraste automático legible.
  */
 export async function generarComprobantePDF({
   tipo = 'PRESUPUESTO',
@@ -303,13 +235,15 @@ export async function generarComprobantePDF({
 }) {
   const esPresupuesto = String(tipo || 'PRESUPUESTO').toUpperCase() === 'PRESUPUESTO';
   const cfgDiseno = { ...DISENO_DEFAULT, ...(diseno || {}) };
-  const estilo = ['clasico', 'ondas', 'minimalista', 'dinamico'].includes(cfgDiseno.estilo)
-    ? cfgDiseno.estilo
-    : 'clasico';
+  const estilo = normalizarEstiloPlantilla(cfgDiseno.estilo);
 
   const rgb = hexToRgb(cfgDiseno.colorPrincipal);
-  const rgbSoft = mezclarConBlanco(rgb, 0.91);
+  const rgbTextoSobreMarca = obtenerTextoContrasteRgb(rgb);
+  const rgbSoft = mezclarConBlanco(rgb, 0.92);
   const rgbMid = mezclarConBlanco(rgb, 0.72);
+  // Para texto suelto sobre blanco, evitar colores demasiado claros
+  const rgbTextoMarcaSobreBlanco =
+    rgbTextoSobreMarca[0] === 17 ? [17, 24, 39] : rgb;
 
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const W = 210;
@@ -383,7 +317,15 @@ export async function generarComprobantePDF({
     }
   }
 
-  const yHeaderTop = estilo === 'ondas' ? 24 : 15;
+  const yHeaderTop = estilo === 'moderno' ? 18 : 15;
+
+  // Leyenda obligatoria ORIGINAL en comprobantes fiscales (Factura C / Nota de Crédito C)
+  if (!esPresupuesto) {
+    doc.setTextColor(estilo === 'moderno' ? rgbTextoSobreMarca[0] : 55, estilo === 'moderno' ? rgbTextoSobreMarca[1] : 65, estilo === 'moderno' ? rgbTextoSobreMarca[2] : 81);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.5);
+    doc.text('ORIGINAL', W / 2, estilo === 'moderno' ? 6.6 : 8.5, { align: 'center' });
+  }
 
   // 3. Bloque izquierdo: Logotipo + Datos del emisor (aislado en try/catch independiente)
   let yEmisor = yHeaderTop;
@@ -416,7 +358,7 @@ export async function generarComprobantePDF({
   const inicioActEmisor = String(cfgDiseno.inicioActividades || '-').trim();
   const condIvaEmisor = String(cfgDiseno.condicionIva || 'Responsable Monotributo').trim();
 
-  doc.setTextColor(...rgb);
+  doc.setTextColor(...rgbTextoMarcaSobreBlanco);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13.5);
   const lineasNom = doc.splitTextToSize(nombreEmisor, 74);
@@ -443,6 +385,15 @@ export async function generarComprobantePDF({
     doc.text(`CUIT: ${cuitEmisor}`, M, yEmisor);
     yEmisor += 4;
   }
+  const whatsappEmisor = String(cfgDiseno.whatsapp || '').trim();
+  const webEmisor = String(cfgDiseno.instagramWeb || '').trim();
+  if (whatsappEmisor || webEmisor) {
+    const contactoLinea = [whatsappEmisor, webEmisor].filter(Boolean).join('  •  ');
+    doc.setFontSize(7.6);
+    doc.setTextColor(71, 85, 105);
+    doc.text(contactoLinea, M, yEmisor);
+    yEmisor += 3.8;
+  }
 
   // 4. Recuadro central reglamentario (Letra X para Presupuesto / Letra C, A o B + COD para Factura)
   const boxCenterX = W / 2 - 9;
@@ -450,72 +401,77 @@ export async function generarComprobantePDF({
   const boxW = 18;
   const boxH = 19;
 
-  if (estilo === 'clasico' || estilo === 'dinamico') {
+  if (esPresupuesto) {
+    // En Presupuesto NUNCA se dibuja recuadro C / COD. fiscal
+    doc.setFillColor(...rgbSoft);
+    doc.setDrawColor(...rgbMid);
+    doc.setLineWidth(0.5);
+    doc.roundedRect(boxCenterX, boxCenterY, boxW, boxH, 2, 2, 'FD');
+    doc.setTextColor(...rgbTextoMarcaSobreBlanco);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(16);
+    doc.text('X', W / 2, boxCenterY + 10.2, { align: 'center' });
+    doc.setFontSize(5.8);
+    doc.text('NO FISCAL', W / 2, boxCenterY + 15.6, { align: 'center' });
+  } else if (estilo === 'moderno') {
     doc.setFillColor(...rgb);
     doc.roundedRect(boxCenterX, boxCenterY, boxW, boxH, 2.5, 2.5, 'F');
-    doc.setTextColor(255, 255, 255);
+    doc.setTextColor(...rgbTextoSobreMarca);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(19);
+    doc.text(metaArca.letra, W / 2, boxCenterY + 10.5, { align: 'center' });
+    doc.setFontSize(6.2);
+    doc.text(`COD. ${metaArca.codigo}`, W / 2, boxCenterY + 15.8, { align: 'center' });
   } else {
-    doc.setFillColor(...rgbSoft);
-    doc.setDrawColor(...rgb);
+    // Clásico y Minimalista: recuadro sobrio con borde definido
+    doc.setFillColor(...(estilo === 'minimalista' ? rgbSoft : [255, 255, 255]));
+    doc.setDrawColor(...(estilo === 'minimalista' ? rgb : [17, 24, 39]));
     doc.setLineWidth(0.7);
     doc.roundedRect(boxCenterX, boxCenterY, boxW, boxH, 2, 2, 'FD');
-    doc.setTextColor(...rgb);
+    doc.setTextColor(17, 24, 39);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(19);
+    doc.text(metaArca.letra, W / 2, boxCenterY + 10.5, { align: 'center' });
+    doc.setFontSize(6.2);
+    doc.text(`COD. ${metaArca.codigo}`, W / 2, boxCenterY + 15.8, { align: 'center' });
   }
-
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(19);
-  doc.text(esPresupuesto ? 'X' : metaArca.letra, W / 2, boxCenterY + 10.5, { align: 'center' });
-  doc.setFontSize(6.2);
-  doc.text(
-    esPresupuesto ? 'PRESUP.' : `COD. ${metaArca.codigo}`,
-    W / 2,
-    boxCenterY + 15.8,
-    { align: 'center' }
-  );
 
   // 5. Bloque derecho: Tipo, Número, Fecha, Validez o Datos Fiscales
   const rightX = W / 2 + 14;
   const rightW = W - M - rightX;
   let yDerecha = yHeaderTop;
 
-  if (estilo === 'clasico') {
-    // Bloque superior redondeado sólido para tipo y número
+  if (estilo === 'moderno') {
     doc.setFillColor(...rgb);
     doc.roundedRect(rightX, yDerecha, rightW, 17, 3, 3, 'F');
-    doc.setTextColor(255, 255, 255);
+    doc.setTextColor(...rgbTextoSobreMarca);
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(13);
+    doc.setFontSize(12.5);
     doc.text(esPresupuesto ? 'PRESUPUESTO' : metaArca.titulo, rightX + 4, yDerecha + 7.2);
     doc.setFontSize(9.5);
     doc.text(`N° ${nroParseado.formateado}`, rightX + 4, yDerecha + 13.5);
     yDerecha += 21.5;
-  } else if (estilo === 'ondas') {
-    doc.setFillColor(...rgbSoft);
-    doc.roundedRect(rightX, yDerecha, rightW, 17, 4, 4, 'F');
-    doc.setTextColor(...rgb);
+  } else if (estilo === 'clasico') {
+    doc.setFillColor(248, 250, 252);
+    doc.setDrawColor(...rgb);
+    doc.setLineWidth(0.5);
+    doc.roundedRect(rightX, yDerecha, rightW, 17, 2.2, 2.2, 'FD');
+    doc.setTextColor(...rgbTextoMarcaSobreBlanco);
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(13);
+    doc.setFontSize(12.5);
     doc.text(esPresupuesto ? 'PRESUPUESTO' : metaArca.titulo, rightX + 4, yDerecha + 7.2);
-    doc.setFontSize(9.5);
-    doc.text(`N° ${nroParseado.formateado}`, rightX + 4, yDerecha + 13.5);
-    yDerecha += 21.5;
-  } else if (estilo === 'dinamico') {
-    doc.setTextColor(...rgb);
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(14);
-    doc.text(esPresupuesto ? 'PRESUPUESTO' : metaArca.titulo, rightX, yDerecha + 6.5);
     doc.setFontSize(9.5);
     doc.setTextColor(31, 41, 55);
-    doc.text(`N° ${nroParseado.formateado}`, rightX, yDerecha + 12.5);
-    yDerecha += 17.5;
+    doc.text(`N° ${nroParseado.formateado}`, rightX + 4, yDerecha + 13.5);
+    yDerecha += 21.5;
   } else {
     // Minimalista
     doc.setTextColor(17, 24, 39);
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(13.5);
+    doc.setFontSize(13.2);
     doc.text(esPresupuesto ? 'PRESUPUESTO' : metaArca.titulo, rightX, yDerecha + 6.5);
     doc.setFontSize(9.5);
-    doc.setTextColor(...rgb);
+    doc.setTextColor(...rgbTextoMarcaSobreBlanco);
     doc.text(`N° ${nroParseado.formateado}`, rightX, yDerecha + 12.2);
     yDerecha += 17;
   }
@@ -588,6 +544,30 @@ export async function generarComprobantePDF({
   doc.line(M, cursorY, W - M, cursorY);
   cursorY += 5;
 
+  // Leyenda explícita obligatoria en Nota de Crédito C (COD. 013)
+  const esNotaCreditoPdf = !esPresupuesto && (metaArca.codigoNum === 13 || Number(arcaData?.cbteTipo) === 13);
+  if (esNotaCreditoPdf) {
+    const refAnulaRaw = String(
+      arcaData?.facturaAsociada ||
+        arcaData?.cbteAsocTexto ||
+        (Array.isArray(arcaData?.cbtesAsoc) && arcaData.cbtesAsoc[0]
+          ? `${String(arcaData.cbtesAsoc[0].PtoVta || 1).padStart(5, '0')}-${String(arcaData.cbtesAsoc[0].Nro || '').padStart(8, '0')}`
+          : '')
+    ).trim();
+    const refAnulaFmt = refAnulaRaw
+      ? `Anula Factura C ${refAnulaRaw}`
+      : 'Nota de Crédito C asociada a Factura C emitida';
+    doc.setFillColor(254, 242, 242);
+    doc.setDrawColor(239, 68, 68);
+    doc.setLineWidth(0.35);
+    doc.roundedRect(M, cursorY, W - M * 2, 7.6, 1.8, 1.8, 'FD');
+    doc.setTextColor(153, 27, 27);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.2);
+    doc.text(refAnulaFmt, M + 3.5, cursorY + 5.1);
+    cursorY += 10.5;
+  }
+
   // 6. Bloque de Datos del Receptor (RG 5616 — nunca pisar CUIT con "Consumidor Final")
   const docNroArca =
     arcaData?.docNro !== undefined && arcaData?.docNro !== null && Number(arcaData.docNro) > 0
@@ -631,7 +611,7 @@ export async function generarComprobantePDF({
   doc.setLineWidth(0.3);
   doc.roundedRect(M, cursorY, W - M * 2, recBoxH, 2.5, 2.5, 'FD');
 
-  doc.setTextColor(...rgb);
+  doc.setTextColor(...rgbTextoMarcaSobreBlanco);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(7.8);
   doc.text(esPresupuesto ? 'DATOS DEL CLIENTE' : 'DATOS DEL RECEPTOR', M + 3.5, cursorY + 4.8);
@@ -675,11 +655,12 @@ export async function generarComprobantePDF({
   const colPuX = 158;
   const colSubX = W - M - 3;
 
-  // Encabezado de tabla (minimalista usa tono oscuro neutro, los demás el color principal)
+  // Encabezado de tabla (minimalista usa tono oscuro neutro, los demás el color principal con contraste automático)
   const tableHeaderRgb = estilo === 'minimalista' ? [31, 41, 55] : rgb;
+  const tableHeaderTextRgb = estilo === 'minimalista' ? [255, 255, 255] : rgbTextoSobreMarca;
   doc.setFillColor(...tableHeaderRgb);
   doc.roundedRect(M, cursorY, W - M * 2, 8.2, 1.8, 1.8, 'F');
-  doc.setTextColor(255, 255, 255);
+  doc.setTextColor(...tableHeaderTextRgb);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8.2);
   doc.text('DESCRIPCIÓN', colDescX, cursorY + 5.4);
@@ -733,25 +714,21 @@ export async function generarComprobantePDF({
 
   // Observaciones a la izquierda
   const obsTexto = String(observaciones || '').trim();
-  if (obsTexto || estilo === 'dinamico') {
+  const pieComercial = String(cfgDiseno.pieComercial || '').trim();
+  if (obsTexto || pieComercial) {
     const obsW = totalBoxX - M - 6;
     const obsX = M;
-    const textoFinalObs =
-      obsTexto || (esPresupuesto ? 'Gracias por su consulta. Quedamos a disposición.' : 'Gracias por su confianza.');
-    const lineasObs = doc.splitTextToSize(textoFinalObs, estilo === 'dinamico' ? obsW - 14 : obsW - 6);
+    const textoFinalObs = [obsTexto, pieComercial].filter(Boolean).join('\n');
+    const lineasObs = doc.splitTextToSize(textoFinalObs, obsW - 6);
     const altoObs = Math.max(totalBoxH, lineasObs.length * 4.2 + 9);
 
     doc.setFillColor(248, 250, 252);
     doc.setDrawColor(226, 232, 240);
     doc.roundedRect(obsX, cursorY, obsW, altoObs, 2.5, 2.5, 'FD');
 
-    let textObsX = obsX + 3.5;
-    if (estilo === 'dinamico') {
-      dibujarIconoSaludoCordial(doc, obsX + 3, cursorY + 4.5, rgb);
-      textObsX = obsX + 13;
-    }
+    const textObsX = obsX + 3.5;
 
-    doc.setTextColor(...rgb);
+    doc.setTextColor(...rgbTextoMarcaSobreBlanco);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(7.6);
     doc.text(
@@ -765,18 +742,10 @@ export async function generarComprobantePDF({
     doc.text(lineasObs, textObsX, cursorY + 9.5);
   }
 
-  // Caja de Total General a la derecha
-  if (estilo === 'ondas') {
-    doc.setFillColor(...rgbSoft);
-    doc.setDrawColor(...rgb);
-    doc.setLineWidth(0.6);
-    doc.roundedRect(totalBoxX, cursorY, totalBoxW, totalBoxH, 4.5, 4.5, 'FD');
-    doc.setTextColor(...rgb);
-  } else {
-    doc.setFillColor(...rgb);
-    doc.roundedRect(totalBoxX, cursorY, totalBoxW, totalBoxH, 3, 3, 'F');
-    doc.setTextColor(255, 255, 255);
-  }
+  // Caja de Total General a la derecha (siempre con contraste legible)
+  doc.setFillColor(...rgb);
+  doc.roundedRect(totalBoxX, cursorY, totalBoxW, totalBoxH, 3, 3, 'F');
+  doc.setTextColor(...rgbTextoSobreMarca);
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8.2);
@@ -843,13 +812,25 @@ export async function generarComprobantePDF({
       { maxWidth: 138 }
     );
 
-    doc.setTextColor(...rgb);
+    doc.setTextColor(...rgbTextoMarcaSobreBlanco);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(9.3);
     doc.text(`CAE N°: ${caeValor}`, xInfoArca, yArca + 26);
     doc.setTextColor(30, 41, 59);
     doc.text(`Fecha de Vto. de CAE: ${vtoCaeValor}`, xInfoArca, yArca + 31.5);
+    if (pieComercial) {
+      doc.setTextColor(100, 116, 139);
+      doc.setFont('helvetica', 'italic');
+      doc.setFontSize(7.5);
+      doc.text(pieComercial, W / 2, 282, { align: 'center', maxWidth: W - M * 2 });
+    }
   } else {
+    if (pieComercial) {
+      doc.setTextColor(55, 65, 81);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8.2);
+      doc.text(pieComercial, W / 2, 270, { align: 'center', maxWidth: W - M * 2 });
+    }
     doc.setTextColor(100, 116, 139);
     doc.setFont('helvetica', 'italic');
     doc.setFontSize(8);

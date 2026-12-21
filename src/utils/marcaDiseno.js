@@ -2,39 +2,85 @@ import { cleanCUIT } from './fiscalCalculations.js';
 import { guardarJsonSeguro, leerJsonSeguro } from './storage.js';
 
 /**
- * Paleta exclusiva para comprobantes del cliente (diferenciada de los colores
- * institucionales del Estudio: #0F4C5C, #E36414, #FBF8CC).
+ * Paleta curada y legible para comprobantes del cliente (8 colores de buen contraste).
  */
 export const COLORES_MARCA_CLIENTE = [
-  { id: 'negro', nombre: 'Negro Clásico', hex: '#111827' },
-  { id: 'esmeralda', nombre: 'Verde Esmeralda', hex: '#047857' },
-  { id: 'celeste', nombre: 'Celeste Acero', hex: '#0284C7' },
-  { id: 'indigo', nombre: 'Índigo', hex: '#4338CA' },
-  { id: 'cafe', nombre: 'Marrón Café', hex: '#78350F' }
+  { id: 'petroleo', nombre: 'Azul Petróleo', hex: '#0F4C5C' },
+  { id: 'ladrillo', nombre: 'Naranja Ladrillo', hex: '#E36414' },
+  { id: 'marino', nombre: 'Azul Marino', hex: '#1E3A8A' },
+  { id: 'bosque', nombre: 'Verde Bosque', hex: '#065F46' },
+  { id: 'borgona', nombre: 'Borgoña', hex: '#881337' },
+  { id: 'grafito', nombre: 'Grafito', hex: '#1E293B' },
+  { id: 'violeta', nombre: 'Violeta', hex: '#4C1D95' },
+  { id: 'teal', nombre: 'Verde Azulado', hex: '#0F766E' }
 ];
 
+/**
+ * 3 plantillas limpias compartidas entre Presupuesto, Factura C y Nota de Crédito C.
+ */
 export const ESTILOS_PLANTILLA = [
   {
     id: 'clasico',
     nombre: 'Clásico',
-    descripcion: 'Bloque superior redondeado, encabezados sólidos y barra inferior recta.'
+    descripcion: 'Blanco sobrio, bordes limpios e ideal para imprimir.'
   },
   {
-    id: 'ondas',
-    nombre: 'Ondas',
-    descripcion: 'Ondas curvas suaves en encabezado y pie con totales suavizados.'
+    id: 'moderno',
+    nombre: 'Moderno',
+    descripcion: 'Encabezado destacado en tu color de marca y bloques claros.'
   },
   {
     id: 'minimalista',
     nombre: 'Minimalista',
-    descripcion: 'Línea divisoria fina, tabla oscura neutra y acento geométrico discreto.'
-  },
-  {
-    id: 'dinamico',
-    nombre: 'Dinámico',
-    descripcion: 'Cinta diagonal superior, ondas inferiores y saludo cordial en observaciones.'
+    descripcion: 'Tipografía aireada con un acento sutil de tu color.'
   }
 ];
+
+/**
+ * Normaliza estilos heredados ('ondas', 'dinamico') a 'moderno' para compatibilidad hacia atrás.
+ */
+export function normalizarEstiloPlantilla(estilo = 'clasico') {
+  const clean = String(estilo || 'clasico').trim().toLowerCase();
+  if (clean === 'clasico' || clean === 'moderno' || clean === 'minimalista') {
+    return clean;
+  }
+  if (clean === 'ondas' || clean === 'dinamico') {
+    return 'moderno';
+  }
+  return 'clasico';
+}
+
+export function hexARgb(hex = '#0F4C5C') {
+  const limpio = String(hex || '#0F4C5C').replace('#', '').trim();
+  if (!/^[0-9a-fA-F]{6}$/.test(limpio)) return [15, 76, 92];
+  return [
+    parseInt(limpio.slice(0, 2), 16),
+    parseInt(limpio.slice(2, 4), 16),
+    parseInt(limpio.slice(4, 6), 16)
+  ];
+}
+
+export function calcularLuminanciaRelativa(rgb = [15, 76, 92]) {
+  const canales = (Array.isArray(rgb) ? rgb : [15, 76, 92]).slice(0, 3).map((v) => {
+    const c = Math.max(0, Math.min(255, Number(v) || 0)) / 255;
+    return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+  });
+  return 0.2126 * canales[0] + 0.7152 * canales[1] + 0.0722 * canales[2];
+}
+
+/**
+ * Devuelve color de texto de alto contraste (blanco o gris muy oscuro) para cualquier color de fondo.
+ */
+export function obtenerTextoContrasteRgb(rgb = [15, 76, 92]) {
+  const lum = calcularLuminanciaRelativa(rgb);
+  // Contraste frente a blanco (1.0) vs negro (#111827 lum ~0.01)
+  return lum > 0.36 ? [17, 24, 39] : [255, 255, 255];
+}
+
+export function obtenerTextoContrasteHex(hex = '#0F4C5C') {
+  const lum = calcularLuminanciaRelativa(hexARgb(hex));
+  return lum > 0.36 ? '#111827' : '#FFFFFF';
+}
 
 export const CONDICIONES_IVA_OPCIONES = [
   'Responsable Monotributo',
@@ -45,9 +91,12 @@ export const CONDICIONES_IVA_OPCIONES = [
 export const DISENO_DEFAULT = {
   logoDataUrl: '',
   estilo: 'clasico',
-  colorPrincipal: '#111827',
+  colorPrincipal: '#0F4C5C',
   nombreComercial: '',
+  whatsapp: '',
+  instagramWeb: '',
   domicilioComercial: '',
+  pieComercial: '',
   ingresosBrutos: '',
   inicioActividades: '',
   condicionIva: 'Responsable Monotributo'
@@ -81,22 +130,52 @@ export function leerDisenoCliente(cuit, cliente = null) {
   return {
     ...base,
     ...guardado,
-    estilo: ESTILOS_PLANTILLA.some((e) => e.id === guardado.estilo)
-      ? guardado.estilo
-      : DISENO_DEFAULT.estilo,
+    estilo: normalizarEstiloPlantilla(guardado.estilo),
     colorPrincipal: /^#[0-9a-fA-F]{6}$/.test(String(guardado.colorPrincipal || ''))
       ? guardado.colorPrincipal
       : DISENO_DEFAULT.colorPrincipal
   };
 }
 
+/**
+ * Devuelve el diseño efectivo para emitir PDFs.
+ * Si el plan no habilita personalización (`permiteDiseno === false`), vuelve al
+ * formato estándar `Clásico` sin logo ni colores custom sin bloquear la emisión.
+ */
+export function leerDisenoEfectivoCliente(cuit, cliente = null, permiteDiseno = true) {
+  const cuitLimpio = cleanCUIT(cuit);
+  const estandar = {
+    ...DISENO_DEFAULT,
+    estilo: 'clasico',
+    colorPrincipal: '#0F4C5C',
+    logoDataUrl: '',
+    nombreComercial: cliente?.NombreFantasia || cliente?.Cliente || '',
+    domicilioComercial: cliente?.Localidad ? `${cliente.Localidad}, Argentina` : 'Salta, Argentina',
+    ingresosBrutos: cuitLimpio || '',
+    whatsapp: '',
+    instagramWeb: '',
+    pieComercial: ''
+  };
+  if (!permiteDiseno) {
+    const guardado = cuitLimpio.length === 11 ? leerJsonSeguro(keyDiseno(cuitLimpio), null) : null;
+    if (guardado && typeof guardado === 'object') {
+      return {
+        ...estandar,
+        ingresosBrutos: guardado.ingresosBrutos || estandar.ingresosBrutos,
+        inicioActividades: guardado.inicioActividades || '',
+        condicionIva: guardado.condicionIva || estandar.condicionIva
+      };
+    }
+    return estandar;
+  }
+  return leerDisenoCliente(cuit, cliente);
+}
+
 export function guardarDisenoCliente(cuit, diseno) {
   const limpio = {
     ...DISENO_DEFAULT,
     ...diseno,
-    estilo: ESTILOS_PLANTILLA.some((e) => e.id === diseno?.estilo)
-      ? diseno.estilo
-      : DISENO_DEFAULT.estilo,
+    estilo: normalizarEstiloPlantilla(diseno?.estilo),
     colorPrincipal: /^#[0-9a-fA-F]{6}$/.test(String(diseno?.colorPrincipal || ''))
       ? diseno.colorPrincipal
       : DISENO_DEFAULT.colorPrincipal
@@ -106,10 +185,10 @@ export function guardarDisenoCliente(cuit, diseno) {
 }
 
 /**
- * Redimensiona un logotipo en <canvas> a un máximo de 400px en PNG/JPEG liviano
+ * Redimensiona un logotipo en <canvas> a un máximo de 320px de ancho en PNG/JPEG liviano
  * para incrustarlo de forma rápida y nítida en los PDFs generados con jsPDF.
  */
-export function redimensionarLogoCliente(file, maxPx = 400) {
+export function redimensionarLogoCliente(file, maxPx = 320) {
   return new Promise((resolve, reject) => {
     if (!file || !file.type || !file.type.startsWith('image/')) {
       reject(new Error('Seleccioná una imagen válida (PNG, JPG o WEBP).'));

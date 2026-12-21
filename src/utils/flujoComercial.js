@@ -15,6 +15,7 @@ import {
   esCuitValidoModulo11,
   resolverCondicionIvaRG5616
 } from './rg5616.js';
+import { guardarJsonSeguro, leerJsonSeguro } from './storage.js';
 
 export const ESTADOS_PRESUPUESTO = Object.freeze({
   ENVIADO: 'Enviado',
@@ -625,4 +626,477 @@ export function textoResumenPresupuestoWhatsApp(pres) {
   return `Hola! Te paso el Presupuesto ${pres?.numero || ''} por ${formatARS(
     pres?.total || 0
   )} (válido por ${pres?.validezDias || 15} días). Cualquier duda me avisás.`;
+}
+
+// ============================================================================
+// FASE 2 — ANULACIÓN SIMPLE (NOTA DE CRÉDITO C — COD. 013) Y NETEO EXACTO
+// ============================================================================
+
+export const MENSAJE_EXPLICACION_ANULAR_FACTURA =
+  'En ARCA las facturas no se borran, pero podemos hacer una Nota de Crédito por el mismo importe para dejarla en $ 0 y que no te sume en tus topes.';
+
+export const MENSAJE_EXITO_ANULACION_AUTO = '¡Listo! Factura anulada';
+
+export const MENSAJE_EXITO_ANULACION_MANUAL =
+  '¡Listo! Ya le pedimos al Estudio la anulación';
+
+export const MOTIVOS_ANULACION_RAPIDOS = Object.freeze([
+  'Error de importe',
+  'Error de datos del cliente',
+  'Venta cancelada',
+  'Otro'
+]);
+
+const STORAGE_ANULACIONES_PREFIX = 'gr_anulaciones_nc_v1_';
+
+function leerJsonSessionAnulaciones(clave, fallback = {}) {
+  try {
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      const raw = window.sessionStorage.getItem(clave);
+      return raw ? JSON.parse(raw) : fallback;
+    }
+  } catch {
+    // Entorno sin sessionStorage
+  }
+  return fallback;
+}
+
+function guardarJsonSessionAnulaciones(clave, valor) {
+  try {
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      window.sessionStorage.setItem(clave, JSON.stringify(valor));
+    }
+  } catch {
+    // Entorno sin sessionStorage
+  }
+}
+
+export function normalizarNumeroComprobante(raw = '') {
+  const txt = String(raw || '').trim();
+  const m = txt.match(/(\d{1,5})\s*-\s*(\d{1,8})/);
+  if (m) {
+    const ptoVta = Math.max(1, Number(m[1]) || 1);
+    const nro = Math.max(0, Number(m[2]) || 0);
+    if (nro <= 0) return { ptoVta, nro: 0, formateado: '' };
+    return {
+      ptoVta,
+      nro,
+      formateado: `${String(ptoVta).padStart(5, '0')}-${String(nro).padStart(8, '0')}`
+    };
+  }
+  return { ptoVta: 0, nro: 0, formateado: '' };
+}
+
+export function esNotaDeCreditoComprobante(venta = {}) {
+  if (!venta || typeof venta !== 'object') return false;
+  if (Number(venta.cbteTipo) === 13) return true;
+  const tipo = String(venta.tipoComprobante || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+  return tipo.includes('nota de credito') || /\bnc\b/.test(tipo);
+}
+
+export function esFacturaCComprobante(venta = {}) {
+  if (!venta || typeof venta !== 'object') return false;
+  if (esNotaDeCreditoComprobante(venta)) return false;
+  if (Number(venta.cbteTipo) === 11) return true;
+  const tipo = String(venta.tipoComprobante || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+  return !tipo || tipo.includes('factura c') || tipo === 'factura';
+}
+
+export function esEstadoAnuladoVenta(estado = '') {
+  const norm = String(estado || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+  return norm.includes('anulad') || norm.includes('duplicad');
+}
+
+export function esEstadoCanceladoORechazadoVenta(estado = '') {
+  const norm = String(estado || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+  return norm.includes('anulad') || norm.includes('rechaz') || norm.includes('cancelad') || norm.includes('error');
+}
+
+export function extraerFacturaAsociadaDeVenta(venta = {}) {
+  if (!venta || typeof venta !== 'object') return '';
+  const direct = normalizarNumeroComprobante(venta.facturaAsociada || venta.cbteAsocTexto || '');
+  if (direct.formateado) return direct.formateado;
+
+  if (Array.isArray(venta.cbtesAsoc) && venta.cbtesAsoc[0]?.Nro) {
+    const pv = Math.max(1, Number(venta.cbtesAsoc[0].PtoVta) || 1);
+    const nr = Math.max(0, Number(venta.cbtesAsoc[0].Nro) || 0);
+    if (nr > 0) {
+      return `${String(pv).padStart(5, '0')}-${String(nr).padStart(8, '0')}`;
+    }
+  }
+
+  const texto = `${venta.observacion || ''} ${venta.motivoObservacion || ''} ${venta.descripcion || ''}`;
+  const m = texto.match(/(\d{1,5}\s*-\s*\d{1,8})/);
+  if (m) {
+    return normalizarNumeroComprobante(m[1]).formateado;
+  }
+  return '';
+}
+
+export function generarRequestIdNotaCredito(factura = {}, { forzarColaManual = false } = {}) {
+  const norm = normalizarNumeroComprobante(factura?.numeroComprobante || '').formateado;
+  const tag = norm ? norm.replace(/\D/g, '').slice(-8) : 'NC';
+  const ts = Date.now().toString(36).toUpperCase();
+  const rand = Math.random().toString(36).slice(2, 6).toUpperCase();
+  const base = `NC-${tag}-${ts}-${rand}`;
+  return forzarColaManual ? `${base}-EST` : base;
+}
+
+function keyAnulaciones(cuit) {
+  return `${STORAGE_ANULACIONES_PREFIX}${cleanCUIT(cuit) || 'default'}`;
+}
+
+export function leerAnulacionesLocales(cuit, { isDemo = false } = {}) {
+  const clave = keyAnulaciones(cuit);
+  const raw = isDemo ? leerJsonSessionAnulaciones(clave, {}) : leerJsonSeguro(clave, {});
+  return raw && typeof raw === 'object' ? raw : {};
+}
+
+function guardarAnulacionesLocales(cuit, mapa, { isDemo = false } = {}) {
+  const clave = keyAnulaciones(cuit);
+  if (isDemo) {
+    guardarJsonSessionAnulaciones(clave, mapa);
+  } else {
+    guardarJsonSeguro(clave, mapa);
+  }
+  return mapa;
+}
+
+export function registrarAnulacionPedidaLocal(
+  cuit,
+  { numeroFactura = '', caeFactura = '', requestId = '', motivo = '', fecha = getHoyISO() } = {},
+  { isDemo = false } = {}
+) {
+  const norm = normalizarNumeroComprobante(numeroFactura).formateado || String(numeroFactura || '').trim();
+  if (!norm) return leerAnulacionesLocales(cuit, { isDemo });
+  const mapa = { ...leerAnulacionesLocales(cuit, { isDemo }) };
+  mapa[norm] = {
+    estado: 'PEDIDA',
+    numeroFactura: norm,
+    caeFactura: String(caeFactura || '').trim(),
+    requestId: String(requestId || '').trim(),
+    motivo: String(motivo || '').trim(),
+    fecha
+  };
+  return guardarAnulacionesLocales(cuit, mapa, { isDemo });
+}
+
+export function registrarAnulacionEmitidaLocal(
+  cuit,
+  { numeroFactura = '', ncNumero = '', ncCae = '', ncVtoCae = '', motivo = '', fecha = getHoyISO() } = {},
+  { isDemo = false } = {}
+) {
+  const norm = normalizarNumeroComprobante(numeroFactura).formateado || String(numeroFactura || '').trim();
+  if (!norm) return leerAnulacionesLocales(cuit, { isDemo });
+  const mapa = { ...leerAnulacionesLocales(cuit, { isDemo }) };
+  mapa[norm] = {
+    estado: 'ANULADA',
+    numeroFactura: norm,
+    ncNumero: normalizarNumeroComprobante(ncNumero).formateado || String(ncNumero || '').trim(),
+    ncCae: String(ncCae || '').trim(),
+    ncVtoCae: String(ncVtoCae || '').trim(),
+    motivo: String(motivo || '').trim(),
+    fecha
+  };
+  return guardarAnulacionesLocales(cuit, mapa, { isDemo });
+}
+
+export function liberarAnulacionPedidaLocal(cuit, numeroFactura = '', { isDemo = false } = {}) {
+  const norm = normalizarNumeroComprobante(numeroFactura).formateado || String(numeroFactura || '').trim();
+  const mapa = { ...leerAnulacionesLocales(cuit, { isDemo }) };
+  if (!norm || !mapa[norm]) return mapa;
+  delete mapa[norm];
+  return guardarAnulacionesLocales(cuit, mapa, { isDemo });
+}
+
+export function reconciliarAnulacionesConVentas(cuit, ventas = [], { isDemo = false } = {}) {
+  const mapa = { ...leerAnulacionesLocales(cuit, { isDemo }) };
+  const listaVentas = Array.isArray(ventas) ? ventas : [];
+  let cambios = 0;
+
+  listaVentas.forEach((v) => {
+    if (!v || !esNotaDeCreditoComprobante(v)) return;
+    const ref = extraerFacturaAsociadaDeVenta(v);
+    if (!ref) return;
+    const tieneCae = Boolean(String(v.cae || '').trim()) || /emitida/i.test(String(v.estado || ''));
+    if (tieneCae) {
+      const ncFmt = normalizarNumeroComprobante(v.numeroComprobante || '').formateado || String(v.numeroComprobante || '');
+      if (mapa[ref]?.estado !== 'ANULADA' || mapa[ref]?.ncNumero !== ncFmt) {
+        mapa[ref] = {
+          estado: 'ANULADA',
+          numeroFactura: ref,
+          ncNumero: ncFmt,
+          ncCae: String(v.cae || '').trim(),
+          ncVtoCae: String(v.vtoCae || '').trim(),
+          fecha: String(v.fecha || getHoyISO())
+        };
+        cambios += 1;
+      }
+    } else if (esEstadoCanceladoORechazadoVenta(v.estado) && mapa[ref]?.estado === 'PEDIDA') {
+      delete mapa[ref];
+      cambios += 1;
+    }
+  });
+
+  if (cambios > 0) {
+    guardarAnulacionesLocales(cuit, mapa, { isDemo });
+  }
+  return { mapa, cambios };
+}
+
+/**
+ * Evalúa si una Factura C está activa, anulada por NC C o con anulación pedida.
+ * Regla: `puedeAnular` es true SOLO para Facturas C activas (nunca en Anulada, Anulación pedida o NC C).
+ */
+export function obtenerEstadoAnulacionFactura(venta, ventas = [], mapaAnulaciones = {}) {
+  if (!venta || typeof venta !== 'object') {
+    return { anulada: false, anulacionPedida: false, ncNumero: '', ncCae: '', puedeAnular: false };
+  }
+  if (esNotaDeCreditoComprobante(venta)) {
+    return { anulada: false, anulacionPedida: false, ncNumero: '', ncCae: '', puedeAnular: false };
+  }
+
+  const nroInfo = normalizarNumeroComprobante(venta.numeroComprobante || '');
+  const nroNorm = nroInfo.formateado || String(venta.numeroComprobante || '').trim();
+  const registroLocal = (nroNorm && mapaAnulaciones?.[nroNorm]) || null;
+
+  // Buscar NC C emitida o pedida en la lista de ventas del backend
+  const listaVentas = Array.isArray(ventas) ? ventas : [];
+  let ncMatchEmitida = null;
+  let ncMatchPedida = null;
+  if (nroNorm) {
+    for (const v of listaVentas) {
+      if (!v || !esNotaDeCreditoComprobante(v)) continue;
+      if (extraerFacturaAsociadaDeVenta(v) !== nroNorm) continue;
+      if (String(v.cae || '').trim() || /emitida/i.test(String(v.estado || ''))) {
+        ncMatchEmitida = v;
+        break;
+      }
+      if (!esEstadoCanceladoORechazadoVenta(v.estado)) {
+        ncMatchPedida = v;
+      }
+    }
+  }
+
+  const anuladaPorEstado = esEstadoAnuladoVenta(venta.estado);
+  const anuladaPorNc = Boolean(ncMatchEmitida) || registroLocal?.estado === 'ANULADA';
+  const anulada = anuladaPorEstado || anuladaPorNc;
+
+  const ncNumero =
+    String(
+      venta.ncNumero ||
+        ncMatchEmitida?.numeroComprobante ||
+        registroLocal?.ncNumero ||
+        ''
+    ).trim();
+  const ncCae = String(ncMatchEmitida?.cae || registroLocal?.ncCae || '').trim();
+
+  const anulacionPedida =
+    !anulada && (Boolean(ncMatchPedida) || registroLocal?.estado === 'PEDIDA');
+
+  const esEmitidaActiva = Boolean(
+    (String(venta.cae || '').trim() || /emitida|autorizada/i.test(String(venta.estado || ''))) &&
+      !esEstadoCanceladoORechazadoVenta(venta.estado) &&
+      nroInfo.nro > 0
+  );
+
+  return {
+    anulada,
+    anulacionPedida,
+    ncNumero,
+    ncCae,
+    puedeAnular: esFacturaCComprobante(venta) && esEmitidaActiva && !anulada && !anulacionPedida
+  };
+}
+
+/**
+ * Construye el payload exacto para emitir o pedir una Nota de Crédito C (COD. 013)
+ * por el importe total de la Factura C original, con `CbtesAsoc` reglamentario.
+ */
+export function construirPayloadNotaCredito(
+  factura = {},
+  {
+    motivo = '',
+    cliente = null,
+    unidadActiva = null,
+    esModoAutomatico = false,
+    requestId = '',
+    forzarColaManual = false,
+    verificacionBiometrica = false,
+    biometricCredentialId = ''
+  } = {}
+) {
+  const nroInfo = normalizarNumeroComprobante(factura?.numeroComprobante || '');
+  const ptoVta = nroInfo.ptoVta || Math.max(1, Number(factura?.puntoVenta || unidadActiva?.puntoVentaArca) || 1);
+  const nroOrig = nroInfo.nro;
+  const nroFmt =
+    nroInfo.formateado ||
+    (nroOrig > 0 ? `${String(ptoVta).padStart(5, '0')}-${String(nroOrig).padStart(8, '0')}` : '');
+
+  const cuitEmisor = cleanCUIT(cliente?.CUIT || factura?.cuitEmisor || '');
+  const fechaFacturaOrig = String(factura?.fecha || getHoyISO()).slice(0, 10);
+  const fchOrigArca = fechaFacturaOrig.replace(/\D/g, '').slice(0, 8);
+  const importeTotal = Math.round(Math.abs(parseMontoSeguro(factura?.importe, 0)) * 100) / 100;
+
+  const docDig = String(factura?.receptorDocumento || factura?.docNro || '').replace(/\D/g, '');
+  const docTipo =
+    Number(factura?.docTipo) > 0
+      ? Number(factura.docTipo)
+      : docDig.length === 11
+        ? 80
+        : docDig.length >= 7 && docDig.length <= 8
+          ? 96
+          : 99;
+  const docNro = docTipo === 99 ? 0 : Number(docDig || 0);
+  const condIvaId =
+    Number(factura?.CondicionIVAReceptorId ?? factura?.condicionIvaReceptorId) ||
+    (docTipo === 80 ? 6 : 5);
+  const condIvaDesc = String(
+    factura?.condicionIvaDescripcion ||
+      factura?.condicionIvaTexto ||
+      factura?.condicionIva ||
+      (docTipo === 80 ? 'Responsable Monotributo' : 'Consumidor Final')
+  ).trim();
+
+  const conceptoCodigo =
+    Number(factura?.conceptoCodigo) > 0
+      ? Number(factura.conceptoCodigo)
+      : /producto/i.test(String(factura?.concepto || ''))
+        ? 1
+        : 2;
+  const concepto = conceptoCodigo === 1 ? 'Productos' : 'Servicios';
+  const fechaDesde = String(factura?.fechaDesde || '').trim();
+  const fechaHasta = String(factura?.fechaHasta || '').trim();
+  const fchServDesde = fechaDesde ? fechaDesde.replace(/\D/g, '').slice(0, 8) : '';
+  const fchServHasta = fechaHasta ? fechaHasta.replace(/\D/g, '').slice(0, 8) : '';
+
+  const motivoLimpio = String(motivo || '').trim();
+  const descripcion = `Anula Factura C ${nroFmt || 'emitida'}${motivoLimpio ? ` · ${motivoLimpio}` : ''}`;
+  const reqIdFinal =
+    requestId || generarRequestIdNotaCredito(factura, { forzarColaManual: Boolean(forzarColaManual) });
+  const usarDirecto = Boolean(esModoAutomatico && !forzarColaManual);
+
+  return {
+    requestId: reqIdFinal,
+    tipoComprobante: 'Nota de Crédito C',
+    cbteTipo: 13,
+    cbte_tipo: 13,
+    puntoVenta: ptoVta,
+    pto_vta: ptoVta,
+    facturaAsociada: nroFmt,
+    nro_factura_anular: nroOrig > 0 ? String(nroOrig) : '',
+    cbtesAsoc: [
+      {
+        Tipo: 11,
+        PtoVta: ptoVta,
+        Nro: nroOrig,
+        Cuit: cuitEmisor,
+        CbteFch: fchOrigArca
+      }
+    ],
+    concepto,
+    conceptoCodigo,
+    fecha: getHoyISO(),
+    fechaDesde,
+    fechaHasta,
+    FchServDesde: fchServDesde,
+    FchServHasta: fchServHasta,
+    fch_serv_desde: fchServDesde,
+    fch_serv_hasta: fchServHasta,
+    receptorTipo:
+      docTipo === 99 && (!factura?.receptorTipo || /consumidor/i.test(factura.receptorTipo))
+        ? 'Consumidor Final'
+        : factura?.receptorTipo || 'Otro',
+    receptorDocumento: docNro > 0 ? String(docNro) : '',
+    receptorNombre: String(factura?.receptorNombre || 'Consumidor Final').trim(),
+    receptorDomicilio: String(factura?.receptorDomicilio || '').trim(),
+    condicionIva: condIvaDesc,
+    condicionIvaTexto: condIvaDesc,
+    condicionIvaDescripcion: condIvaDesc,
+    condicionIvaReceptorId: condIvaId,
+    CondicionIVAReceptorId: condIvaId,
+    docTipo,
+    docNro,
+    condicionVenta: factura?.condicionVenta || 'Contado',
+    medioCobro: factura?.medioCobro || factura?.condicionVenta || 'Contado',
+    unidadId: unidadActiva?.id || factura?.unidadId || '',
+    unidadExplotacion: unidadActiva?.nombreComercial || factura?.unidadExplotacion || '',
+    tipoUnidad: unidadActiva?.tipo || factura?.tipoUnidad || (conceptoCodigo === 1 ? 'COMERCIO' : 'SERVICIOS'),
+    motivoAnulacion: motivoLimpio,
+    descripcion,
+    importe: importeTotal,
+    estadoPago: 'Cobrada',
+    montoCancelado: importeTotal,
+    estadoFiscal: usarDirecto ? 'FACTURADO_ARCA' : 'FACTURA_PEDIDA',
+    arcaDirectMode: usarDirecto,
+    forzarColaManual: Boolean(forzarColaManual),
+    forzarColaEstudio: Boolean(forzarColaManual),
+    verificacionBiometrica: Boolean(verificacionBiometrica),
+    biometricCredentialId: String(biometricCredentialId || '')
+  };
+}
+
+/**
+ * Calcula la facturación neta exacta de un listado de ventas/comprobantes.
+ * Regla anti-doble-resta:
+ * - Si la Factura C original ya tiene estado `Anulada` en `ventas`, su NC C asociada NO se vuelve a restar.
+ * - Si la Factura C original todavía figura `Emitida` en `ventas`, su NC C emitida SÍ se resta una vez (neto = $ 0).
+ */
+export function calcularFacturacionNetaVentas(ventas = []) {
+  const lista = Array.isArray(ventas) ? ventas : [];
+  const facturasYaAnuladasSet = new Set();
+
+  lista.forEach((v) => {
+    if (!v || typeof v !== 'object') return;
+    if (esNotaDeCreditoComprobante(v)) return;
+    if (!esEstadoAnuladoVenta(v.estado)) return;
+    const nro = normalizarNumeroComprobante(v.numeroComprobante || '').formateado;
+    if (nro) facturasYaAnuladasSet.add(nro);
+  });
+
+  let brutoFacturas = 0;
+  let descuentoNotasCredito = 0;
+
+  lista.forEach((v) => {
+    if (!v || typeof v !== 'object') return;
+    if (esEstadoAnuladoVenta(v.estado)) return;
+    const imp = Math.max(0, parseMontoSeguro(v.importe ?? v.total, 0));
+
+    if (esNotaDeCreditoComprobante(v)) {
+      const esCanceladaSinCae =
+        !String(v.cae || '').trim() && esEstadoCanceladoORechazadoVenta(v.estado);
+      const esSoloPedida =
+        !String(v.cae || '').trim() && /pendiente|solicitad/i.test(String(v.estado || ''));
+      if (esCanceladaSinCae || esSoloPedida) return;
+      const ref = extraerFacturaAsociadaDeVenta(v);
+      if (ref && facturasYaAnuladasSet.has(ref)) {
+        // Evitar doble resta: la factura original ya fue excluida por estado Anulada
+        return;
+      }
+      descuentoNotasCredito += imp;
+      return;
+    }
+
+    brutoFacturas += imp;
+  });
+
+  const neto = Math.round((brutoFacturas - descuentoNotasCredito) * 100) / 100;
+  return {
+    brutoFacturas: Math.round(brutoFacturas * 100) / 100,
+    descuentoNotasCredito: Math.round(descuentoNotasCredito * 100) / 100,
+    neto: Math.max(0, neto),
+    facturasYaAnuladasSet
+  };
 }

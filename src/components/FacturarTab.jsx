@@ -80,6 +80,7 @@ import {
   guardarItemsFacturaLocal,
   guardarMetaFacturaLocal,
   leerDisenoCliente,
+  leerDisenoEfectivoCliente,
   leerItemsFacturaLocal,
   leerMetaFacturaLocal
 } from '../utils/marcaDiseno.js';
@@ -128,6 +129,12 @@ export default function FacturarTab({
   onSolicitarFactura,
   onGuardarPdfEstilizado,
   onAbrirUpgradePlan,
+  onAbrirDiseno = null,
+  onAnularFactura = null,
+  anulacionesMapa = {},
+  permiteDisenoFactura: permiteDisenoProp = null,
+  minPlanDiseno: minPlanDisenoProp = null,
+  disenoVersion = 0,
   onToast
 }) {
   const rangoMes = useMemo(() => getRangoMesActual(), []);
@@ -136,7 +143,13 @@ export default function FacturarTab({
   const planesComparativa = resolvePlanesComparativa({ cliente, planInfo: planActivo });
   const permitePresupuestos = isFeatureEnabled(planCfg, 'habilitaPresupuestosPdf');
   const permiteDictadoVoz = isFeatureEnabled(planCfg, 'habilitaDictadoVoz');
+  const permiteDisenoFactura =
+    permiteDisenoProp !== null
+      ? Boolean(permiteDisenoProp)
+      : isFeatureEnabled(planCfg, 'habilitaDisenoFactura');
   const minPlanPresupuestos = findMinPlanForFeature(planesComparativa, 'habilitaPresupuestosPdf');
+  const minPlanDiseno =
+    minPlanDisenoProp || findMinPlanForFeature(planesComparativa, 'habilitaDisenoFactura');
   const minPlanVoz = findMinPlanForFeature(planesComparativa, 'habilitaDictadoVoz');
   const limiteFacturasMes = planCfg.maxFacturasMes ?? null;
   const facturasMesActual = Number(planActivo?.usoActual?.facturasMes ?? 0);
@@ -182,7 +195,7 @@ export default function FacturarTab({
   useEffect(() => {
     setDisenoMarca(leerDisenoCliente(cliente?.CUIT, cliente));
     setConcepto(unidadEsComercio ? 'Productos' : 'Servicios');
-  }, [cliente?.CUIT, unidadEsComercio, unidadActiva?.id]);
+  }, [cliente?.CUIT, unidadEsComercio, unidadActiva?.id, disenoVersion]);
 
   const forzarServiciosArca = useMemo(
     () =>
@@ -869,7 +882,8 @@ export default function FacturarTab({
       }
     }
 
-    if (limiteFacturasAlcanzado) {
+    // REGLA FISCAL: Las Notas de Crédito C (COD. 013) NUNCA son bloqueadas por Max_Facturas_Mes
+    if (cbteInfo.cbteTipo !== 13 && limiteFacturasAlcanzado) {
       onAbrirUpgradePlan?.({
         motivo: `Alcanzaste el límite mensual de ${limiteFacturasMes} facturas de tu ${planActivo?.nombre || 'Plan Básico'}.`,
         recursoBloqueado: 'Límite mensual de facturas'
@@ -883,7 +897,7 @@ export default function FacturarTab({
   };
 
   const generarPdfBrandedFactura = async (v, itemsExplicito = null) => {
-    const disenoActual = leerDisenoCliente(cliente?.CUIT, cliente);
+    const disenoActual = leerDisenoEfectivoCliente(cliente?.CUIT, cliente, permiteDisenoFactura);
     const metaGuardada = leerMetaFacturaLocal(cliente?.CUIT, {
       cae: v.cae,
       numeroComprobante: v.numeroComprobante,
@@ -1624,10 +1638,11 @@ export default function FacturarTab({
         >
           <PresupuestosPanel
             cliente={cliente}
-            diseno={disenoMarca}
+            diseno={leerDisenoEfectivoCliente(cliente?.CUIT, cliente, permiteDisenoFactura)}
             ventas={ventas}
+            anulacionesMapa={anulacionesMapa}
             esModoAutomatico={esModoAutomatico}
-            onAbrirDiseno={() => setModalDisenoAbierto(true)}
+            onAbrirDiseno={() => (onAbrirDiseno ? onAbrirDiseno() : setModalDisenoAbierto(true))}
             onConvertirAFactura={handleConvertirPresupuestoAFactura}
             onAprobarYAnotarVenta={onAprobarPresupuestoComoVenta}
             onLiberarFacturaPedida={onLiberarPresupuestoFacturaPedida}
@@ -1672,7 +1687,7 @@ export default function FacturarTab({
                   {modalidadFacturacion.badgeSubtitulo}
                 </p>
               </div>
-              {tipoComprobante === 'Nota de Crédito C' && (
+              {tipoComprobante === 'Nota de Crédito C' ? (
                 <button
                   type="button"
                   onClick={() => {
@@ -1682,6 +1697,15 @@ export default function FacturarTab({
                   className="text-[11px] font-extrabold text-petroleo bg-petroleo-50 hover:bg-petroleo/10 border border-petroleo/20 px-2.5 py-1.5 rounded-xl shrink-0 transition"
                 >
                   Volver a Factura C
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => (onAbrirDiseno ? onAbrirDiseno() : setModalDisenoAbierto(true))}
+                  className="inline-flex items-center gap-1 text-[11px] font-extrabold text-petroleo bg-hueso/80 hover:bg-hueso border border-hueso-border px-2.5 py-1.5 rounded-xl shrink-0 transition"
+                >
+                  <Palette className="w-3.5 h-3.5 text-ladrillo shrink-0" />
+                  <span className="hidden sm:inline">Personalizar diseño</span>
                 </button>
               )}
             </div>
@@ -1782,6 +1806,19 @@ export default function FacturarTab({
                     <span>Enviar factura por WhatsApp</span>
                   </button>
                 </div>
+                {onAnularFactura &&
+                  Number(ultimaFacturaEmitida.venta?.cbteTipo) !== 13 &&
+                  !anulacionesMapa?.[String(ultimaFacturaEmitida.venta?.numeroComprobante || '').trim()] && (
+                    <div className="pt-1 text-center">
+                      <button
+                        type="button"
+                        onClick={() => onAnularFactura(ultimaFacturaEmitida.venta)}
+                        className="text-[11px] font-extrabold text-red-700 hover:text-red-900 underline"
+                      >
+                        ¿Te equivocaste en algo? Anular esta factura
+                      </button>
+                    </div>
+                  )}
               </div>
             )}
 
@@ -3021,6 +3058,9 @@ export default function FacturarTab({
         abierto={modalDisenoAbierto}
         cliente={cliente}
         disenoInicial={disenoMarca}
+        permiteDisenoFactura={permiteDisenoFactura}
+        minPlanDiseno={minPlanDiseno}
+        onAbrirUpgradePlan={onAbrirUpgradePlan}
         onGuardar={handleGuardarDiseno}
         onCerrar={() => setModalDisenoAbierto(false)}
       />

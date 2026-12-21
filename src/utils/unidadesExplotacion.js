@@ -287,12 +287,48 @@ export function calcularReglasCruzadasMixtas({
   let ingresosServicios = 0;
   const ingresosPorUnidad = Object.fromEntries(unidadesNorm.map((u) => [u.id, 0]));
 
-  (Array.isArray(ventas) ? ventas : []).forEach((v) => {
+  const listaVentasMix = Array.isArray(ventas) ? ventas : [];
+  const esNotaCreditoMix = (v) =>
+    Number(v?.cbteTipo) === 13 ||
+    /nota\s+de\s+cr[eé]dito|\bnc\b/i.test(String(v?.tipoComprobante || ''));
+  const normNroCompMix = (raw = '') => {
+    const m = String(raw || '').match(/(\d{1,5})\s*-\s*(\d{1,8})/);
+    if (!m) return '';
+    return `${String(Number(m[1]) || 1).padStart(5, '0')}-${String(Number(m[2]) || 0).padStart(8, '0')}`;
+  };
+
+  // Pre-escanear Facturas C ya marcadas como Anulada para evitar doble resta en 12 meses
+  const facturasYaAnuladasSet = new Set();
+  listaVentasMix.forEach((v) => {
+    if (!v || typeof v !== 'object') return;
+    if (esNotaCreditoMix(v)) return;
+    const estLow = String(v.estado || '').toLowerCase();
+    if (!estLow.includes('anulad')) return;
+    const nroFmt = normNroCompMix(v.numeroComprobante || '');
+    if (nroFmt) facturasYaAnuladasSet.add(nroFmt);
+  });
+
+  listaVentasMix.forEach((v) => {
     if (!v || typeof v !== 'object') return;
     const estLow = String(v.estado || '').toLowerCase();
     if (estLow.includes('duplicado') || estLow.includes('anulad')) return;
     const rawImp = parseMontoSeguro(v.importe ?? v.total, 0);
-    const esNc = String(v.tipoComprobante || '').toLowerCase().includes('crédito');
+    const esNc = esNotaCreditoMix(v);
+
+    if (esNc) {
+      // No restar NC C si todavía no fue emitida (solo pendiente/solicitada sin CAE)
+      const tieneCae = Boolean(String(v.cae || '').trim()) || estLow.includes('emitida');
+      if (!tieneCae && (estLow.includes('pendiente') || estLow.includes('solicitad') || estLow.includes('rechaz') || estLow.includes('cancelad'))) {
+        return;
+      }
+      // Si la Factura C original ya fue excluida por estado Anulada, no volver a restar la NC C
+      const refRaw = `${v.facturaAsociada || ''} ${v.observacion || ''} ${v.descripcion || ''}`;
+      const refFmt = normNroCompMix(refRaw);
+      if (refFmt && facturasYaAnuladasSet.has(refFmt)) {
+        return;
+      }
+    }
+
     const monto = esNc ? -Math.abs(rawImp) : rawImp;
     const tipoMov = clasificarTipoMovimientoIngreso(v, unidadesNorm);
 
@@ -307,7 +343,7 @@ export function calcularReglasCruzadasMixtas({
       unidadesNorm.find((u) => u.tipo === tipoMov) ||
       unidadPrincipal;
     if (uMatch) {
-      ingresosPorUnidad[uMatch.id] = (ingresosPorUnidad[uMatch.id] || 0) + monto;
+      ingresosPorUnidad[uMatch.id] = Math.max(0, Math.round(((ingresosPorUnidad[uMatch.id] || 0) + monto) * 100) / 100);
     }
   });
 

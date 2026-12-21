@@ -76,6 +76,7 @@ export default function PresupuestosPanel({
   cliente,
   diseno,
   ventas = [],
+  anulacionesMapa = {},
   esModoAutomatico = false,
   onAbrirDiseno,
   onConvertirAFactura,
@@ -894,9 +895,24 @@ export default function PresupuestosPanel({
                         {(pres.items || []).map((i) => i.descripcion).join(' • ')}
                       </p>
                       {pres.facturaVinculada?.numeroComprobante && (
-                        <p className="text-[10px] font-extrabold text-emerald-800 mt-0.5">
-                          Factura: {pres.facturaVinculada.numeroComprobante}
-                        </p>
+                        <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
+                          <p className="text-[10px] font-extrabold text-emerald-800">
+                            Factura: {pres.facturaVinculada.numeroComprobante}
+                          </p>
+                          {(pres.anuladaNc ||
+                            anulacionesMapa?.[String(pres.facturaVinculada.numeroComprobante).trim()]?.estado === 'ANULADA') && (
+                            <span className="text-[9px] font-black px-1.5 py-0.5 rounded-full bg-red-100 text-red-800 border border-red-200">
+                              Anulada (NC C)
+                            </span>
+                          )}
+                          {!pres.anuladaNc &&
+                            (pres.anulacionPedida ||
+                              anulacionesMapa?.[String(pres.facturaVinculada.numeroComprobante).trim()]?.estado === 'PEDIDA') && (
+                              <span className="text-[9px] font-black px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300">
+                                Anulación pedida
+                              </span>
+                            )}
+                        </div>
                       )}
                     </div>
 

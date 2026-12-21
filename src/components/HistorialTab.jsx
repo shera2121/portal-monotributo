@@ -26,7 +26,13 @@ import {
   generarPdfConstancia
 } from '../utils/documentHelpers.js';
 import {
-  leerDisenoCliente,
+  calcularFacturacionNetaVentas,
+  esNotaDeCreditoComprobante,
+  extraerFacturaAsociadaDeVenta,
+  obtenerEstadoAnulacionFactura
+} from '../utils/flujoComercial.js';
+import {
+  leerDisenoEfectivoCliente,
   leerItemsFacturaLocal,
   leerMetaFacturaLocal
 } from '../utils/marcaDiseno.js';
@@ -86,6 +92,10 @@ export default function HistorialTab({
   soloSolapa = '',
   solapaNonce = 0,
   actualizando = false,
+  anulacionesMapa = {},
+  permiteDisenoFactura = false,
+  onAnularFactura = null,
+  onDestrabarAnulacion = null,
   onToast
 }) {
   const [solapaEstado, setSolapaEstado] = useState(soloSolapa || solapaInicial); // 'ventas' | 'compras' | 'documentos'
@@ -187,22 +197,18 @@ export default function HistorialTab({
     [documentosFiltrados]
   );
 
-  const sumaTotalFiltrada = useMemo(
-    () =>
-      filtrados.reduce((acc, item) => {
-        const val = Number(item.importe) || 0;
-        // Las Notas de Crédito restan en ventas si están emitidas
-        if (solapa === 'ventas' && String(item.tipoComprobante || '').toLowerCase().includes('crédito')) {
-          return acc - val;
-        }
-        // Comprobantes duplicados no suman al total
-        if (String(item.estado || '').toLowerCase().includes('duplicado')) {
-          return acc;
-        }
-        return acc + val;
-      }, 0),
-    [filtrados, solapa]
-  );
+  const sumaTotalFiltrada = useMemo(() => {
+    if (solapa === 'ventas') {
+      return calcularFacturacionNetaVentas(filtrados).neto;
+    }
+    return filtrados.reduce((acc, item) => {
+      // Comprobantes duplicados no suman al total
+      if (String(item.estado || '').toLowerCase().includes('duplicado')) {
+        return acc;
+      }
+      return acc + (Number(item.importe) || 0);
+    }, 0);
+  }, [filtrados, solapa]);
 
   const obtenerEstiloEstado = (estadoRaw) => {
     const est = String(estadoRaw || '').toLowerCase();
@@ -247,7 +253,7 @@ export default function HistorialTab({
   };
 
   const generarPdfFacturaEstilizado = async (item) => {
-    const diseno = leerDisenoCliente(cliente?.CUIT, cliente);
+    const diseno = leerDisenoEfectivoCliente(cliente?.CUIT, cliente, permiteDisenoFactura);
     const metaGuardada = leerMetaFacturaLocal(cliente?.CUIT, {
       cae: item.cae,
       numeroComprobante: item.numeroComprobante,
@@ -326,6 +332,7 @@ export default function HistorialTab({
         tipoComprobante: item.tipoComprobante || 'Factura C',
         cbteTipo: item.cbteTipo || metaGuardada?.cbteTipo || null,
         numeroComprobante: item.numeroComprobante || '00001-00000001',
+        facturaAsociada: item.facturaAsociada || extraerFacturaAsociadaDeVenta(item) || '',
         puntoVenta: item.puntoVenta || cliente?.Punto_Venta || 1,
         fecha: item.fecha,
         concepto: conceptoFinal,
@@ -891,14 +898,23 @@ export default function HistorialTab({
           {filtrados.map((item) => {
             const est = obtenerEstiloEstado(item.estado);
             const EstadoIcon = est.Icon;
-            const esNotaCredito =
-              solapa === 'ventas' && String(item.tipoComprobante || '').toLowerCase().includes('crédito');
+            const esNotaCredito = solapa === 'ventas' && esNotaDeCreditoComprobante(item);
+            const estadoAnul =
+              solapa === 'ventas'
+                ? obtenerEstadoAnulacionFactura(item, ventas, anulacionesMapa)
+                : { anulada: false, anulacionPedida: false, ncNumero: '', puedeAnular: false };
 
             return (
               <article
                 key={item.id}
                 className={`bg-white rounded-3xl p-4 shadow-sm border space-y-3 ${
-                  est.esError ? 'border-red-300' : 'border-slate-200/80'
+                  est.esError
+                    ? 'border-red-300'
+                    : estadoAnul.anulada
+                      ? 'border-red-200 bg-red-50/20'
+                      : estadoAnul.anulacionPedida
+                        ? 'border-amber-300'
+                        : 'border-slate-200/80'
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
@@ -919,12 +935,24 @@ export default function HistorialTab({
                     </h3>
                   </div>
 
-                  <span
-                    className={`inline-flex items-center gap-1 text-[10px] font-extrabold px-2.5 py-1 rounded-full border shrink-0 ${est.cls}`}
-                  >
-                    <EstadoIcon className="w-3 h-3" />
-                    {est.label}
-                  </span>
+                  {estadoAnul.anulada ? (
+                    <span className="inline-flex items-center gap-1 text-[10px] font-extrabold px-2.5 py-1 rounded-full border bg-red-100 text-red-900 border-red-200 shrink-0">
+                      <XCircle className="w-3 h-3" />
+                      Anulada{estadoAnul.ncNumero ? ` (${estadoAnul.ncNumero})` : ''}
+                    </span>
+                  ) : estadoAnul.anulacionPedida ? (
+                    <span className="inline-flex items-center gap-1 text-[10px] font-extrabold px-2.5 py-1 rounded-full border bg-amber-100 text-amber-950 border-amber-300 shrink-0">
+                      <Clock className="w-3 h-3" />
+                      Anulación pedida
+                    </span>
+                  ) : (
+                    <span
+                      className={`inline-flex items-center gap-1 text-[10px] font-extrabold px-2.5 py-1 rounded-full border shrink-0 ${est.cls}`}
+                    >
+                      <EstadoIcon className="w-3 h-3" />
+                      {est.label}
+                    </span>
+                  )}
                 </div>
 
                 {/* Detalles + Importe */}
@@ -989,6 +1017,31 @@ export default function HistorialTab({
                     <span>Compartir</span>
                   </button>
                 </div>
+
+                {solapa === 'ventas' && estadoAnul.puedeAnular && onAnularFactura && (
+                  <div className="text-center pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => onAnularFactura(item)}
+                      className="text-[11px] font-extrabold text-red-700 hover:text-red-900 underline"
+                    >
+                      ¿Te equivocaste en algo? Anular esta factura
+                    </button>
+                  </div>
+                )}
+
+                {solapa === 'ventas' && estadoAnul.anulacionPedida && onDestrabarAnulacion && (
+                  <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-950">
+                    <span className="font-bold">Anulación pedida (en proceso)</span>
+                    <button
+                      type="button"
+                      onClick={() => onDestrabarAnulacion(item.numeroComprobante, item.cae)}
+                      className="font-extrabold underline hover:text-ladrillo shrink-0"
+                    >
+                      Destrabar
+                    </button>
+                  </div>
+                )}
               </article>
             );
           })}

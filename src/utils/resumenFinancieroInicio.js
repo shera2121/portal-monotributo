@@ -130,6 +130,18 @@ export function calcularResumenFinancieroInicio({
   let facturasPendientesTotal = 0;
   const presupuestosEnVentas = new Set();
 
+  // Pre-escanear Facturas C ya marcadas como Anulada para evitar doble resta al procesar su NC C emitida
+  const facturasYaAnuladasSet = new Set();
+  listaVentas.forEach((v) => {
+    if (!v || typeof v !== 'object') return;
+    if (esNotaDeCreditoVenta(v)) return;
+    if (!esEstadoAnuladoODuplicado(v.estado)) return;
+    const mNro = String(v.numeroComprobante || '').match(/(\d{1,5})\s*-\s*(\d{1,8})/);
+    if (mNro) {
+      facturasYaAnuladasSet.add(`${String(Number(mNro[1]) || 1).padStart(5, '0')}-${String(Number(mNro[2]) || 0).padStart(8, '0')}`);
+    }
+  });
+
   listaVentas.forEach((v) => {
     if (!v || typeof v !== 'object') return;
     if (esEstadoAnuladoODuplicado(v.estado)) return;
@@ -161,6 +173,17 @@ export function calcularResumenFinancieroInicio({
     if (extraerPeriodoYYYYMM(v) !== periodo) return;
 
     if (esNc) {
+      // Si la NC aún no fue emitida (solo solicitada/pendiente), no restar todavía
+      const esNcPendiente =
+        !String(v.cae || '').trim() && /pendiente|solicitad/i.test(String(v.estado || ''));
+      if (esNcPendiente) return;
+      // Si la Factura C original ya fue excluida por estado Anulada, no volver a restar la NC C
+      const refRaw = `${v.facturaAsociada || ''} ${v.observacion || ''} ${v.descripcion || ''}`;
+      const mRef = refRaw.match(/(\d{1,5})\s*-\s*(\d{1,8})/);
+      if (mRef) {
+        const refFmt = `${String(Number(mRef[1]) || 1).padStart(5, '0')}-${String(Number(mRef[2]) || 0).padStart(8, '0')}`;
+        if (facturasYaAnuladasSet.has(refFmt)) return;
+      }
       notasCreditoMes += cobrado;
       if (esCanalEfectivoVenta(v)) {
         ventasEfectivoCobradoMes = Math.max(0, ventasEfectivoCobradoMes - cobrado);
@@ -187,6 +210,7 @@ export function calcularResumenFinancieroInicio({
 
   listaCuaderno.forEach((m) => {
     if (!m || typeof m !== 'object') return;
+    if (m.estadoFiscal === ESTADOS_FISCALES.ANULADA_NC) return;
     const imp = Math.max(0, parseMontoSeguro(m.importe, 0));
 
     if (!esAjusteEfectivo(m) && m.estadoFiscal === ESTADOS_FISCALES.FIADO_PENDIENTE) {
@@ -214,6 +238,7 @@ export function calcularResumenFinancieroInicio({
     );
     const yaFacturado =
       m.estadoFiscal === ESTADOS_FISCALES.FACTURADO_ARCA ||
+      m.estadoFiscal === ESTADOS_FISCALES.ANULACION_PEDIDA ||
       m.estadoFiscal === ESTADOS_FISCALES.FACTURA_PEDIDA ||
       yaCubiertoPorFacturaPresupuesto;
 
