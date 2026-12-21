@@ -2442,12 +2442,19 @@ export async function savePushSubscription({ cuit, pin, payload }) {
   return postAppsScript('savePushSubscription', cuitLimpio, pin, {
     cuit: cuitLimpio,
     endpoint,
-    keys: {
-      p256dh,
-      auth
-    },
-    p256dh,
-    auth,
+    ...(payload?.soloPreferencia
+      ? { soloPreferencia: true }
+      : {
+          keys: {
+            p256dh,
+            auth
+          },
+          p256dh,
+          auth
+        }),
+    ...(typeof payload?.aceptaPromos === 'boolean'
+      ? { aceptaPromos: payload.aceptaPromos }
+      : {}),
     hoja: 'Suscripciones_Push',
     dispositivo: payload?.dispositivo || ''
   });

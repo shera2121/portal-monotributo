@@ -101,19 +101,36 @@ self.addEventListener('push', (event) => {
     payload.cuerpo ||
     'Tenés una nueva factura o documento PDF disponible para descargar.';
 
-  const esFacturaONc =
-    Boolean(payload.data?.nroFactura || payload.data?.cae) ||
-    /factura|nota\s*de\s*cr[eé]dito|\bnc\b/i.test(`${title} ${body}`);
+  const esBroadcast =
+    String(payload.data?.tipo || '').toUpperCase() === 'BROADCAST' ||
+    Boolean(payload.data?.tab);
 
-  // Para Facturas y Notas de Crédito nunca abrir el PDF plano de Google Drive:
-  // abrir la PWA en Mis Documentos para generar el PDF con el diseño de marca del cliente.
-  const pdfUrl = esFacturaONc
-    ? '/?seccion=documentos'
-    : payload.data?.pdfUrl ||
-      payload.pdfUrl ||
-      payload.data?.url ||
-      payload.url ||
-      '/?seccion=documentos';
+  const esFacturaONc =
+    !esBroadcast &&
+    (Boolean(payload.data?.nroFactura || payload.data?.cae) ||
+      /factura|nota\s*de\s*cr[eé]dito|\bnc\b/i.test(`${title} ${body}`));
+
+  const mapaTabUrl = {
+    inicio: '/?seccion=inicio',
+    ventas: '/?seccion=ventas',
+    gastos: '/?seccion=gastos',
+    monotributo: '/?seccion=monotributo',
+    planes: '/?seccion=planes',
+    documentos: '/?seccion=documentos'
+  };
+
+  // Para Facturas y Notas de Crédito nunca abrir el PDF plano de Google Drive.
+  // Para Broadcasts respetar data.tab o data.url enviados desde Novedades y Banners.
+  const tabBroadcast = String(payload.data?.tab || '').trim().toLowerCase();
+  const targetUrl = esBroadcast
+    ? (mapaTabUrl[tabBroadcast] || payload.data?.url || payload.url || '/?seccion=inicio')
+    : esFacturaONc
+      ? '/?seccion=documentos'
+      : payload.data?.pdfUrl ||
+        payload.pdfUrl ||
+        payload.data?.url ||
+        payload.url ||
+        '/?seccion=documentos';
 
   const options = {
     body,
@@ -124,14 +141,18 @@ self.addEventListener('push', (event) => {
     silent: false,
     renotify: true,
     tag: payload.tag || payload.data?.tag || `gr-estudio-doc-${Date.now()}`,
-    actions: [
-      { action: 'open_pdf', title: 'Ver / Descargar PDF' },
-      { action: 'open_app', title: 'Abrir Mis Documentos' }
-    ],
+    actions: esBroadcast
+      ? [{ action: 'open_app', title: 'Abrir en GR Estudio' }]
+      : [
+          { action: 'open_pdf', title: 'Ver / Descargar PDF' },
+          { action: 'open_app', title: 'Abrir Mis Documentos' }
+        ],
     data: {
       ...(payload.data || {}),
-      url: pdfUrl,
-      pdfUrl
+      tipo: esBroadcast ? 'BROADCAST' : payload.data?.tipo || 'DOCUMENTO',
+      tab: tabBroadcast || payload.data?.tab || '',
+      url: targetUrl,
+      pdfUrl: targetUrl
     }
   };
 
@@ -143,26 +164,46 @@ self.addEventListener('notificationclick', (event) => {
 
   const notifData = event.notification?.data || {};
   const notifTexto = `${event.notification?.title || ''} ${event.notification?.body || ''}`;
+  const esBroadcast =
+    String(notifData.tipo || '').toUpperCase() === 'BROADCAST' ||
+    Boolean(notifData.tab);
+  const mapaTabUrl = {
+    inicio: '/?seccion=inicio',
+    ventas: '/?seccion=ventas',
+    gastos: '/?seccion=gastos',
+    monotributo: '/?seccion=monotributo',
+    planes: '/?seccion=planes',
+    documentos: '/?seccion=documentos'
+  };
+  const tabDest = String(notifData.tab || '').trim().toLowerCase();
   const esFacturaONc =
-    Boolean(notifData.nroFactura || notifData.cae) ||
-    /factura|nota\s*de\s*cr[eé]dito|\bnc\b/i.test(notifTexto);
-  const rawUrl =
-    event.action === 'open_app' || esFacturaONc
+    !esBroadcast &&
+    (Boolean(notifData.nroFactura || notifData.cae) ||
+      /factura|nota\s*de\s*cr[eé]dito|\bnc\b/i.test(notifTexto));
+  const rawUrl = esBroadcast
+    ? (mapaTabUrl[tabDest] || notifData.url || '/?seccion=inicio')
+    : event.action === 'open_app' || esFacturaONc
       ? '/?seccion=documentos'
       : notifData.pdfUrl || notifData.url || '/?seccion=documentos';
 
   event.waitUntil(
     (async () => {
       let targetFullUrl;
+      let seccionDest = tabDest || '';
       try {
         targetFullUrl = new URL(rawUrl, self.location.origin).href;
+        if (!seccionDest) {
+          const parsedTarget = new URL(targetFullUrl);
+          seccionDest = (parsedTarget.searchParams.get('seccion') || '').toLowerCase();
+        }
       } catch {
-        targetFullUrl = new URL('/?seccion=documentos', self.location.origin).href;
+        targetFullUrl = new URL('/?seccion=inicio', self.location.origin).href;
+        seccionDest = 'inicio';
       }
 
       const esMismoOrigen = targetFullUrl.startsWith(self.location.origin);
 
-      // Si es un enlace directo a PDF externo (ej. Google Drive / factura ARCA), abrirlo directamente
+      // Si es un enlace externo (ej. Google Drive / enlace de banner), abrirlo directamente
       if (!esMismoOrigen) {
         if (self.clients.openWindow) {
           return self.clients.openWindow(targetFullUrl);
@@ -170,7 +211,7 @@ self.addEventListener('notificationclick', (event) => {
         return undefined;
       }
 
-      // Si es una ruta interna (ej. /?seccion=documentos), enfocar o abrir la PWA
+      // Si es una ruta interna, enfocar la PWA abierta y navegar vía postMessage (+ fallback navigate)
       const windowClients = await self.clients.matchAll({
         type: 'window',
         includeUncontrolled: true
@@ -179,6 +220,16 @@ self.addEventListener('notificationclick', (event) => {
       for (const client of windowClients) {
         if (client.url.startsWith(self.location.origin) && 'focus' in client) {
           await client.focus();
+          try {
+            client.postMessage({
+              type: 'GR_PUSH_NAVIGATE',
+              url: targetFullUrl,
+              tab: seccionDest,
+              seccion: seccionDest
+            });
+          } catch {
+            // Ignorar si no soporta postMessage
+          }
           if ('navigate' in client) {
             try {
               await client.navigate(targetFullUrl);

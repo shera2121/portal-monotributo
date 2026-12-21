@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Bell,
+  BellRing,
   CheckCircle2,
   Crown,
   Database,
@@ -104,6 +106,14 @@ import {
   limpiarSnapshotPortal,
   limpiarTodosSnapshotsPortal
 } from './utils/portalSnapshotCache.js';
+import {
+  guardarEstadoPushLocal,
+  guardarPreferenciaPromosPush,
+  leerPreferenciaPromosPush,
+  obtenerEstadoPush,
+  suscribirDispositivoPush
+} from './utils/pushNotifications.js';
+import { resolverRutaSeccionApp } from './utils/pushNavigation.js';
 import {
   eliminarStorageSeguro,
   guardarJsonSeguro,
@@ -239,32 +249,27 @@ function ClientPortalApp() {
     const guardada = leerJsonSeguro(SESSION_KEY, null);
     return !tieneBiometriaActiva && tieneCredencialesValidas(guardada);
   });
-  const [tabActiva, setTabActiva] = useState(() => {
-    if (parametrosUrl.sharedParam === '1' || parametrosUrl.seccionParam === 'cargar') {
-      return 'gastos';
-    }
-    if (parametrosUrl.seccionParam === 'pendientes' || parametrosUrl.seccionParam === 'clientes') {
-      return 'ventas';
-    }
-    if (parametrosUrl.seccionParam === 'documentos') return 'monotributo';
-    return 'inicio';
-  });
-  const [ventasSubTabExterna, setVentasSubTabExterna] = useState(() =>
-    parametrosUrl.seccionParam === 'pendientes'
-      ? 'pendientes'
-      : parametrosUrl.seccionParam === 'clientes'
-        ? 'clientes'
-        : ''
+  const rutaInicialUrl = useMemo(
+    () =>
+      resolverRutaSeccionApp(
+        parametrosUrl.sharedParam === '1' ? 'cargar' : parametrosUrl.seccionParam
+      ),
+    [parametrosUrl.sharedParam, parametrosUrl.seccionParam]
+  );
+  const [tabActiva, setTabActiva] = useState(() => rutaInicialUrl.tab);
+  const [ventasSubTabExterna, setVentasSubTabExterna] = useState(
+    () => rutaInicialUrl.ventasSubTab
   );
   const [ventasSubTabNonce, setVentasSubTabNonce] = useState(0);
-  const [gastosSubTabExterna, setGastosSubTabExterna] = useState(() =>
-    parametrosUrl.sharedParam === '1' || parametrosUrl.seccionParam === 'cargar' ? 'cargar' : ''
+  const [gastosSubTabExterna, setGastosSubTabExterna] = useState(
+    () => rutaInicialUrl.gastosSubTab
   );
   const [gastosSubTabNonce, setGastosSubTabNonce] = useState(0);
-  const [monotributoSubTabExterna, setMonotributoSubTabExterna] = useState(() =>
-    parametrosUrl.seccionParam === 'documentos' ? 'cuota' : ''
+  const [monotributoSubTabExterna, setMonotributoSubTabExterna] = useState(
+    () => rutaInicialUrl.monotributoSubTab
   );
   const [monotributoSubTabNonce, setMonotributoSubTabNonce] = useState(0);
+  const planesUrlConsumidoRef = useRef(false);
   const [unidades, setUnidades] = useState([]);
   const [unidadActivaId, setUnidadActivaId] = useState('');
   const [movimientosCuaderno, setMovimientosCuaderno] = useState([]);
@@ -302,18 +307,31 @@ function ClientPortalApp() {
   // Política de Privacidad y Términos (Ley 25.326) y Modal Legal / Perfil
   const [modalPrivacidad, setModalPrivacidad] = useState(false);
   const [modalLegalPerfil, setModalLegalPerfil] = useState(false);
+  const [modalAvisosPush, setModalAvisosPush] = useState(false);
+  const [estadoPushApp, setEstadoPushApp] = useState(() => obtenerEstadoPush(sesion?.cuit || ''));
+  const [aceptaPromosPush, setAceptaPromosPush] = useState(() =>
+    leerPreferenciaPromosPush(sesion?.cuit || '')
+  );
+  const [activandoPushApp, setActivandoPushApp] = useState(false);
+  const [guardandoPrefPromos, setGuardandoPrefPromos] = useState(false);
 
   useEffect(() => {
-    if (!modalLegalPerfil && !modalEstudio) return undefined;
+    setEstadoPushApp(obtenerEstadoPush(sesion?.cuit || ''));
+    setAceptaPromosPush(leerPreferenciaPromosPush(sesion?.cuit || ''));
+  }, [sesion?.cuit]);
+
+  useEffect(() => {
+    if (!modalLegalPerfil && !modalEstudio && !modalAvisosPush) return undefined;
     const onKeyDown = (e) => {
       if (e.key === 'Escape') {
         if (modalLegalPerfil) setModalLegalPerfil(false);
         if (modalEstudio) setModalEstudio(false);
+        if (modalAvisosPush) setModalAvisosPush(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [modalLegalPerfil, modalEstudio]);
+  }, [modalLegalPerfil, modalEstudio, modalAvisosPush]);
   const [upgradeModal, setUpgradeModal] = useState({
     abierto: false,
     motivo: '',
@@ -325,6 +343,112 @@ function ClientPortalApp() {
       motivo,
       recursoBloqueado
     });
+  };
+
+  // Navegación desde notificaciones Push (cuando la PWA ya está abierta en Android)
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !navigator.serviceWorker?.addEventListener) {
+      return undefined;
+    }
+    const handleSwMessage = (event) => {
+      const msg = event?.data;
+      if (!msg || msg.type !== 'GR_PUSH_NAVIGATE') return;
+      const ruta = resolverRutaSeccionApp(msg.seccion || msg.tab || 'inicio');
+      if (ruta.abrirPlanes) {
+        abrirUpgradePlan({
+          motivo: 'Conocé los planes y beneficios disponibles para tu cuenta.',
+          recursoBloqueado: ''
+        });
+        return;
+      }
+      setTabActiva(ruta.tab);
+      if (ruta.ventasSubTab) {
+        setVentasSubTabExterna(ruta.ventasSubTab);
+        setVentasSubTabNonce((n) => n + 1);
+      }
+      if (ruta.gastosSubTab) {
+        setGastosSubTabExterna(ruta.gastosSubTab);
+        setGastosSubTabNonce((n) => n + 1);
+      }
+      if (ruta.monotributoSubTab) {
+        setMonotributoSubTabExterna(ruta.monotributoSubTab);
+        setMonotributoSubTabNonce((n) => n + 1);
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    };
+    navigator.serviceWorker.addEventListener('message', handleSwMessage);
+    return () => navigator.serviceWorker.removeEventListener('message', handleSwMessage);
+  }, []);
+
+  // Apertura inicial directa si se abrió la PWA desde una notificación apuntando a ?seccion=planes
+  useEffect(() => {
+    if (!rutaInicialUrl.abrirPlanes || planesUrlConsumidoRef.current) return;
+    if (!portalData?.cliente) return;
+    planesUrlConsumidoRef.current = true;
+    abrirUpgradePlan({
+      motivo: 'Conocé los planes y beneficios disponibles para tu cuenta.',
+      recursoBloqueado: ''
+    });
+  }, [rutaInicialUrl.abrirPlanes, portalData?.cliente]);
+
+  const handleActivarAvisosPushApp = async () => {
+    const cuitObj = sesion?.cuit || portalData?.cliente?.CUIT || '';
+    if (!cuitObj) return;
+    setActivandoPushApp(true);
+    try {
+      const subData = await suscribirDispositivoPush({
+        cuit: cuitObj,
+        aceptaPromos: aceptaPromosPush
+      });
+      await savePushSubscription({
+        cuit: cuitObj,
+        pin: sesion?.pin || '',
+        payload: subData
+      });
+      guardarEstadoPushLocal({ cuit: cuitObj, endpoint: subData.endpoint });
+      setEstadoPushApp(obtenerEstadoPush(cuitObj));
+      mostrarToast('¡Avisos activados en este celular!');
+    } catch (err) {
+      setEstadoPushApp(obtenerEstadoPush(cuitObj));
+      mostrarToast(
+        err?.message || 'No se pudieron activar los avisos en este dispositivo.',
+        'error'
+      );
+    } finally {
+      setActivandoPushApp(false);
+    }
+  };
+
+  const handleTogglePromosPush = async () => {
+    const cuitObj = sesion?.cuit || portalData?.cliente?.CUIT || '';
+    if (!cuitObj || guardandoPrefPromos) return;
+    const siguiente = !aceptaPromosPush;
+    setAceptaPromosPush(siguiente);
+    guardarPreferenciaPromosPush(cuitObj, siguiente);
+    setGuardandoPrefPromos(true);
+    try {
+      if (estadoPushApp.suscriptoEnEsteCelular || estadoPushApp.endpointGuardado) {
+        await savePushSubscription({
+          cuit: cuitObj,
+          pin: sesion?.pin || '',
+          payload: {
+            cuit: cuitObj,
+            endpoint: estadoPushApp.endpointGuardado || '',
+            soloPreferencia: true,
+            aceptaPromos: siguiente
+          }
+        });
+      }
+      mostrarToast(
+        siguiente
+          ? 'Vas a recibir promociones y novedades del estudio.'
+          : 'Promociones desactivadas. Seguís recibiendo VEP y facturas.'
+      );
+    } catch {
+      mostrarToast('Preferencia guardada en este celular.');
+    } finally {
+      setGuardandoPrefPromos(false);
+    }
   };
   const [privacidadAceptada, setPrivacidadAceptada] = useState(() => {
     const saved = leerJsonSeguro(PRIVACY_CONSENT_STORAGE_KEY, null);
@@ -2566,6 +2690,27 @@ function ClientPortalApp() {
               <div className="flex flex-wrap items-center gap-3">
                 <button
                   type="button"
+                  onClick={() => setModalAvisosPush(true)}
+                  className={`inline-flex items-center gap-1.5 font-bold hover:underline transition ${
+                    estadoPushApp.suscriptoEnEsteCelular
+                      ? 'text-emerald-700 hover:text-emerald-900'
+                      : 'text-ladrillo hover:text-ladrillo-dark'
+                  }`}
+                >
+                  {estadoPushApp.suscriptoEnEsteCelular ? (
+                    <Bell className="w-3.5 h-3.5" />
+                  ) : (
+                    <BellRing className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {estadoPushApp.suscriptoEnEsteCelular
+                      ? 'Avisos activados'
+                      : 'Activar avisos en este celular'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
                   onClick={() => setModalLegalPerfil(true)}
                   className="inline-flex items-center gap-1.5 font-bold text-petroleo hover:text-ladrillo hover:underline transition"
                 >
@@ -2684,6 +2829,126 @@ function ClientPortalApp() {
             }}
           />
           )}
+        </div>
+      )}
+
+      {/* MODAL AVISOS Y PREFERENCIAS PUSH EN ESTE CELULAR */}
+      {modalAvisosPush && clienteActual && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/65 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => setModalAvisosPush(false)}
+        >
+          <div
+            className="bg-white w-full max-w-md lg:max-w-2xl rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden max-h-[90vh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="bg-petroleo text-white px-5 py-4 flex items-center justify-between border-b-4 border-ladrillo">
+              <div className="flex items-center gap-2.5">
+                <BellRing className="w-5 h-5 text-hueso" />
+                <div>
+                  <h4 className="font-extrabold text-sm sm:text-base">
+                    Avisos en este celular
+                  </h4>
+                  <p className="text-[11px] text-petroleo-100">
+                    Notificaciones de VEP, facturas, novedades y promociones
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalAvisosPush(false)}
+                className="p-1.5 rounded-xl hover:bg-white/15"
+                aria-label="Cerrar ajustes de avisos"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 text-xs">
+              <div
+                className={`p-4 rounded-2xl border space-y-2.5 ${
+                  estadoPushApp.suscriptoEnEsteCelular
+                    ? 'bg-emerald-50 border-emerald-200'
+                    : 'bg-orange-50/70 border-ladrillo/30'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-black text-slate-900 text-sm flex items-center gap-2">
+                    {estadoPushApp.suscriptoEnEsteCelular ? (
+                      <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                    ) : (
+                      <BellRing className="w-4 h-4 text-ladrillo shrink-0" />
+                    )}
+                    {estadoPushApp.suscriptoEnEsteCelular
+                      ? 'Avisos activados'
+                      : 'Activar avisos en este celular'}
+                  </span>
+                </div>
+                <p className="text-slate-600 leading-snug">
+                  {estadoPushApp.suscriptoEnEsteCelular
+                    ? 'Este dispositivo ya recibe notificaciones del estudio aunque la app esté cerrada.'
+                    : estadoPushApp.permiso === 'denied'
+                      ? 'Tenés las notificaciones bloqueadas en el navegador. Habilitalas desde Configuración del sitio.'
+                      : 'Enterate al instante cuando el estudio suba tus VEPs, facturas o avisos importantes.'}
+                </p>
+                {estadoPushApp.soportado &&
+                  !estadoPushApp.suscriptoEnEsteCelular &&
+                  estadoPushApp.permiso !== 'denied' && (
+                    <button
+                      type="button"
+                      disabled={activandoPushApp}
+                      onClick={handleActivarAvisosPushApp}
+                      className="w-full py-3 rounded-xl bg-ladrillo hover:bg-ladrillo-dark disabled:opacity-60 text-white font-extrabold text-xs shadow-sm"
+                    >
+                      {activandoPushApp
+                        ? 'Activando avisos...'
+                        : 'Activar avisos en este celular'}
+                    </button>
+                  )}
+                {!estadoPushApp.soportado && (
+                  <p className="text-[11px] font-bold text-slate-500">
+                    Para recibir avisos nativos, abrí la app instalada desde Chrome (Android) o Pantalla de Inicio (iOS).
+                  </p>
+                )}
+              </div>
+
+              <div className="p-4 rounded-2xl border border-slate-200 bg-slate-50 flex items-center justify-between gap-3">
+                <div className="space-y-0.5">
+                  <p className="font-extrabold text-slate-900">
+                    Recibir promociones y novedades del estudio
+                  </p>
+                  <p className="text-[11px] text-slate-500 leading-snug">
+                    Separado de tus avisos de VEP y Facturas, que siguen llegando siempre.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={aceptaPromosPush}
+                  aria-label="Recibir promociones y novedades del estudio"
+                  disabled={guardandoPrefPromos}
+                  onClick={handleTogglePromosPush}
+                  className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition ${
+                    aceptaPromosPush ? 'bg-petroleo' : 'bg-slate-300'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                      aceptaPromosPush ? 'translate-x-6' : 'translate-x-1'
+                    }`}
+                  />
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setModalAvisosPush(false)}
+                className="w-full py-3 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-extrabold text-xs"
+              >
+                Listo
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

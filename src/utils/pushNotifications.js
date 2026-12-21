@@ -9,7 +9,13 @@
 
 import { VAPID_PUBLIC_KEY } from '../config.js';
 import { cleanCUIT } from './fiscalCalculations.js';
+import {
+  guardarPreferenciaPromosPush,
+  leerPreferenciaPromosPush
+} from './pushNavigation.js';
 import { guardarJsonSeguro, leerJsonSeguro } from './storage.js';
+
+export { guardarPreferenciaPromosPush, leerPreferenciaPromosPush };
 
 const PUSH_SUB_STORAGE_KEY = 'gr_push_subscription_v1';
 
@@ -64,7 +70,7 @@ export function guardarEstadoPushLocal({ cuit, endpoint }) {
  * Solicita permiso al usuario, obtiene el Service Worker activo y crea/recupera
  * la suscripción Web Push con la clave pública VAPID del estudio.
  */
-export async function suscribirDispositivoPush({ cuit }) {
+export async function suscribirDispositivoPush({ cuit, aceptaPromos = undefined }) {
   if (!soportaNotificacionesPush()) {
     throw new Error(
       'Este navegador no soporta notificaciones Push. Abrí la app desde Chrome en Android (instalada como PWA) o en iOS desde Pantalla de Inicio.'
@@ -135,6 +141,11 @@ export async function suscribirDispositivoPush({ cuit }) {
     throw new Error('No se pudieron obtener las claves de suscripción Push del dispositivo.');
   }
 
+  const aceptaPromosFinal =
+    typeof aceptaPromos === 'boolean'
+      ? aceptaPromos
+      : leerPreferenciaPromosPush(cuit);
+
   const resultado = {
     cuit: cleanCUIT(cuit),
     endpoint,
@@ -144,6 +155,7 @@ export async function suscribirDispositivoPush({ cuit }) {
     },
     p256dh,
     auth,
+    aceptaPromos: aceptaPromosFinal,
     dispositivo: navigator.userAgent || 'PWA'
   };
 
