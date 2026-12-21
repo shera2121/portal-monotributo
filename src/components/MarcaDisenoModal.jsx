@@ -13,11 +13,17 @@ import {
   COLORES_MARCA_CLIENTE,
   CONDICIONES_IVA_OPCIONES,
   ESTILOS_PLANTILLA,
+  hexARgb,
   normalizarEstiloPlantilla,
   obtenerTextoContrasteHex,
   redimensionarLogoCliente
 } from '../utils/marcaDiseno.js';
 import LoadingOverlay from './LoadingOverlay.jsx';
+
+function hexToRgba(hex, alpha = 0.08) {
+  const [r, g, b] = hexARgb(hex);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
 
 function MiniPreviewComprobante({ diseno, cliente, modoVista = 'factura' }) {
   const color = /^#[0-9a-fA-F]{6}$/.test(String(diseno.colorPrincipal || ''))
@@ -25,181 +31,355 @@ function MiniPreviewComprobante({ diseno, cliente, modoVista = 'factura' }) {
     : '#0F4C5C';
   const textoSobreMarca = obtenerTextoContrasteHex(color);
   const textoMarcaSobreBlanco = textoSobreMarca === '#111827' ? '#111827' : color;
+  const tintaSuave = hexToRgba(color, 0.09);
+  const bordeSuave = hexToRgba(color, 0.28);
   const estilo = normalizarEstiloPlantilla(diseno.estilo);
   const esPresupuesto = modoVista === 'presupuesto';
   const nombre =
     diseno.nombreComercial || cliente?.NombreFantasia || cliente?.Cliente || 'Tu Marca';
+  const labelEstilo =
+    estilo === 'moderno' ? 'Moderno' : estilo === 'minimalista' ? 'Minimalista' : 'Clásico';
 
-  return (
-    <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden shadow-inner">
-      {/* Decoración superior */}
-      <div className="relative bg-white overflow-hidden">
-        {estilo === 'moderno' && (
-          <div
-            className="h-6 px-3.5 flex items-center justify-center text-[8px] font-black tracking-widest"
-            style={{ backgroundColor: color, color: textoSobreMarca }}
-          >
-            {esPresupuesto ? 'PRESUPUESTO COMERCIAL' : 'ORIGINAL'}
-          </div>
-        )}
-        {estilo === 'clasico' && (
-          <div className="px-3.5 pt-2 flex items-center justify-center">
-            <div className="w-full">
-              <div className="h-1 w-full rounded" style={{ backgroundColor: color }} />
-              {!esPresupuesto && (
-                <p className="text-[7px] font-extrabold text-slate-500 text-center tracking-widest mt-1">
-                  ORIGINAL
-                </p>
+  if (estilo === 'moderno') {
+    return (
+      <div
+        data-testid="preview-comprobante"
+        data-estilo="moderno"
+        className="rounded-2xl border border-slate-200 bg-white overflow-hidden shadow-sm"
+      >
+        {/* Banda superior sólida a todo lo ancho */}
+        <div
+          className="px-3.5 pt-2 pb-3 space-y-2"
+          style={{ backgroundColor: color, color: textoSobreMarca }}
+        >
+          <p className="text-[7px] font-black tracking-[0.2em] text-center opacity-90">
+            {esPresupuesto ? 'PRESUPUESTO COMERCIAL' : 'ORIGINAL'} · {labelEstilo.toUpperCase()}
+          </p>
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0 flex-1 space-y-0.5">
+              {diseno.logoDataUrl ? (
+                <div className="inline-flex bg-white/95 rounded-md p-0.5">
+                  <img
+                    src={diseno.logoDataUrl}
+                    alt="Vista previa logotipo"
+                    className="h-6 max-w-[92px] object-contain"
+                  />
+                </div>
+              ) : (
+                <div
+                  className="inline-flex items-center px-2 py-0.5 rounded text-[7px] font-black border border-white/35"
+                  style={{ backgroundColor: 'rgba(255,255,255,0.16)', color: textoSobreMarca }}
+                >
+                  SIN LOGO
+                </div>
               )}
-            </div>
-          </div>
-        )}
-        {estilo === 'minimalista' && (
-          <div className="px-4 pt-2.5">
-            <div className="h-0.5 w-full" style={{ backgroundColor: color }} />
-            {!esPresupuesto && (
-              <p className="text-[7px] font-extrabold text-slate-500 text-center tracking-widest mt-1">
-                ORIGINAL
+              <p className="text-xs font-black truncate">{nombre}</p>
+              <p className="text-[8.5px] opacity-85 truncate">
+                {diseno.condicionIva || 'Responsable Monotributo'}
               </p>
-            )}
-          </div>
-        )}
-
-        {/* Contenido encabezado miniatura */}
-        <div className="p-3.5 flex items-start justify-between gap-2 relative z-10">
-          <div className="min-w-0 flex-1 space-y-1">
-            {diseno.logoDataUrl ? (
-              <img
-                src={diseno.logoDataUrl}
-                alt="Vista previa logotipo"
-                className="h-8 max-w-[110px] object-contain"
-              />
-            ) : (
-              <div
-                className="inline-flex items-center px-2 py-0.5 rounded-md text-[8px] font-black"
-                style={{ backgroundColor: color, color: textoSobreMarca }}
-              >
-                SIN LOGO
-              </div>
-            )}
-            <p className="text-xs font-black truncate" style={{ color: textoMarcaSobreBlanco }}>
-              {nombre}
-            </p>
-            <p className="text-[9px] text-slate-500 truncate">
-              {diseno.condicionIva || 'Responsable Monotributo'}
-            </p>
-            {(diseno.whatsapp || diseno.instagramWeb) && (
-              <p className="text-[8px] text-slate-400 truncate">
-                {[diseno.whatsapp, diseno.instagramWeb].filter(Boolean).join(' · ')}
-              </p>
-            )}
-          </div>
-
-          {/* Letra central: C/COD. 011 solo en Factura, X/NO FISCAL en Presupuesto */}
-          {esPresupuesto ? (
-            <div
-              className="w-8 h-9 rounded-md flex flex-col items-center justify-center shrink-0 font-black border"
-              style={{
-                borderColor: `${color}66`,
-                color: textoMarcaSobreBlanco,
-                backgroundColor: `${color}12`
-              }}
-            >
-              <span className="text-xs leading-none">X</span>
-              <span className="text-[5.5px] leading-none mt-0.5">NO FISCAL</span>
             </div>
-          ) : (
-            <div
-              className="w-8 h-9 rounded-md flex flex-col items-center justify-center shrink-0 font-black"
-              style={
-                estilo === 'moderno'
-                  ? { backgroundColor: color, color: textoSobreMarca }
-                  : { border: `1.5px solid #111827`, color: '#111827', backgroundColor: '#FFFFFF' }
-              }
-            >
-              <span className="text-sm leading-none">C</span>
-              <span className="text-[5.5px] leading-none mt-0.5">COD. 011</span>
-            </div>
-          )}
 
-          {/* Bloque derecho tipo/número */}
-          <div className="flex-1 flex justify-end">
-            <div
-              className="rounded-lg px-2.5 py-1.5 text-right max-w-[116px]"
-              style={
-                estilo === 'moderno'
-                  ? { backgroundColor: color, color: textoSobreMarca }
-                  : estilo === 'clasico'
-                    ? { border: `1.5px solid ${color}`, color: textoMarcaSobreBlanco }
-                    : { color: textoMarcaSobreBlanco }
-              }
-            >
-              <p className="text-[9px] font-black leading-tight">
+            {/* Insignia blanca limpia sobre banda sólida */}
+            <div className="w-8 h-9 rounded-lg bg-white text-slate-900 shadow-sm flex flex-col items-center justify-center shrink-0 font-black">
+              <span className="text-sm leading-none" style={{ color: textoMarcaSobreBlanco }}>
+                {esPresupuesto ? 'X' : 'C'}
+              </span>
+              <span className="text-[5.2px] leading-none mt-0.5 text-slate-600">
+                {esPresupuesto ? 'NO FISCAL' : 'COD. 011'}
+              </span>
+            </div>
+
+            <div className="flex-1 text-right min-w-0">
+              <p className="text-[9.5px] font-black leading-tight">
                 {esPresupuesto ? 'PRESUPUESTO' : 'FACTURA C'}
               </p>
-              <p className="text-[8px] font-mono opacity-85">
+              <p className="text-[8px] font-mono opacity-90">
                 {esPresupuesto ? 'P-0001-00000001' : '00003-00000001'}
               </p>
             </div>
           </div>
         </div>
 
-        {/* Leyenda obligatoria de Presupuesto */}
-        {esPresupuesto && (
-          <div className="px-3.5 pb-2">
-            <div className="rounded-md bg-amber-50 border border-amber-300 px-2 py-1 text-center text-[8px] font-extrabold text-amber-900">
+        <div className="p-3.5 space-y-2.5">
+          {esPresupuesto && (
+            <div className="rounded-lg bg-amber-50 border border-amber-300 px-2 py-1 text-center text-[8px] font-extrabold text-amber-900">
               Documento no válido como factura
             </div>
-          </div>
-        )}
+          )}
 
-        {/* Mini barra de tabla */}
-        <div className="px-3.5 pb-2.5 space-y-1.5">
+          {/* Tarjeta suave teñida con el color de marca para receptor */}
           <div
-            className="h-4 rounded px-2 flex items-center justify-between text-[7px] font-bold"
-            style={{
-              backgroundColor: estilo === 'minimalista' ? '#1F2937' : color,
-              color: estilo === 'minimalista' ? '#FFFFFF' : textoSobreMarca
-            }}
+            className="rounded-xl px-2.5 py-2 border"
+            style={{ backgroundColor: tintaSuave, borderColor: bordeSuave }}
           >
-            <span>DESCRIPCIÓN</span>
-            <span>SUBTOTAL</span>
+            <p className="text-[7px] font-black uppercase" style={{ color: textoMarcaSobreBlanco }}>
+              {esPresupuesto ? 'Cliente' : 'Receptor'}
+            </p>
+            <p className="text-[9px] font-bold text-slate-800">Consumidor Final</p>
           </div>
-          <div className="h-2 bg-slate-100 rounded w-full" />
-          <div className="h-2 bg-slate-100 rounded w-3/4" />
+
+          {/* Tabla moderna con cabecera rellena */}
+          <div className="space-y-1">
+            <div
+              className="h-4.5 py-1 rounded-md px-2 flex items-center justify-between text-[7px] font-extrabold"
+              style={{ backgroundColor: color, color: textoSobreMarca }}
+            >
+              <span>DESCRIPCIÓN</span>
+              <span>SUBTOTAL</span>
+            </div>
+            <div className="h-2.5 rounded px-2" style={{ backgroundColor: tintaSuave }} />
+            <div className="h-2 bg-slate-100 rounded w-3/4" />
+          </div>
+
+          {/* Total destacado con relleno sólido de marca */}
+          <div className="flex justify-end">
+            <div
+              className="rounded-xl px-3 py-1.5 min-w-[116px] flex items-center justify-between gap-2 font-black"
+              style={{ backgroundColor: color, color: textoSobreMarca }}
+            >
+              <span className="text-[7px] opacity-90">TOTAL</span>
+              <span className="text-[11px] tabular-nums">$ 30.000</span>
+            </div>
+          </div>
+
+          {!esPresupuesto && (
+            <div className="px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
+              <div className="w-6 h-6 rounded bg-white border border-slate-300 flex items-center justify-center text-[5.5px] font-black text-slate-600 shrink-0">
+                QR
+              </div>
+              <div className="flex-1 min-w-0 text-[6.8px] text-slate-600 leading-tight">
+                <p className="font-extrabold text-slate-800">ARCA · QR RG 4892</p>
+                <p className="font-mono">CAE: 76012345678901</p>
+              </div>
+            </div>
+          )}
+
+          {diseno.pieComercial && (
+            <p className="text-center text-[8px] italic text-slate-500 truncate">
+              {diseno.pieComercial}
+            </p>
+          )}
         </div>
+        <div className="h-2 w-full" style={{ backgroundColor: color }} />
+      </div>
+    );
+  }
 
-        {/* Pie legal simulado para Factura vs pie comercial para Presupuesto */}
-        {!esPresupuesto ? (
-          <div className="mx-3.5 mb-2.5 px-2.5 py-2 rounded-lg bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
-            <div className="w-7 h-7 rounded bg-white border border-slate-300 flex items-center justify-center text-[6px] font-black text-slate-600 shrink-0">
-              QR
+  if (estilo === 'minimalista') {
+    return (
+      <div
+        data-testid="preview-comprobante"
+        data-estilo="minimalista"
+        className="rounded-2xl border border-slate-200 bg-white overflow-hidden shadow-sm"
+      >
+        <div className="h-1 w-full" style={{ backgroundColor: color }} />
+        <div className="p-4 space-y-3">
+          {/* Encabezado aireado con acento vertical izquierdo, sin cajas */}
+          <div className="flex items-start justify-between gap-2 pl-2.5 border-l-2" style={{ borderColor: color }}>
+            <div className="min-w-0 flex-1 space-y-0.5">
+              {diseno.logoDataUrl ? (
+                <img
+                  src={diseno.logoDataUrl}
+                  alt="Vista previa logotipo"
+                  className="h-7 max-w-[100px] object-contain"
+                />
+              ) : (
+                <p className="text-[7px] font-extrabold uppercase tracking-widest text-slate-400">
+                  {labelEstilo}
+                </p>
+              )}
+              <p className="text-xs font-black text-slate-900 truncate">{nombre}</p>
+              <p className="text-[8.5px] text-slate-500 truncate">
+                {diseno.condicionIva || 'Responsable Monotributo'}
+              </p>
             </div>
-            <div className="flex-1 min-w-0 text-[7px] text-slate-600 leading-tight">
-              <p className="font-extrabold text-slate-800">ARCA · QR RG 4892</p>
-              <p className="font-mono">CAE: 76012345678901 · Vto: 10 días</p>
+            <div className="text-right shrink-0 space-y-0.5">
+              <p className="text-[7px] font-bold tracking-[0.18em] text-slate-400">
+                {esPresupuesto ? 'NO FISCAL · X' : 'ORIGINAL · C · COD. 011'}
+              </p>
+              <p className="text-[10px] font-black text-slate-900 leading-tight">
+                {esPresupuesto ? 'PRESUPUESTO' : 'FACTURA C'}
+              </p>
+              <p className="text-[8.5px] font-mono font-bold" style={{ color: textoMarcaSobreBlanco }}>
+                {esPresupuesto ? 'P-0001-00000001' : '00003-00000001'}
+              </p>
             </div>
           </div>
-        ) : null}
 
-        {diseno.pieComercial && (
-          <p className="px-3.5 pb-2 text-center text-[8px] italic text-slate-500 truncate">
-            {diseno.pieComercial}
+          {esPresupuesto && (
+            <p className="text-center text-[8px] font-bold text-amber-800 border-y border-amber-200 py-1">
+              Documento no válido como factura
+            </p>
+          )}
+
+          {/* Receptor abierto sin caja */}
+          <div className="pl-2 border-l border-slate-300 space-y-0.5">
+            <p className="text-[6.8px] font-bold uppercase tracking-wider text-slate-400">
+              {esPresupuesto ? 'Para' : 'Receptor'}
+            </p>
+            <p className="text-[9px] font-semibold text-slate-800">Consumidor Final</p>
+          </div>
+
+          {/* Tabla sin caja ni barra oscura, solo línea inferior fina */}
+          <div className="space-y-1.5">
+            <div
+              className="pb-1 flex items-center justify-between text-[7px] font-extrabold tracking-wider border-b"
+              style={{ borderColor: color, color: textoMarcaSobreBlanco }}
+            >
+              <span>DESCRIPCIÓN</span>
+              <span>SUBTOTAL</span>
+            </div>
+            <div className="h-2 bg-slate-100/90 rounded w-full" />
+            <div className="border-b border-slate-100" />
+            <div className="h-2 bg-slate-100/90 rounded w-2/3" />
+          </div>
+
+          {/* Total limpio alineado a la derecha, sin relleno */}
+          <div className="flex justify-end pt-1">
+            <div className="border-t-2 pt-1 text-right min-w-[100px]" style={{ borderColor: color }}>
+              <p className="text-[6.5px] font-bold uppercase tracking-widest text-slate-400">
+                Total
+              </p>
+              <p
+                className="text-xs font-black tabular-nums leading-tight"
+                style={{ color: textoMarcaSobreBlanco }}
+              >
+                $ 30.000
+              </p>
+            </div>
+          </div>
+
+          {!esPresupuesto && (
+            <div className="pt-2 border-t border-slate-200 flex items-center justify-between gap-2">
+              <div className="w-6 h-6 rounded border border-slate-200 flex items-center justify-center text-[5.5px] font-bold text-slate-500 shrink-0">
+                QR
+              </div>
+              <div className="flex-1 min-w-0 text-[6.8px] text-slate-500 leading-tight">
+                <p className="font-bold text-slate-700">ARCA · QR RG 4892</p>
+                <p className="font-mono">CAE: 76012345678901</p>
+              </div>
+            </div>
+          )}
+
+          {diseno.pieComercial && (
+            <p className="text-center text-[8px] italic text-slate-400 truncate">
+              {diseno.pieComercial}
+            </p>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // Estilo CLÁSICO: blanco sobrio, recuadros y bordes finos formales en gris/negro
+  return (
+    <div
+      data-testid="preview-comprobante"
+      data-estilo="clasico"
+      className="rounded-2xl border border-slate-300 bg-white overflow-hidden shadow-sm"
+    >
+      <div className="h-1 w-full" style={{ backgroundColor: color }} />
+      <div className="p-3 space-y-2">
+        {!esPresupuesto && (
+          <p className="text-[7px] font-extrabold text-slate-600 text-center tracking-[0.2em]">
+            ORIGINAL · {labelEstilo.toUpperCase()}
           </p>
         )}
 
-        {/* Decoración inferior */}
-        {estilo === 'moderno' && <div className="h-2 w-full" style={{ backgroundColor: color }} />}
-        {estilo === 'clasico' && (
-          <div className="px-3.5 pb-2">
-            <div className="h-0.5 w-full" style={{ backgroundColor: color }} />
+        {/* Cabecera formal con recuadros finos */}
+        <div className="border border-slate-400 rounded-md grid grid-cols-[1fr_auto_1fr] items-stretch overflow-hidden">
+          <div className="p-2 min-w-0 space-y-0.5">
+            {diseno.logoDataUrl ? (
+              <img
+                src={diseno.logoDataUrl}
+                alt="Vista previa logotipo"
+                className="h-6 max-w-[90px] object-contain"
+              />
+            ) : (
+              <div className="inline-flex items-center px-1.5 py-0.5 border border-slate-400 rounded text-[7px] font-bold text-slate-600">
+                SIN LOGO
+              </div>
+            )}
+            <p className="text-[10px] font-black text-slate-900 truncate">{nombre}</p>
+            <p className="text-[8px] text-slate-600 truncate">
+              {diseno.condicionIva || 'Responsable Monotributo'}
+            </p>
+          </div>
+
+          <div className="w-9 border-x border-slate-400 bg-white flex flex-col items-center justify-center shrink-0 font-black">
+            <span className="text-sm leading-none text-slate-900">
+              {esPresupuesto ? 'X' : 'C'}
+            </span>
+            <span className="text-[5.2px] leading-none mt-0.5 text-slate-700">
+              {esPresupuesto ? 'NO FISCAL' : 'COD. 011'}
+            </span>
+          </div>
+
+          <div className="p-2 text-right min-w-0 bg-slate-50/60">
+            <p className="text-[9px] font-black leading-tight" style={{ color: textoMarcaSobreBlanco }}>
+              {esPresupuesto ? 'PRESUPUESTO' : 'FACTURA C'}
+            </p>
+            <p className="text-[7.5px] font-mono text-slate-800">
+              {esPresupuesto ? 'P-0001-00000001' : '00003-00000001'}
+            </p>
+          </div>
+        </div>
+
+        {esPresupuesto && (
+          <div className="rounded bg-amber-50 border border-amber-300 px-2 py-1 text-center text-[8px] font-extrabold text-amber-900">
+            Documento no válido como factura
           </div>
         )}
-        {estilo === 'minimalista' && (
-          <div className="px-4 pb-2 flex items-center gap-1">
-            <div className="h-1 w-10 rounded" style={{ backgroundColor: color }} />
-            <div className="h-1 w-3 rounded opacity-40" style={{ backgroundColor: color }} />
+
+        {/* Receptor con recuadro blanco y borde gris formal */}
+        <div className="border border-slate-300 rounded-md px-2.5 py-1.5 bg-white">
+          <p className="text-[6.8px] font-extrabold uppercase text-slate-500">
+            {esPresupuesto ? 'Datos del cliente' : 'Datos del receptor'}
+          </p>
+          <p className="text-[8.5px] font-bold text-slate-900">Consumidor Final</p>
+        </div>
+
+        {/* Tabla clásica con encabezado gris formal y bordes finos */}
+        <div className="border border-slate-300 rounded-md overflow-hidden">
+          <div className="bg-slate-100 border-b border-slate-300 px-2 py-1 flex items-center justify-between text-[7px] font-black text-slate-800">
+            <span>DESCRIPCIÓN</span>
+            <span>SUBTOTAL</span>
           </div>
+          <div className="p-2 space-y-1.5 bg-white">
+            <div className="h-2 bg-slate-100 rounded w-full" />
+            <div className="h-2 bg-slate-100 rounded w-3/4" />
+          </div>
+        </div>
+
+        {/* Total formal blanco con borde oscuro y cifra en color de marca */}
+        <div className="flex justify-end">
+          <div className="border border-slate-500 bg-slate-50 rounded-md px-2.5 py-1.5 min-w-[116px] flex items-center justify-between gap-2">
+            <span className="text-[7px] font-extrabold text-slate-700">TOTAL</span>
+            <span
+              className="text-[11px] font-black tabular-nums"
+              style={{ color: textoMarcaSobreBlanco }}
+            >
+              $ 30.000
+            </span>
+          </div>
+        </div>
+
+        {!esPresupuesto && (
+          <div className="px-2.5 py-1.5 rounded-md bg-white border border-slate-300 flex items-center justify-between gap-2">
+            <div className="w-6 h-6 rounded bg-slate-50 border border-slate-400 flex items-center justify-center text-[5.5px] font-black text-slate-700 shrink-0">
+              QR
+            </div>
+            <div className="flex-1 min-w-0 text-[6.8px] text-slate-700 leading-tight">
+              <p className="font-extrabold text-slate-900">ARCA · QR RG 4892</p>
+              <p className="font-mono">CAE: 76012345678901</p>
+            </div>
+          </div>
+        )}
+
+        {diseno.pieComercial && (
+          <p className="text-center text-[8px] italic text-slate-500 truncate">
+            {diseno.pieComercial}
+          </p>
         )}
       </div>
     </div>

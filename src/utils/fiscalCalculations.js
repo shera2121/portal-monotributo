@@ -633,6 +633,23 @@ export function normalizarPlanInfo(rawPlanInfo = null, rawCliente = {}) {
   const limSrc = rawPlanInfo?.limites || {};
   const usoSrc = rawPlanInfo?.usoActual || {};
   const featSrc = rawPlanInfo?.features || {};
+  const planConfigRaw =
+    rawPlanInfo?.planConfig && typeof rawPlanInfo.planConfig === 'object'
+      ? rawPlanInfo.planConfig
+      : rawCliente?.planConfig && typeof rawCliente.planConfig === 'object'
+        ? rawCliente.planConfig
+        : null;
+  const planesComparativaRaw = Array.isArray(rawPlanInfo?.planesComparativa)
+    ? rawPlanInfo.planesComparativa
+    : Array.isArray(rawCliente?.planesComparativa)
+      ? rawCliente.planesComparativa
+      : null;
+  const honorarioOrigen =
+    String(rawPlanInfo?.honorarioOrigen ?? rawCliente?.honorarioOrigen ?? 'PLAN_MONO').trim() ||
+    'PLAN_MONO';
+  const honorarioDescripcion = String(
+    rawPlanInfo?.honorarioDescripcion ?? rawCliente?.honorarioDescripcion ?? ''
+  ).trim();
 
   return {
     codigo: planHabilitado ? codigo : codigoStrict === 'INACTIVO' || estadoPlanNorm === 'INACTIVO' ? 'INACTIVO' : 'SIN_PLAN',
@@ -644,15 +661,29 @@ export function normalizarPlanInfo(rawPlanInfo = null, rawCliente = {}) {
         ? 'Plan Inactivo'
         : 'Sin plan habilitado',
     estadoCuenta,
+    honorarioOrigen,
+    honorarioDescripcion,
+    planConfig: planConfigRaw,
+    planesComparativa: planesComparativaRaw,
     limites: {
       maxFacturasMes:
-        limSrc.maxFacturasMes !== undefined ? limSrc.maxFacturasMes : base.limites.maxFacturasMes,
+        limSrc.maxFacturasMes !== undefined
+          ? limSrc.maxFacturasMes
+          : planConfigRaw?.maxFacturasMes !== undefined
+            ? planConfigRaw.maxFacturasMes
+            : base.limites.maxFacturasMes,
       maxGastosMes:
-        limSrc.maxGastosMes !== undefined ? limSrc.maxGastosMes : base.limites.maxGastosMes,
+        limSrc.maxGastosMes !== undefined
+          ? limSrc.maxGastosMes
+          : planConfigRaw?.maxGastosMes !== undefined
+            ? planConfigRaw.maxGastosMes
+            : base.limites.maxGastosMes,
       maxClientesAgenda:
         limSrc.maxClientesAgenda !== undefined
           ? limSrc.maxClientesAgenda
-          : base.limites.maxClientesAgenda
+          : planConfigRaw?.maxClientesAgenda !== undefined
+            ? planConfigRaw.maxClientesAgenda
+            : base.limites.maxClientesAgenda
     },
     usoActual: {
       periodo: String(usoSrc.periodo || getPeriodoActual()),
@@ -661,21 +692,45 @@ export function normalizarPlanInfo(rawPlanInfo = null, rawCliente = {}) {
     },
     features: {
       dictadoVoz:
-        featSrc.dictadoVoz !== undefined ? Boolean(featSrc.dictadoVoz) : base.features.dictadoVoz,
+        featSrc.dictadoVoz !== undefined
+          ? Boolean(featSrc.dictadoVoz)
+          : typeof planConfigRaw?.habilitaDictadoVoz === 'boolean'
+            ? planConfigRaw.habilitaDictadoVoz
+            : base.features.dictadoVoz,
       presupuestosMarca:
         featSrc.presupuestosMarca !== undefined
           ? Boolean(featSrc.presupuestosMarca)
-          : base.features.presupuestosMarca,
+          : typeof planConfigRaw?.habilitaPresupuestosPdf === 'boolean'
+            ? planConfigRaw.habilitaPresupuestosPdf
+            : base.features.presupuestosMarca,
+      disenoFactura:
+        featSrc.disenoFactura !== undefined
+          ? Boolean(featSrc.disenoFactura)
+          : typeof planConfigRaw?.habilitaDisenoFactura === 'boolean'
+            ? planConfigRaw.habilitaDisenoFactura
+            : typeof planConfigRaw?.habilitaPresupuestosPdf === 'boolean'
+              ? planConfigRaw.habilitaPresupuestosPdf
+              : base.features.presupuestosMarca,
       simulador:
-        featSrc.simulador !== undefined ? Boolean(featSrc.simulador) : base.features.simulador,
+        featSrc.simulador !== undefined
+          ? Boolean(featSrc.simulador)
+          : typeof planConfigRaw?.habilitaSimuladorFacturacion === 'boolean'
+            ? planConfigRaw.habilitaSimuladorFacturacion
+            : base.features.simulador,
       reclamoWhatsapp:
         featSrc.reclamoWhatsapp !== undefined
           ? Boolean(featSrc.reclamoWhatsapp)
-          : base.features.reclamoWhatsapp,
+          : typeof planConfigRaw?.reclamoWhatsapp === 'boolean'
+            ? planConfigRaw.reclamoWhatsapp
+            : base.features.reclamoWhatsapp,
       lecturaIaGastos:
         featSrc.lecturaIaGastos !== undefined
           ? Boolean(featSrc.lecturaIaGastos)
-          : base.features.lecturaIaGastos
+          : typeof planConfigRaw?.habilitaLecturaIaGastos === 'boolean'
+            ? planConfigRaw.habilitaLecturaIaGastos
+            : typeof planConfigRaw?.lecturaIaGastos === 'boolean'
+              ? planConfigRaw.lecturaIaGastos
+              : base.features.lecturaIaGastos
     }
   };
 }
@@ -983,6 +1038,23 @@ export const normalizarCliente = (raw = {}, index = 0) => {
     plan: extraerCodigoPlanRaw(raw.planInfo, raw),
     planPortal: extraerCodigoPlanRaw(raw.planInfo, raw),
     planInfo: normalizarPlanInfo(raw.planInfo, raw),
+    planConfig:
+      raw.planConfig && typeof raw.planConfig === 'object'
+        ? raw.planConfig
+        : raw.planInfo?.planConfig && typeof raw.planInfo.planConfig === 'object'
+          ? raw.planInfo.planConfig
+          : null,
+    planesComparativa: Array.isArray(raw.planesComparativa)
+      ? raw.planesComparativa
+      : Array.isArray(raw.planInfo?.planesComparativa)
+        ? raw.planInfo.planesComparativa
+        : null,
+    honorarioOrigen:
+      String(raw.honorarioOrigen ?? raw.planInfo?.honorarioOrigen ?? 'PLAN_MONO').trim() ||
+      'PLAN_MONO',
+    honorarioDescripcion: String(
+      raw.honorarioDescripcion ?? raw.planInfo?.honorarioDescripcion ?? ''
+    ).trim(),
     facturacionAutomatica: esAutomaticoWs,
     Alias: String(
       raw.Alias || raw.alias || raw.Alias_CBU || raw.aliasCbu || raw.Alias_Bancario || raw['Alias / CBU'] || ''

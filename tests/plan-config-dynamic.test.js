@@ -25,7 +25,9 @@ test('habilitaSimuladorFacturacion y findMinPlanForFeature cambian dinámicament
       codigoPlan: 'PLUS',
       nombreVisible: 'Plan Pro',
       ordenVisual: 2,
-      habilitaSimuladorFacturacion: true
+      habilitaSimuladorFacturacion: true,
+      habilitaPresupuestosPdf: false,
+      habilitaDisenoFactura: false
     },
     {
       ...DEFAULT_PLANES_COMPARATIVA[2],

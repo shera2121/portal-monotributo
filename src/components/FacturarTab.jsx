@@ -126,6 +126,7 @@ export default function FacturarTab({
   clientePreseleccionado = null,
   onLimpiarClientePreseleccionado,
   onIrAHistorial,
+  onIrACobros = null,
   onSolicitarFactura,
   onGuardarPdfEstilizado,
   onAbrirUpgradePlan,
@@ -1366,6 +1367,29 @@ export default function FacturarTab({
         cae: caeEmitido
       });
 
+      const montoCobradoFinal =
+        preVal.cbteTipo === 13
+          ? importeNum
+          : estadoPago === 'Cobrada'
+            ? importeNum
+            : estadoPago === 'Pago Parcial'
+              ? Math.min(importeNum, Math.max(0, montoCanceladoFinal))
+              : 0;
+      const saldoPendienteFinal =
+        preVal.cbteTipo === 13
+          ? 0
+          : Math.max(0, Math.round((importeNum - montoCobradoFinal) * 100) / 100);
+      const resumenCobro =
+        preVal.cbteTipo !== 13 && saldoPendienteFinal > 0
+          ? {
+              estadoPago,
+              montoTotal: importeNum,
+              montoCobrado: montoCobradoFinal,
+              medioPago: condicionVentaFinal,
+              saldoPendiente: saldoPendienteFinal
+            }
+          : null;
+
       if (caeEmitido) {
         const ventaEmitida = {
           id: res?.item?.id || `FAC-${Date.now()}`,
@@ -1401,7 +1425,7 @@ export default function FacturarTab({
         try {
           const { blob, filename } = await generarPdfBrandedFactura(ventaEmitida, itemsParaEmitir);
           descargarBlob(blob, filename);
-          setUltimaFacturaEmitida({ venta: ventaEmitida, blob, filename });
+          setUltimaFacturaEmitida({ venta: ventaEmitida, blob, filename, resumenCobro });
 
           // Respaldar el PDF estilizado en Base64 en Google Drive del cliente
           if (onGuardarPdfEstilizado) {
@@ -1430,6 +1454,7 @@ export default function FacturarTab({
           receptorNombre: receptorNombreFinal,
           importe: importeNum,
           fecha,
+          resumenCobro,
           mensaje:
             res?.mensaje ||
             res?.message ||
@@ -1514,12 +1539,28 @@ export default function FacturarTab({
         base.condicionIvaDescripcion
       );
 
+      const saldoDeriv =
+        base.cbteTipo !== 13 && base.estadoPago !== 'Cobrada'
+          ? Math.max(0, Math.round((Number(base.importe) - Number(base.montoCancelado || 0)) * 100) / 100)
+          : 0;
+      const resumenCobroDeriv =
+        base.cbteTipo !== 13 && saldoDeriv > 0
+          ? {
+              estadoPago: base.estadoPago,
+              montoTotal: Number(base.importe) || 0,
+              montoCobrado: Math.max(0, Number(base.montoCancelado || 0)),
+              medioPago: base.condicionVenta || base.medioCobro || '',
+              saldoPendiente: saldoDeriv
+            }
+          : null;
+
       setModalConfirmacion(false);
       setSolicitudEstudioExito({
         tipoComprobante: base.tipoComprobante,
         receptorNombre: base.receptorNombre,
         importe: base.importe,
         fecha: base.fecha,
+        resumenCobro: resumenCobroDeriv,
         mensaje:
           'Ya le enviamos tus datos a GR Estudio para que te hagan la factura. No perdiste nada de lo que cargaste.'
       });
@@ -1769,6 +1810,34 @@ export default function FacturarTab({
                           : ''}{' '}
                         • <strong>{formatARS(ultimaFacturaEmitida.venta.importe)}</strong>
                       </p>
+                      {ultimaFacturaEmitida.resumenCobro && (
+                        <div className="mt-2 rounded-xl bg-white/90 border border-emerald-300 px-3 py-2 text-[11px] font-bold text-slate-800 space-y-1">
+                          <p>
+                            Factura: <strong className="tabular-nums">{formatARS(ultimaFacturaEmitida.resumenCobro.montoTotal)}</strong>
+                            {' · '}Cobrado:{' '}
+                            <strong className="text-emerald-700 tabular-nums">
+                              {formatARS(ultimaFacturaEmitida.resumenCobro.montoCobrado)}
+                            </strong>
+                            {ultimaFacturaEmitida.resumenCobro.medioPago
+                              ? ` (${ultimaFacturaEmitida.resumenCobro.medioPago})`
+                              : ''}
+                            {' · '}Te deben:{' '}
+                            <strong className="text-ladrillo tabular-nums">
+                              {formatARS(ultimaFacturaEmitida.resumenCobro.saldoPendiente)}
+                            </strong>
+                          </p>
+                          {onIrACobros && (
+                            <button
+                              type="button"
+                              onClick={onIrACobros}
+                              className="inline-flex items-center gap-1 text-[11px] font-extrabold text-petroleo underline"
+                            >
+                              <Wallet className="w-3.5 h-3.5" />
+                              <span>Ver en Cobros</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </div>
                   </div>
                   <button
@@ -2491,12 +2560,35 @@ export default function FacturarTab({
                       className="w-full px-3 py-2.5 rounded-xl border-2 border-petroleo/30 bg-white text-sm font-black text-petroleo tabular-nums focus:outline-none focus:border-petroleo"
                     />
                     {importeNum > 0 && montoParcialNum >= 0 && montoParcialNum <= importeNum && (
-                      <p className="text-[11px] font-bold text-slate-600">
-                        Queda pendiente de cobro:{' '}
-                        <strong className="text-ladrillo tabular-nums">
-                          {formatARS(Math.max(0, importeNum - montoParcialNum))}
-                        </strong>
-                      </p>
+                      <div
+                        data-testid="resumen-sena-realtime"
+                        className="rounded-xl bg-hueso/60 border border-hueso-border p-3 space-y-1.5 text-[11px]"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <span className="font-semibold text-slate-700">
+                            Total factura <span className="text-[10px] text-slate-500">(impacta en ARCA y Mis Topes)</span>
+                          </span>
+                          <strong className="font-black text-petroleo tabular-nums shrink-0">
+                            {formatARS(importeNum)}
+                          </strong>
+                        </div>
+                        <div className="flex items-start justify-between gap-2">
+                          <span className="font-semibold text-slate-700">
+                            Cobrado hoy (seña) <span className="text-[10px] text-slate-500">({condicionVenta})</span>
+                          </span>
+                          <strong className="font-extrabold text-emerald-700 tabular-nums shrink-0">
+                            {formatARS(Math.min(importeNum, Math.max(0, montoParcialNum)))}
+                          </strong>
+                        </div>
+                        <div className="flex items-start justify-between gap-2 border-t border-hueso-border/80 pt-1.5">
+                          <span className="font-extrabold text-slate-800">
+                            Saldo pendiente a cobrar <span className="text-[10px] font-semibold text-slate-500">(quedará en Ventas › Cobros)</span>
+                          </span>
+                          <strong className="font-black text-ladrillo tabular-nums shrink-0">
+                            {formatARS(Math.max(0, importeNum - montoParcialNum))}
+                          </strong>
+                        </div>
+                      </div>
                     )}
                   </div>
 
@@ -3024,8 +3116,41 @@ export default function FacturarTab({
                 <FilaResumen label="Fecha" valor={formatFechaAR(solicitudEstudioExito.fecha)} />
                 <FilaResumen label="Importe" valor={formatARS(solicitudEstudioExito.importe)} destacado />
               </div>
+              {solicitudEstudioExito.resumenCobro && (
+                <div className="rounded-2xl bg-hueso/60 border border-hueso-border p-3 text-[11px] font-bold text-slate-800 space-y-1">
+                  <p>
+                    Factura: <strong className="tabular-nums">{formatARS(solicitudEstudioExito.resumenCobro.montoTotal)}</strong>
+                    {' · '}Cobrado:{' '}
+                    <strong className="text-emerald-700 tabular-nums">
+                      {formatARS(solicitudEstudioExito.resumenCobro.montoCobrado)}
+                    </strong>
+                    {solicitudEstudioExito.resumenCobro.medioPago
+                      ? ` (${solicitudEstudioExito.resumenCobro.medioPago})`
+                      : ''}
+                    {' · '}Te deben:{' '}
+                    <strong className="text-ladrillo tabular-nums">
+                      {formatARS(solicitudEstudioExito.resumenCobro.saldoPendiente)}
+                    </strong>
+                  </p>
+                  <p className="text-[10px] font-semibold text-slate-600">
+                    Ya quedó anotado en <strong>Ventas › Cobros</strong> para que puedas cobrar el saldo en 1 toque.
+                  </p>
+                </div>
+              )}
               <div className="grid grid-cols-2 gap-2.5">
-                {onIrAHistorial ? (
+                {solicitudEstudioExito.resumenCobro && onIrACobros ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSolicitudEstudioExito(null);
+                      onIrACobros();
+                    }}
+                    className="py-3 rounded-2xl border-2 border-ladrillo/40 bg-hueso/60 text-petroleo font-extrabold text-xs hover:bg-hueso flex items-center justify-center gap-1.5"
+                  >
+                    <Wallet className="w-3.5 h-3.5 text-ladrillo" />
+                    <span>Ver en Cobros</span>
+                  </button>
+                ) : onIrAHistorial ? (
                   <button
                     type="button"
                     onClick={() => {

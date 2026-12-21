@@ -156,6 +156,7 @@ export default function PendientesTab({
         cuit: cuitCliente,
         pin: sesionPin,
         fila: item.fila,
+        origen: item.origen,
         nuevoImporteCancelado: montoNum,
         fechaCancelacion: fecha || getHoyISO(),
         sumar: true
@@ -262,11 +263,23 @@ export default function PendientesTab({
               <span className="text-[11px] font-bold text-slate-500">
                 {formatFechaAR(item.fechaComp)}
               </span>
+              {item.origen === 'PEDIDO_PENDIENTE' && (
+                <span className="inline-flex items-center text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-hueso border border-hueso-border text-petroleo">
+                  Pendiente emisión en Estudio
+                </span>
+              )}
             </div>
             <h4 className="text-sm font-black text-slate-900 mt-1 leading-snug break-words">
               {item.razonSocial}
             </h4>
-            <p className="text-xs font-bold text-petroleo mt-0.5">{compTitulo}</p>
+            <p className="text-xs font-bold text-petroleo mt-0.5">
+              {compTitulo}
+              {item.medioCobro && item.importeCancelado > 0 ? (
+                <span className="text-[11px] font-semibold text-slate-500">
+                  {' '}· Seña por {item.medioCobro}
+                </span>
+              ) : null}
+            </p>
           </div>
 
           {item.linkPdf && (

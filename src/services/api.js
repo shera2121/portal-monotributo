@@ -980,6 +980,8 @@ export function normalizarRespuestaPortal(data, cuitBuscado = '', pinBuscado = '
 
     return {
       cliente: cli,
+      planConfig: cli.planConfig || null,
+      planesComparativa: cli.planesComparativa || null,
       medioPagoMono: cli.medioPagoMono,
       debitoRechazadoMes: cli.debitoRechazadoMes,
       consentimiento: consentimientoNorm,
@@ -2087,6 +2089,46 @@ export async function requestInvoice({ cuit, pin, payload }) {
     }
     db.ventas = ventasActualizadas;
 
+    // Registrar en Ventas › Cobros (pendientesDemo) si es Factura con seña / pago parcial o pendiente de cobro
+    if (!esNcDemo) {
+      const impTotDemo = Math.round((Number(payload.importe) || 0) * 100) / 100;
+      const estPagoDemo = String(payload.estadoPago || 'Cobrada').trim();
+      const canceladoDemo =
+        payload.montoCancelado !== undefined
+          ? Math.max(0, Math.min(impTotDemo, Math.round((Number(payload.montoCancelado) || 0) * 100) / 100))
+          : estPagoDemo === 'Pendiente de Cobro'
+            ? 0
+            : impTotDemo;
+      const saldoDemo = Math.max(0, Math.round((impTotDemo - canceladoDemo) * 100) / 100);
+      if (
+        saldoDemo > 0.009 &&
+        (estPagoDemo === 'Pago Parcial' || estPagoDemo === 'Pendiente de Cobro')
+      ) {
+        const listaPend = asegurarPendientesDemo(db);
+        const maxFila = listaPend.reduce((m, it) => Math.max(m, Number(it.fila) || 0), 25);
+        db.pendientesDemo = [
+          {
+            id: `PEND-DEMO-${Date.now()}`,
+            origen: emitirAutoDemo ? 'MOVIMIENTO_CLIENTE' : 'PEDIDO_PENDIENTE',
+            fila: maxFila + 1,
+            tipoMovimiento: 'HABER',
+            razonSocial: nueva.receptorNombre || 'Consumidor Final',
+            cuitContraparte: nueva.receptorDocumento || '',
+            tipoComp: nueva.tipoComprobante || 'Factura C',
+            nroComp: emitirAutoDemo ? nroDemoFmt : `Pendiente emisión (#${maxFila + 1})`,
+            fechaComp: nueva.fecha || getHoyISO(),
+            importeTotal: impTotDemo,
+            importeCancelado: canceladoDemo,
+            saldoPendiente: saldoDemo,
+            estadoPago: estPagoDemo,
+            medioCobro: nueva.medioCobro || nueva.condicionVenta || '',
+            linkPdf: ''
+          },
+          ...listaPend
+        ];
+      }
+    }
+
     // REGLA FISCAL: Las Notas de Crédito C (COD. 013) NUNCA incrementan facturasMes
     if (!esNcDemo && db.cliente?.planInfo?.usoActual) {
       db.cliente.planInfo.usoActual.facturasMes =
@@ -2568,7 +2610,8 @@ function normalizarItemPendiente(raw = {}, idx = 0) {
       : Math.max(0, Math.round((importeTotal - importeCancelado) * 100) / 100);
 
   return {
-    id: String(raw.id || `PEND-${raw.fila || idx + 1}`),
+    id: String(raw.id || `PEND-${raw.origen || 'MC'}-${raw.fila || idx + 1}`),
+    origen: String(raw.origen || 'MOVIMIENTO_CLIENTE').trim(),
     fila: Number(raw.fila || raw.row || raw.numeroFila || 0),
     tipoMovimiento,
     razonSocial: String(
@@ -2592,6 +2635,7 @@ function normalizarItemPendiente(raw = {}, idx = 0) {
     importeCancelado,
     saldoPendiente,
     estadoPago: String(raw.estadoPago || raw.estado || '').trim(),
+    medioCobro: String(raw.medioCobro || raw.condicionVenta || '').trim(),
     linkPdf: String(raw.linkPdf || raw.pdfUrl || raw.urlPdf || raw.archivoUrl || '').trim()
   };
 }
@@ -2727,6 +2771,7 @@ export async function registrarCancelacionComprobante({
   cuit,
   pin = '',
   fila,
+  origen = '',
   nuevoImporteCancelado,
   fechaCancelacion = getHoyISO(),
   sumar = true
@@ -2784,6 +2829,7 @@ export async function registrarCancelacionComprobante({
   const params = {
     cuit: cuitLimpio,
     fila: filaNum,
+    ...(origen ? { origen: String(origen).trim() } : {}),
     nuevoImporteCancelado: montoNum,
     fechaCancelacion: fechaFinal,
     sumar: Boolean(sumar)

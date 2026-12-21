@@ -178,19 +178,19 @@ function obtenerDimensionesLogo(dataUrl) {
 function dibujarDecoracionSuperior(doc, estilo, rgb, rgbSoft, rgbMid) {
   const W = 210;
   if (estilo === 'moderno') {
-    // Encabezado destacado en color de marca
+    // Banda superior sólida a todo lo ancho en color de marca
     doc.setFillColor(...rgb);
-    doc.rect(0, 0, W, 10, 'F');
+    doc.rect(0, 0, W, 38, 'F');
     doc.setFillColor(...rgbMid);
-    doc.rect(0, 10, W, 1.5, 'F');
+    doc.rect(0, 38, W, 1.4, 'F');
   } else if (estilo === 'minimalista') {
-    // Línea divisoria fina en color principal
+    // Línea superior ultra fina y sin recuadros pesados
     doc.setFillColor(...rgb);
-    doc.rect(14, 10, W - 28, 1.2, 'F');
+    doc.rect(14, 9, W - 28, 0.9, 'F');
   } else {
-    // Clásico: sobrio blanco con línea superior discreta apta para impresión
+    // Clásico: fondo blanco sobrio con sutil línea de marca superior (1.2mm)
     doc.setFillColor(...rgb);
-    doc.rect(0, 0, W, 3.2, 'F');
+    doc.rect(0, 0, W, 1.4, 'F');
   }
 }
 
@@ -199,21 +199,19 @@ function dibujarDecoracionInferior(doc, estilo, rgb, rgbSoft, rgbMid) {
   const H = 297;
   if (estilo === 'moderno') {
     doc.setFillColor(...rgbSoft);
-    doc.rect(0, H - 10, W, 10, 'F');
+    doc.rect(0, H - 9, W, 9, 'F');
     doc.setFillColor(...rgb);
-    doc.rect(0, H - 4, W, 4, 'F');
+    doc.rect(0, H - 3.6, W, 3.6, 'F');
   } else if (estilo === 'minimalista') {
+    doc.setDrawColor(226, 232, 240);
+    doc.setLineWidth(0.25);
+    doc.line(14, H - 14, W - 14, H - 14);
     doc.setFillColor(...rgb);
-    doc.rect(14, H - 12, 34, 2.2, 'F');
-    doc.setFillColor(...rgbMid);
-    doc.rect(50, H - 12, 12, 2.2, 'F');
-    doc.setDrawColor(215, 220, 226);
-    doc.setLineWidth(0.3);
-    doc.line(14, H - 15, W - 14, H - 15);
+    doc.rect(14, H - 11.5, 28, 1.4, 'F');
   } else {
-    // Clásico: barra inferior recta fina
-    doc.setDrawColor(...rgb);
-    doc.setLineWidth(0.8);
+    // Clásico: línea formal gris fina
+    doc.setDrawColor(100, 116, 139);
+    doc.setLineWidth(0.5);
     doc.line(14, H - 10, W - 14, H - 10);
   }
 }
@@ -317,22 +315,36 @@ export async function generarComprobantePDF({
     }
   }
 
-  const yHeaderTop = estilo === 'moderno' ? 18 : 15;
+  const yHeaderTop = estilo === 'moderno' ? 11 : estilo === 'minimalista' ? 14 : 13;
+  const esModernoHeader = estilo === 'moderno';
+  const esClasicoHeader = estilo === 'clasico';
+  const esMinimalHeader = estilo === 'minimalista';
 
   // Leyenda obligatoria ORIGINAL en comprobantes fiscales (Factura C / Nota de Crédito C)
   if (!esPresupuesto) {
-    doc.setTextColor(estilo === 'moderno' ? rgbTextoSobreMarca[0] : 55, estilo === 'moderno' ? rgbTextoSobreMarca[1] : 65, estilo === 'moderno' ? rgbTextoSobreMarca[2] : 81);
+    if (esModernoHeader) {
+      doc.setTextColor(...rgbTextoSobreMarca);
+    } else {
+      doc.setTextColor(55, 65, 81);
+    }
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(7.5);
-    doc.text('ORIGINAL', W / 2, estilo === 'moderno' ? 6.6 : 8.5, { align: 'center' });
+    doc.text('ORIGINAL', W / 2, esModernoHeader ? 6.2 : 7.8, { align: 'center' });
+  }
+
+  // En Minimalista: franja vertical fina en borde izquierdo de la cabecera
+  const xEmisorTexto = esMinimalHeader ? M + 4 : esClasicoHeader ? M + 3 : M;
+  if (esMinimalHeader) {
+    doc.setFillColor(...rgb);
+    doc.rect(M, yHeaderTop, 1.8, 30, 'F');
   }
 
   // 3. Bloque izquierdo: Logotipo + Datos del emisor (aislado en try/catch independiente)
-  let yEmisor = yHeaderTop;
+  let yEmisor = esClasicoHeader ? yHeaderTop + 2.5 : yHeaderTop;
   if (cfgDiseno.logoDataUrl && dimsLogo && dimsLogo.w > 0 && dimsLogo.h > 0) {
     try {
-      const maxW = 38;
-      const maxH = 18;
+      const maxW = 36;
+      const maxH = esModernoHeader ? 12 : 16;
       const scale = Math.min(maxW / dimsLogo.w, maxH / dimsLogo.h);
       const drawW = Math.max(8, dimsLogo.w * scale);
       const drawH = Math.max(6, dimsLogo.h * scale);
@@ -341,8 +353,12 @@ export async function generarComprobantePDF({
         : cfgDiseno.logoDataUrl.includes('image/webp')
           ? 'WEBP'
           : 'JPEG';
-      doc.addImage(cfgDiseno.logoDataUrl, fmt, M, yEmisor, drawW, drawH, undefined, 'FAST');
-      yEmisor += drawH + 3.5;
+      if (esModernoHeader) {
+        doc.setFillColor(255, 255, 255);
+        doc.roundedRect(xEmisorTexto - 0.8, yEmisor - 0.8, drawW + 1.6, drawH + 1.6, 1.5, 1.5, 'F');
+      }
+      doc.addImage(cfgDiseno.logoDataUrl, fmt, xEmisorTexto, yEmisor, drawW, drawH, undefined, 'FAST');
+      yEmisor += drawH + 3;
     } catch {
       // Continuar sin logo si el formato/tamaño falla al incrustar en jsPDF
     }
@@ -358,32 +374,48 @@ export async function generarComprobantePDF({
   const inicioActEmisor = String(cfgDiseno.inicioActividades || '-').trim();
   const condIvaEmisor = String(cfgDiseno.condicionIva || 'Responsable Monotributo').trim();
 
-  doc.setTextColor(...rgbTextoMarcaSobreBlanco);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(13.5);
-  const lineasNom = doc.splitTextToSize(nombreEmisor, 74);
-  doc.text(lineasNom, M, yEmisor + 4);
-  yEmisor += lineasNom.length * 5.2 + 1.5;
-
-  doc.setTextColor(60, 68, 80);
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.2);
-  if (razonSocialEmisor && razonSocialEmisor.toLowerCase() !== nombreEmisor.toLowerCase()) {
-    doc.text(`Razón Social: ${razonSocialEmisor}`, M, yEmisor);
-    yEmisor += 4;
-  }
-  doc.text(`Domicilio: ${domicilioEmisor}`, M, yEmisor);
-  yEmisor += 4;
-  doc.text(`Condición IVA: ${condIvaEmisor}`, M, yEmisor);
-  yEmisor += 4;
-  if (!esPresupuesto) {
-    doc.text(`CUIT: ${cuitEmisor}  •  IIBB: ${iibbEmisor}`, M, yEmisor);
-    yEmisor += 4;
-    doc.text(`Inicio de Actividades: ${inicioActEmisor}`, M, yEmisor);
-    yEmisor += 4;
+  if (esModernoHeader) {
+    doc.setTextColor(...rgbTextoSobreMarca);
   } else {
-    doc.text(`CUIT: ${cuitEmisor}`, M, yEmisor);
-    yEmisor += 4;
+    doc.setTextColor(...rgbTextoMarcaSobreBlanco);
+  }
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(esModernoHeader ? 12.8 : 13.5);
+  const lineasNom = doc.splitTextToSize(nombreEmisor, 72);
+  doc.text(lineasNom, xEmisorTexto, yEmisor + 4);
+  yEmisor += lineasNom.length * 5 + 1.5;
+
+  // En Moderno, los datos fiscales detallados van debajo de la banda sólida (y >= 42)
+  const yEmisorDetalle = esModernoHeader ? Math.max(yEmisor, 43) : yEmisor;
+  doc.setTextColor(esModernoHeader ? 51 : 60, esModernoHeader ? 65 : 68, esModernoHeader ? 85 : 80);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.1);
+  let yEmDet = yEmisorDetalle;
+  if (esModernoHeader && yEmisor < 40) {
+    doc.setTextColor(...rgbTextoSobreMarca);
+    doc.setFontSize(8);
+    doc.text(condIvaEmisor, xEmisorTexto, yEmisor + 0.5);
+    doc.setTextColor(51, 65, 85);
+    doc.setFontSize(8.1);
+  }
+  if (razonSocialEmisor && razonSocialEmisor.toLowerCase() !== nombreEmisor.toLowerCase()) {
+    doc.text(`Razón Social: ${razonSocialEmisor}`, esModernoHeader ? M : xEmisorTexto, yEmDet);
+    yEmDet += 3.9;
+  }
+  doc.text(`Domicilio: ${domicilioEmisor}`, esModernoHeader ? M : xEmisorTexto, yEmDet);
+  yEmDet += 3.9;
+  if (!esModernoHeader) {
+    doc.text(`Condición IVA: ${condIvaEmisor}`, xEmisorTexto, yEmDet);
+    yEmDet += 3.9;
+  }
+  if (!esPresupuesto) {
+    doc.text(`CUIT: ${cuitEmisor}  •  IIBB: ${iibbEmisor}`, esModernoHeader ? M : xEmisorTexto, yEmDet);
+    yEmDet += 3.9;
+    doc.text(`Inicio de Actividades: ${inicioActEmisor}`, esModernoHeader ? M : xEmisorTexto, yEmDet);
+    yEmDet += 3.9;
+  } else {
+    doc.text(`CUIT: ${cuitEmisor}`, esModernoHeader ? M : xEmisorTexto, yEmDet);
+    yEmDet += 3.9;
   }
   const whatsappEmisor = String(cfgDiseno.whatsapp || '').trim();
   const webEmisor = String(cfgDiseno.instagramWeb || '').trim();
@@ -391,43 +423,67 @@ export async function generarComprobantePDF({
     const contactoLinea = [whatsappEmisor, webEmisor].filter(Boolean).join('  •  ');
     doc.setFontSize(7.6);
     doc.setTextColor(71, 85, 105);
-    doc.text(contactoLinea, M, yEmisor);
-    yEmisor += 3.8;
+    doc.text(contactoLinea, esModernoHeader ? M : xEmisorTexto, yEmDet);
+    yEmDet += 3.8;
   }
+  yEmisor = yEmDet;
 
   // 4. Recuadro central reglamentario (Letra X para Presupuesto / Letra C, A o B + COD para Factura)
   const boxCenterX = W / 2 - 9;
-  const boxCenterY = yHeaderTop;
+  const boxCenterY = esClasicoHeader ? yHeaderTop + 1.5 : esModernoHeader ? 12 : yHeaderTop;
   const boxW = 18;
   const boxH = 19;
 
   if (esPresupuesto) {
     // En Presupuesto NUNCA se dibuja recuadro C / COD. fiscal
-    doc.setFillColor(...rgbSoft);
-    doc.setDrawColor(...rgbMid);
-    doc.setLineWidth(0.5);
-    doc.roundedRect(boxCenterX, boxCenterY, boxW, boxH, 2, 2, 'FD');
+    if (esModernoHeader) {
+      doc.setFillColor(255, 255, 255);
+      doc.roundedRect(boxCenterX, boxCenterY, boxW, boxH, 2.5, 2.5, 'F');
+    } else if (esMinimalHeader) {
+      doc.setDrawColor(...rgb);
+      doc.setLineWidth(0.5);
+      doc.line(boxCenterX, boxCenterY + boxH, boxCenterX + boxW, boxCenterY + boxH);
+    } else {
+      doc.setFillColor(255, 255, 255);
+      doc.setDrawColor(71, 85, 105);
+      doc.setLineWidth(0.6);
+      doc.rect(boxCenterX, boxCenterY, boxW, boxH, 'FD');
+    }
     doc.setTextColor(...rgbTextoMarcaSobreBlanco);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(16);
     doc.text('X', W / 2, boxCenterY + 10.2, { align: 'center' });
     doc.setFontSize(5.8);
     doc.text('NO FISCAL', W / 2, boxCenterY + 15.6, { align: 'center' });
-  } else if (estilo === 'moderno') {
-    doc.setFillColor(...rgb);
+  } else if (esModernoHeader) {
+    // Pastilla blanca limpia sobre la banda sólida
+    doc.setFillColor(255, 255, 255);
     doc.roundedRect(boxCenterX, boxCenterY, boxW, boxH, 2.5, 2.5, 'F');
-    doc.setTextColor(...rgbTextoSobreMarca);
+    doc.setTextColor(...rgbTextoMarcaSobreBlanco);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(19);
     doc.text(metaArca.letra, W / 2, boxCenterY + 10.5, { align: 'center' });
     doc.setFontSize(6.2);
+    doc.setTextColor(51, 65, 85);
     doc.text(`COD. ${metaArca.codigo}`, W / 2, boxCenterY + 15.8, { align: 'center' });
+  } else if (esMinimalHeader) {
+    // Emblem minimalista abierto (solo línea inferior fina)
+    doc.setDrawColor(...rgb);
+    doc.setLineWidth(0.6);
+    doc.line(boxCenterX + 1, boxCenterY + boxH - 1, boxCenterX + boxW - 1, boxCenterY + boxH - 1);
+    doc.setTextColor(17, 24, 39);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(19);
+    doc.text(metaArca.letra, W / 2, boxCenterY + 10.2, { align: 'center' });
+    doc.setFontSize(6);
+    doc.setTextColor(...rgbTextoMarcaSobreBlanco);
+    doc.text(`COD. ${metaArca.codigo}`, W / 2, boxCenterY + 15.4, { align: 'center' });
   } else {
-    // Clásico y Minimalista: recuadro sobrio con borde definido
-    doc.setFillColor(...(estilo === 'minimalista' ? rgbSoft : [255, 255, 255]));
-    doc.setDrawColor(...(estilo === 'minimalista' ? rgb : [17, 24, 39]));
-    doc.setLineWidth(0.7);
-    doc.roundedRect(boxCenterX, boxCenterY, boxW, boxH, 2, 2, 'FD');
+    // Clásico: recuadro formal blanco con borde oscuro fino
+    doc.setFillColor(255, 255, 255);
+    doc.setDrawColor(30, 41, 59);
+    doc.setLineWidth(0.65);
+    doc.rect(boxCenterX, boxCenterY, boxW, boxH, 'FD');
     doc.setTextColor(17, 24, 39);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(19);
@@ -439,53 +495,61 @@ export async function generarComprobantePDF({
   // 5. Bloque derecho: Tipo, Número, Fecha, Validez o Datos Fiscales
   const rightX = W / 2 + 14;
   const rightW = W - M - rightX;
-  let yDerecha = yHeaderTop;
+  let yDerecha = esClasicoHeader ? yHeaderTop + 1.5 : esModernoHeader ? 12 : yHeaderTop;
 
-  if (estilo === 'moderno') {
-    doc.setFillColor(...rgb);
-    doc.roundedRect(rightX, yDerecha, rightW, 17, 3, 3, 'F');
+  if (esModernoHeader) {
     doc.setTextColor(...rgbTextoSobreMarca);
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(12.5);
-    doc.text(esPresupuesto ? 'PRESUPUESTO' : metaArca.titulo, rightX + 4, yDerecha + 7.2);
-    doc.setFontSize(9.5);
-    doc.text(`N° ${nroParseado.formateado}`, rightX + 4, yDerecha + 13.5);
-    yDerecha += 21.5;
-  } else if (estilo === 'clasico') {
+    doc.setFontSize(13.2);
+    doc.text(esPresupuesto ? 'PRESUPUESTO' : metaArca.titulo, W - M, yDerecha + 7, { align: 'right' });
+    doc.setFontSize(9.8);
+    doc.text(`N° ${nroParseado.formateado}`, W - M, yDerecha + 13.5, { align: 'right' });
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.2);
+    doc.text(`Fecha: ${fechaEmisionAR}`, W - M, yDerecha + 19.2, { align: 'right' });
+    yDerecha = 43;
+  } else if (esClasicoHeader) {
     doc.setFillColor(248, 250, 252);
-    doc.setDrawColor(...rgb);
-    doc.setLineWidth(0.5);
-    doc.roundedRect(rightX, yDerecha, rightW, 17, 2.2, 2.2, 'FD');
+    doc.setDrawColor(100, 116, 139);
+    doc.setLineWidth(0.45);
+    doc.rect(rightX, yDerecha, rightW, 16.5, 'FD');
     doc.setTextColor(...rgbTextoMarcaSobreBlanco);
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(12.5);
-    doc.text(esPresupuesto ? 'PRESUPUESTO' : metaArca.titulo, rightX + 4, yDerecha + 7.2);
-    doc.setFontSize(9.5);
-    doc.setTextColor(31, 41, 55);
-    doc.text(`N° ${nroParseado.formateado}`, rightX + 4, yDerecha + 13.5);
-    yDerecha += 21.5;
+    doc.setFontSize(12.2);
+    doc.text(esPresupuesto ? 'PRESUPUESTO' : metaArca.titulo, rightX + 3.5, yDerecha + 7);
+    doc.setFontSize(9.2);
+    doc.setTextColor(17, 24, 39);
+    doc.text(`N° ${nroParseado.formateado}`, rightX + 3.5, yDerecha + 13);
+    yDerecha += 21;
   } else {
-    // Minimalista
+    // Minimalista: tipografía limpia sin recuadro
     doc.setTextColor(17, 24, 39);
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(13.2);
-    doc.text(esPresupuesto ? 'PRESUPUESTO' : metaArca.titulo, rightX, yDerecha + 6.5);
+    doc.setFontSize(13.5);
+    doc.text(esPresupuesto ? 'PRESUPUESTO' : metaArca.titulo, W - M, yDerecha + 6.5, { align: 'right' });
     doc.setFontSize(9.5);
     doc.setTextColor(...rgbTextoMarcaSobreBlanco);
-    doc.text(`N° ${nroParseado.formateado}`, rightX, yDerecha + 12.2);
+    doc.text(`N° ${nroParseado.formateado}`, W - M, yDerecha + 12.2, { align: 'right' });
     yDerecha += 17;
   }
 
   doc.setTextColor(55, 65, 81);
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.5);
-  doc.text(`Fecha de Emisión: ${fechaEmisionAR}`, rightX, yDerecha);
-  yDerecha += 4.5;
+  doc.setFontSize(8.3);
+  if (!esModernoHeader) {
+    doc.text(`Fecha de Emisión: ${fechaEmisionAR}`, esMinimalHeader ? W - M : rightX, yDerecha, esMinimalHeader ? { align: 'right' } : undefined);
+    yDerecha += 4.3;
+  }
 
   if (esPresupuesto) {
     const diasVal = Math.max(1, Number(validezDias) || 15);
     const fechaVtoOferta = formatFechaAR(sumarDiasFechaISO(fechaEmisionISO, diasVal));
-    doc.text(`Validez de oferta: ${diasVal} días (hasta ${fechaVtoOferta})`, rightX, yDerecha);
+    doc.text(
+      `Validez de oferta: ${diasVal} días (hasta ${fechaVtoOferta})`,
+      esMinimalHeader ? W - M : rightX,
+      yDerecha,
+      esMinimalHeader ? { align: 'right' } : undefined
+    );
     yDerecha += 5;
 
     // Leyenda visible obligatoria para Presupuestos
@@ -499,12 +563,22 @@ export async function generarComprobantePDF({
     doc.text('Documento no válido como factura', rightX + rightW / 2, yDerecha + 3.2, { align: 'center' });
     yDerecha += 9;
   } else {
-    doc.text(`Punto de Venta: ${String(nroParseado.ptoVta).padStart(5, '0')}`, rightX, yDerecha);
-    yDerecha += 4.3;
+    doc.text(
+      `Punto de Venta: ${String(nroParseado.ptoVta).padStart(5, '0')}`,
+      esMinimalHeader ? W - M : rightX,
+      yDerecha,
+      esMinimalHeader ? { align: 'right' } : undefined
+    );
+    yDerecha += 4.1;
     const condicionVentaPdf = String(arcaData?.condicionVenta || '').trim();
     if (condicionVentaPdf) {
-      doc.text(`Condición de venta: ${condicionVentaPdf}`, rightX, yDerecha);
-      yDerecha += 4.3;
+      doc.text(
+        `Condición de venta: ${condicionVentaPdf}`,
+        esMinimalHeader ? W - M : rightX,
+        yDerecha,
+        esMinimalHeader ? { align: 'right' } : undefined
+      );
+      yDerecha += 4.1;
     }
     const conceptoCod = Number(arcaData?.conceptoCodigo) || 0;
     const esServicios =
@@ -528,21 +602,34 @@ export async function generarComprobantePDF({
       if (fDesdePdf && fHastaPdf) {
         doc.text(
           `Período: ${formatFechaAR(fDesdePdf)} al ${formatFechaAR(fHastaPdf)}`,
-          rightX,
-          yDerecha
+          esMinimalHeader ? W - M : rightX,
+          yDerecha,
+          esMinimalHeader ? { align: 'right' } : undefined
         );
-        yDerecha += 4.3;
+        yDerecha += 4.1;
       }
     }
   }
 
-  let cursorY = Math.max(yEmisor, yDerecha) + 3;
+  // En Clásico: marco formal alrededor de toda la cabecera
+  if (esClasicoHeader) {
+    const altoMarcoCab = Math.max(yEmisor, yDerecha) - yHeaderTop + 2;
+    doc.setDrawColor(100, 116, 139);
+    doc.setLineWidth(0.5);
+    doc.rect(M, yHeaderTop - 1, W - M * 2, altoMarcoCab, 'S');
+  }
 
-  // Separador horizontal
-  doc.setDrawColor(...(estilo === 'minimalista' ? [209, 213, 219] : rgbMid));
-  doc.setLineWidth(estilo === 'minimalista' ? 0.3 : 0.6);
-  doc.line(M, cursorY, W - M, cursorY);
-  cursorY += 5;
+  let cursorY = Math.max(yEmisor, yDerecha) + (esMinimalHeader ? 6 : 4);
+
+  // Separador horizontal (en Clásico ya cierra el recuadro de cabecera)
+  if (!esClasicoHeader) {
+    doc.setDrawColor(...(esMinimalHeader ? [226, 232, 240] : rgbMid));
+    doc.setLineWidth(esMinimalHeader ? 0.25 : 0.5);
+    doc.line(M, cursorY, W - M, cursorY);
+    cursorY += esMinimalHeader ? 7 : 5;
+  } else {
+    cursorY += 3;
+  }
 
   // Leyenda explícita obligatoria en Nota de Crédito C (COD. 013)
   const esNotaCreditoPdf = !esPresupuesto && (metaArca.codigoNum === 13 || Number(arcaData?.cbteTipo) === 13);
@@ -606,20 +693,33 @@ export async function generarComprobantePDF({
   ).trim();
 
   const recBoxH = recDom ? 22 : 17;
-  doc.setFillColor(...(estilo === 'minimalista' ? [248, 250, 252] : rgbSoft));
-  doc.setDrawColor(226, 232, 240);
-  doc.setLineWidth(0.3);
-  doc.roundedRect(M, cursorY, W - M * 2, recBoxH, 2.5, 2.5, 'FD');
+  if (esMinimalHeader) {
+    // Minimalista: bloque abierto sin caja cerrada, solo fina barra vertical izquierda
+    doc.setFillColor(...rgb);
+    doc.rect(M, cursorY + 1, 1.0, recBoxH - 2, 'F');
+  } else if (esModernoHeader) {
+    // Moderno: tarjeta suave teñida con el color de marca
+    doc.setFillColor(...rgbSoft);
+    doc.setDrawColor(...rgbMid);
+    doc.setLineWidth(0.35);
+    doc.roundedRect(M, cursorY, W - M * 2, recBoxH, 2.8, 2.8, 'FD');
+  } else {
+    // Clásico: fondo blanco con borde fino gris formal
+    doc.setFillColor(255, 255, 255);
+    doc.setDrawColor(148, 163, 184);
+    doc.setLineWidth(0.45);
+    doc.rect(M, cursorY, W - M * 2, recBoxH, 'FD');
+  }
 
-  doc.setTextColor(...rgbTextoMarcaSobreBlanco);
+  doc.setTextColor(...(esClasicoHeader ? [71, 85, 105] : rgbTextoMarcaSobreBlanco));
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(7.8);
-  doc.text(esPresupuesto ? 'DATOS DEL CLIENTE' : 'DATOS DEL RECEPTOR', M + 3.5, cursorY + 4.8);
+  doc.text(esPresupuesto ? 'DATOS DEL CLIENTE' : 'DATOS DEL RECEPTOR', M + 3.8, cursorY + 4.8);
 
   doc.setTextColor(30, 41, 59);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(9.2);
-  doc.text(recNombre, M + 3.5, cursorY + 10.2);
+  doc.text(recNombre, M + 3.8, cursorY + 10.2);
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8.1);
@@ -636,16 +736,16 @@ export async function generarComprobantePDF({
   doc.setTextColor(30, 41, 59);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(7.9);
-  doc.text(`Condición frente al IVA: ${recCondIva}`, M + 3.5, cursorY + 14.8);
+  doc.text(`Condición frente al IVA: ${recCondIva}`, M + 3.8, cursorY + 14.8);
 
   if (recDom) {
     doc.setFont('helvetica', 'normal');
     doc.setTextColor(71, 85, 105);
     doc.setFontSize(7.8);
-    doc.text(`Domicilio: ${recDom}`, M + 3.5, cursorY + 19.4, { maxWidth: W - M * 2 - 7 });
+    doc.text(`Domicilio: ${recDom}`, M + 3.8, cursorY + 19.4, { maxWidth: W - M * 2 - 7 });
   }
 
-  cursorY += recBoxH + 6;
+  cursorY += recBoxH + (esMinimalHeader ? 8 : 6);
 
   // 7. Tabla de Ítems
   const itemsNorm = itemsPreNorm;
@@ -655,19 +755,31 @@ export async function generarComprobantePDF({
   const colPuX = 158;
   const colSubX = W - M - 3;
 
-  // Encabezado de tabla (minimalista usa tono oscuro neutro, los demás el color principal con contraste automático)
-  const tableHeaderRgb = estilo === 'minimalista' ? [31, 41, 55] : rgb;
-  const tableHeaderTextRgb = estilo === 'minimalista' ? [255, 255, 255] : rgbTextoSobreMarca;
-  doc.setFillColor(...tableHeaderRgb);
-  doc.roundedRect(M, cursorY, W - M * 2, 8.2, 1.8, 1.8, 'F');
-  doc.setTextColor(...tableHeaderTextRgb);
+  // Encabezado de tabla netamente distinto por estilo
+  if (esModernoHeader) {
+    doc.setFillColor(...rgb);
+    doc.roundedRect(M, cursorY, W - M * 2, 8.4, 2, 2, 'F');
+    doc.setTextColor(...rgbTextoSobreMarca);
+  } else if (esMinimalHeader) {
+    doc.setDrawColor(...rgb);
+    doc.setLineWidth(0.5);
+    doc.line(M, cursorY + 7.4, W - M, cursorY + 7.4);
+    doc.setTextColor(...rgbTextoMarcaSobreBlanco);
+  } else {
+    // Clásico: gris claro formal con borde fino
+    doc.setFillColor(241, 245, 249);
+    doc.setDrawColor(100, 116, 139);
+    doc.setLineWidth(0.45);
+    doc.rect(M, cursorY, W - M * 2, 8.2, 'FD');
+    doc.setTextColor(15, 23, 42);
+  }
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8.2);
-  doc.text('DESCRIPCIÓN', colDescX, cursorY + 5.4);
-  doc.text('CANT.', colCantX, cursorY + 5.4, { align: 'right' });
-  doc.text('P. UNITARIO', colPuX, cursorY + 5.4, { align: 'right' });
-  doc.text('SUBTOTAL', colSubX, cursorY + 5.4, { align: 'right' });
-  cursorY += 9.5;
+  doc.setFontSize(8.1);
+  doc.text('DESCRIPCIÓN', colDescX, cursorY + 5.3);
+  doc.text('CANT.', colCantX, cursorY + 5.3, { align: 'right' });
+  doc.text('P. UNITARIO', colPuX, cursorY + 5.3, { align: 'right' });
+  doc.text('SUBTOTAL', colSubX, cursorY + 5.3, { align: 'right' });
+  cursorY += esMinimalHeader ? 9.8 : 9.4;
 
   let totalGeneral = 0;
   doc.setFont('helvetica', 'normal');
@@ -686,8 +798,8 @@ export async function generarComprobantePDF({
       cursorY = 26;
     }
 
-    if (idx % 2 === 1) {
-      doc.setFillColor(248, 250, 252);
+    if (idx % 2 === 1 && !esMinimalHeader) {
+      doc.setFillColor(...(esModernoHeader ? rgbSoft : [248, 250, 252]));
       doc.rect(M, cursorY - 1, W - M * 2, altoFila, 'F');
     }
 
@@ -699,13 +811,13 @@ export async function generarComprobantePDF({
     doc.text(formatARS(it.subtotal), colSubX, cursorY + 3.5, { align: 'right' });
     doc.setFont('helvetica', 'normal');
 
-    doc.setDrawColor(232, 236, 241);
-    doc.setLineWidth(0.2);
+    doc.setDrawColor(esMinimalHeader ? 226 : 203, esMinimalHeader ? 232 : 213, esMinimalHeader ? 240 : 225);
+    doc.setLineWidth(esMinimalHeader ? 0.18 : 0.25);
     doc.line(M, cursorY + altoFila - 1, W - M, cursorY + altoFila - 1);
     cursorY += altoFila;
   });
 
-  cursorY += 5;
+  cursorY += esMinimalHeader ? 8 : 5;
 
   // 8. Bloque de Totales + Observaciones
   const totalBoxW = 76;
@@ -722,13 +834,25 @@ export async function generarComprobantePDF({
     const lineasObs = doc.splitTextToSize(textoFinalObs, obsW - 6);
     const altoObs = Math.max(totalBoxH, lineasObs.length * 4.2 + 9);
 
-    doc.setFillColor(248, 250, 252);
-    doc.setDrawColor(226, 232, 240);
-    doc.roundedRect(obsX, cursorY, obsW, altoObs, 2.5, 2.5, 'FD');
+    if (esModernoHeader) {
+      doc.setFillColor(...rgbSoft);
+      doc.setDrawColor(...rgbMid);
+      doc.setLineWidth(0.35);
+      doc.roundedRect(obsX, cursorY, obsW, altoObs, 2.5, 2.5, 'FD');
+    } else if (esClasicoHeader) {
+      doc.setFillColor(255, 255, 255);
+      doc.setDrawColor(148, 163, 184);
+      doc.setLineWidth(0.4);
+      doc.rect(obsX, cursorY, obsW, altoObs, 'FD');
+    } else {
+      // Minimalista: sin caja cerrada
+      doc.setFillColor(...rgb);
+      doc.rect(obsX, cursorY + 1, 0.9, altoObs - 2, 'F');
+    }
 
     const textObsX = obsX + 3.5;
 
-    doc.setTextColor(...rgbTextoMarcaSobreBlanco);
+    doc.setTextColor(...(esClasicoHeader ? [51, 65, 85] : rgbTextoMarcaSobreBlanco));
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(7.6);
     doc.text(
@@ -742,16 +866,42 @@ export async function generarComprobantePDF({
     doc.text(lineasObs, textObsX, cursorY + 9.5);
   }
 
-  // Caja de Total General a la derecha (siempre con contraste legible)
-  doc.setFillColor(...rgb);
-  doc.roundedRect(totalBoxX, cursorY, totalBoxW, totalBoxH, 3, 3, 'F');
-  doc.setTextColor(...rgbTextoSobreMarca);
-
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8.2);
-  doc.text('IMPORTE TOTAL', totalBoxX + 4.5, cursorY + 6.2);
-  doc.setFontSize(14.5);
-  doc.text(formatARS(totalGeneral), totalBoxX + totalBoxW - 4.5, cursorY + 13.8, { align: 'right' });
+  // Caja de Total General a la derecha — diferenciada según plantilla
+  if (esModernoHeader) {
+    doc.setFillColor(...rgb);
+    doc.roundedRect(totalBoxX, cursorY, totalBoxW, totalBoxH, 3, 3, 'F');
+    doc.setTextColor(...rgbTextoSobreMarca);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.2);
+    doc.text('IMPORTE TOTAL', totalBoxX + 4.5, cursorY + 6.2);
+    doc.setFontSize(14.5);
+    doc.text(formatARS(totalGeneral), totalBoxX + totalBoxW - 4.5, cursorY + 13.8, { align: 'right' });
+  } else if (esMinimalHeader) {
+    // Minimalista: sin caja rellena, solo línea superior fina en color de marca
+    doc.setDrawColor(...rgb);
+    doc.setLineWidth(0.8);
+    doc.line(totalBoxX + 8, cursorY + 1, W - M, cursorY + 1);
+    doc.setTextColor(100, 116, 139);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.8);
+    doc.text('IMPORTE TOTAL', W - M, cursorY + 6.4, { align: 'right' });
+    doc.setTextColor(...rgbTextoMarcaSobreBlanco);
+    doc.setFontSize(15.5);
+    doc.text(formatARS(totalGeneral), W - M, cursorY + 13.8, { align: 'right' });
+  } else {
+    // Clásico: recuadro formal blanco/gris claro con borde oscuro y cifra en color de marca
+    doc.setFillColor(248, 250, 252);
+    doc.setDrawColor(30, 41, 59);
+    doc.setLineWidth(0.6);
+    doc.rect(totalBoxX, cursorY, totalBoxW, totalBoxH, 'FD');
+    doc.setTextColor(30, 41, 59);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.2);
+    doc.text('IMPORTE TOTAL', totalBoxX + 4.5, cursorY + 6.2);
+    doc.setTextColor(...rgbTextoMarcaSobreBlanco);
+    doc.setFontSize(14.5);
+    doc.text(formatARS(totalGeneral), totalBoxX + totalBoxW - 4.5, cursorY + 13.8, { align: 'right' });
+  }
 
   // 9. Pie reglamentario ARCA (QR + CAE + Vto. CAE) para FACTURA, o cierre cordial para PRESUPUESTO
   if (!esPresupuesto) {

@@ -56,7 +56,7 @@ test('FacturarTab: etiquetas claras de venta total, opciones de cobro y selector
 
   assert.match(src, /estadoPago === 'Pago Parcial' &&/);
   assert.match(src, /¿Cuánto te adelantaron hoy\? \(\$\)/);
-  assert.match(src, /Queda pendiente de cobro:/);
+  assert.match(src, /Saldo pendiente a cobrar/);
   assert.match(src, /¿Cómo te pagaron esa seña\?/);
 
   assert.match(src, /estadoPago === 'Pendiente de Cobro' &&/);

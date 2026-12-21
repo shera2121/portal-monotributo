@@ -16,7 +16,7 @@ function formatearCupo(val, singular, plural) {
   return `Hasta ${val} ${Number(val) === 1 ? singular : plural}`;
 }
 
-function buildPlanBulletsDynamic(plan) {
+export function buildPlanBulletsDynamic(plan) {
   const bullets = [];
   const uMax = Math.max(1, Number(plan.maxUnidadesExplotacion || 1));
   bullets.push(
@@ -34,14 +34,21 @@ function buildPlanBulletsDynamic(plan) {
   if (plan.habilitaDictadoVoz) modulos.push('Dictado voz');
   if (plan.habilitaSimuladorFacturacion) modulos.push('Simulador');
   if (plan.habilitaCuadernoCaja) modulos.push('Cuaderno Caja');
-  if (plan.habilitaPresupuestosPdf) modulos.push('Presupuestos PDF');
+  if (plan.habilitaPresupuestosPdf || plan.habilitaDisenoFactura) {
+    modulos.push('Presupuestos PDF y diseño');
+  }
   if (plan.habilitaEvaluadorPrestamos) modulos.push('Evaluador CFT');
+  if (plan.habilitaGastosFijos) modulos.push('Gastos Fijos');
+  if (plan.habilitaInformeMensual) modulos.push('Informe mensual');
   if (modulos.length > 0) {
     bullets.push(`Incluye: ${modulos.join(', ')}`);
   }
 
   const prioridadTxt = plan.etiquetaPrioridad || plan.prioridadConsulta || 'Estándar';
-  const canalesTxt = plan.canalesConsulta ? ` (${plan.canalesConsulta})` : '';
+  const canalesLista = Array.isArray(plan.canalesConsulta)
+    ? plan.canalesConsulta.map((c) => String(c || '').trim()).filter(Boolean).join(' · ')
+    : String(plan.canalesConsulta || '').trim();
+  const canalesTxt = canalesLista ? ` (${canalesLista})` : '';
   bullets.push(`Atención: ${prioridadTxt}${canalesTxt}`);
   return bullets;
 }

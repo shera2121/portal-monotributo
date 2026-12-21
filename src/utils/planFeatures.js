@@ -36,13 +36,7 @@ export const DEFAULT_PLANES_COMPARATIVA = [
     etiquetaPrioridad: 'Estándar (48h)',
     slaHorasHabiles: 48,
     canalesConsulta: 'Portal + WhatsApp estudio',
-    destacado: 'Ideal para arrancar ordenado',
-    bullets: [
-      'Hasta 1 unidad de explotación',
-      'Hasta 10 facturas ARCA/mes y 15 gastos',
-      'Hasta 1 extracto Banco/MP por mes',
-      'Atención Estándar (48h)'
-    ]
+    destacado: 'Ideal para arrancar ordenado'
   },
   {
     codigoPlan: 'PLUS',
@@ -52,18 +46,18 @@ export const DEFAULT_PLANES_COMPARATIVA = [
     badgeDestacado: 'Más elegido',
     honorarioMensualArs: 95000,
     honorarioDescripcion: '$95.000/mes · Plan Plus',
-    descripcionCorta: 'Automatización IA, caja diaria y simulador en tiempo real.',
-    notaServiciosExtra: 'Incluye lectura automática IA, dictado por voz y Cuaderno de Caja.',
+    descripcionCorta: 'Automatización IA, caja diaria, presupuestos PDF y simulador en tiempo real.',
+    notaServiciosExtra: 'Incluye lectura automática IA, dictado por voz, Cuaderno de Caja y presupuestos con tu marca.',
     maxUnidadesExplotacion: 2,
-    maxFacturasMes: null,
-    maxGastosMes: null,
-    maxExtractosMes: 3,
-    maxClientesAgenda: 100,
+    maxFacturasMes: 40,
+    maxGastosMes: 60,
+    maxExtractosMes: 4,
+    maxClientesAgenda: 50,
     habilitaSimuladorFacturacion: true,
     habilitaCuadernoCaja: true,
     habilitaAgruparVentasDia: true,
-    habilitaPresupuestosPdf: false,
-    habilitaDisenoFactura: false,
+    habilitaPresupuestosPdf: true,
+    habilitaDisenoFactura: true,
     habilitaEvaluadorPrestamos: true,
     habilitaGastosFijos: true,
     habilitaSubidaExtractos: true,
@@ -72,16 +66,10 @@ export const DEFAULT_PLANES_COMPARATIVA = [
     habilitaAsistenteGrIa: true,
     habilitaModoPc: true,
     prioridadConsulta: 'PRIORITARIA',
-    etiquetaPrioridad: 'Prioritaria (24h)',
+    etiquetaPrioridad: 'Prioritaria · Menos de 24 hs hábiles',
     slaHorasHabiles: 24,
-    canalesConsulta: 'Portal + WhatsApp prioritario',
-    destacado: 'Automatizá tickets con IA y dictado',
-    bullets: [
-      'Hasta 2 unidades de explotación',
-      'Facturas y gastos ilimitados · 3 extractos/mes',
-      'Simulador, Lectura IA, Dictado voz y Cuaderno de Caja',
-      'Atención Prioritaria (24h)'
-    ]
+    canalesConsulta: 'WhatsApp · Asistente GR · Email',
+    destacado: 'Automatizá tickets con IA y dictado'
   },
   {
     codigoPlan: 'ELITE',
@@ -92,7 +80,7 @@ export const DEFAULT_PLANES_COMPARATIVA = [
     honorarioMensualArs: 135000,
     honorarioDescripcion: '$135.000/mes · Plan Elite',
     descripcionCorta: 'Máxima capacidad operativa, presupuestos con marca y atención preferencial.',
-    notaServiciosExtra: 'Hasta 3 unidades de explotación y SLA preferencial de 4h hábiles.',
+    notaServiciosExtra: 'Hasta 3 unidades de explotación y atención preferencial en el día.',
     maxUnidadesExplotacion: 3,
     maxFacturasMes: null,
     maxGastosMes: null,
@@ -111,16 +99,10 @@ export const DEFAULT_PLANES_COMPARATIVA = [
     habilitaAsistenteGrIa: true,
     habilitaModoPc: true,
     prioridadConsulta: 'PREFERENCIAL',
-    etiquetaPrioridad: 'Preferencial (4h)',
-    slaHorasHabiles: 4,
-    canalesConsulta: 'Portal + WhatsApp directo + Llamada programada',
-    destacado: 'Gestión completa con imagen propia',
-    bullets: [
-      'Hasta 3 unidades de explotación',
-      'Comprobantes y extractos ilimitados',
-      'Presupuestos PDF con marca y todas las funciones IA',
-      'Atención Preferencial (4h)'
-    ]
+    etiquetaPrioridad: 'Preferencial · Atención prioritaria en el día',
+    slaHorasHabiles: 8,
+    canalesConsulta: 'WhatsApp · Asistente GR · Email · Llamada',
+    destacado: 'Gestión completa con imagen propia'
   }
 ];
 
@@ -221,23 +203,33 @@ export function resolvePlanesComparativa(source) {
       const presupRaw = parseBooleanFlag(
         item?.habilitaPresupuestosPdf ?? item?.Habilita_Presupuestos_PDF
       );
+      const nombreVisibleFinal = String(
+        item?.nombreVisible || item?.nombre || base.nombreVisible
+      ).trim();
+      const lecturaIaRaw = parseBooleanFlag(
+        item?.habilitaLecturaIaGastos ?? item?.lecturaIaGastos
+      );
       return {
         ...base,
         ...item,
         codigoPlan: normalizePlanCode(item?.codigoPlan || item?.codigo, base.codigoPlan),
+        nombreVisible: nombreVisibleFinal,
         habilitaDisenoFactura:
           disenoRaw !== undefined
             ? disenoRaw
             : presupRaw !== undefined
               ? presupRaw
               : base.habilitaDisenoFactura,
+        habilitaLecturaIaGastos:
+          lecturaIaRaw !== undefined ? lecturaIaRaw : base.habilitaLecturaIaGastos,
         honorarioMensualArs:
           Number(item?.honorarioMensualArs ?? item?.honorarioMensual ?? base.honorarioMensualArs) ||
           base.honorarioMensualArs,
         maxUnidadesExplotacion:
           Number(item?.maxUnidadesExplotacion ?? base.maxUnidadesExplotacion) ||
           base.maxUnidadesExplotacion,
-        canalesConsulta: formatCanalesConsultaText(item?.canalesConsulta, base.canalesConsulta)
+        canalesConsulta: formatCanalesConsultaText(item?.canalesConsulta, base.canalesConsulta),
+        bullets: Array.isArray(item?.bullets) && item.bullets.length > 0 ? item.bullets : undefined
       };
     })
     .filter((p) => p.activo !== false)
@@ -339,17 +331,20 @@ export function resolvePlanConfig(source) {
               rawConfig?.Habilita_Diseno_Factura ??
               rawConfig?.permisos?.disenoFactura
           )
-        : parseBooleanFlag(rawConfig?.[cfgKey]);
+        : cfgKey === 'habilitaLecturaIaGastos'
+          ? parseBooleanFlag(rawConfig?.habilitaLecturaIaGastos ?? rawConfig?.lecturaIaGastos)
+          : parseBooleanFlag(rawConfig?.[cfgKey]);
+    const rawPresupFlag =
+      cfgKey === 'habilitaDisenoFactura'
+        ? parseBooleanFlag(rawConfig?.habilitaPresupuestosPdf ?? rawConfig?.Habilita_Presupuestos_PDF)
+        : undefined;
     if (rawFlag !== undefined) {
       merged[cfgKey] = rawFlag;
+    } else if (cfgKey === 'habilitaDisenoFactura' && rawPresupFlag !== undefined) {
+      // Fallback retrocompatible mientras Config_Planes_Monotributo no tenga la columna Habilita_Diseno_Factura
+      merged[cfgKey] = rawPresupFlag;
     } else if (typeof legacyFeatures?.[legacyKey] === 'boolean') {
       merged[cfgKey] = legacyFeatures[legacyKey];
-    } else if (
-      cfgKey === 'habilitaDisenoFactura' &&
-      typeof rawConfig?.habilitaPresupuestosPdf === 'boolean'
-    ) {
-      // Fallback retrocompatible mientras Config_Planes_Monotributo no tenga la columna Habilita_Diseno_Factura
-      merged[cfgKey] = rawConfig.habilitaPresupuestosPdf;
     } else {
       merged[cfgKey] = Boolean(fallback[cfgKey]);
     }

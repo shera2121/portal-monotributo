@@ -234,7 +234,7 @@ export default function VentasTab({
     if (!subTabExterna) return;
     if (subTabExterna === 'fiados' || subTabExterna === 'caja') {
       const targetSubTab = subTabExterna === 'fiados' ? 'pendientes' : 'caja';
-      if (esComercio) {
+      if (permiteCuadernoCaja) {
         setVista('caja');
         setCajaSubTab(targetSubTab);
       } else {
@@ -252,11 +252,11 @@ export default function VentasTab({
     } else {
       setVista(subTabExterna);
     }
-  }, [subTabExterna, subTabNonce, esComercio, unidades, onSeleccionarUnidad]);
+  }, [subTabExterna, subTabNonce, permiteCuadernoCaja, esComercio, unidades, onSeleccionarUnidad]);
 
-  // Seguridad de vista: Caja Rápida requiere unidad COMERCIO y módulo habilitado
+  // Caja Rápida disponible siempre que el plan habilite habilitaCuadernoCaja (Comercio o Servicios)
   const vistaEfectiva =
-    vista === 'caja' && (!esComercio || !permiteCuadernoCaja) ? 'factura' : vista;
+    vista === 'caja' && !permiteCuadernoCaja ? 'factura' : vista;
 
   const handleFacturarMovimientoIndividual = (mov) => {
     if (!mov) return;
@@ -353,7 +353,9 @@ export default function VentasTab({
   };
 
   const botonesVista = [
-    ...(esComercio ? [{ id: 'caja', label: 'Caja Rápida', Icon: BookOpen }] : []),
+    ...(permiteCuadernoCaja || esComercio
+      ? [{ id: 'caja', label: 'Caja Rápida', Icon: BookOpen }]
+      : []),
     { id: 'factura', label: 'Factura C', Icon: Receipt },
     { id: 'presupuesto', label: 'Presupuestos', Icon: FileSpreadsheet },
     { id: 'clientes', label: 'Clientes', Icon: Users },
@@ -418,7 +420,7 @@ export default function VentasTab({
         </button>
       </div>
 
-      {esComercio && vistaEfectiva === 'caja' && (
+      {permiteCuadernoCaja && vistaEfectiva === 'caja' && (
         <ErrorBoundary
           compacto
           nombreModulo="Caja Rápida"
@@ -519,6 +521,7 @@ export default function VentasTab({
             clientePreseleccionado={clientePreseleccionado}
             onLimpiarClientePreseleccionado={() => setClientePreseleccionado(null)}
             onIrAHistorial={() => setVista('historial')}
+            onIrACobros={() => setVista('pendientes')}
             onSolicitarFactura={onSolicitarFactura}
             onGuardarPdfEstilizado={onGuardarPdfEstilizado}
             onAbrirUpgradePlan={onAbrirUpgradePlan}
