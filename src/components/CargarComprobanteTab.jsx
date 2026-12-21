@@ -810,7 +810,11 @@ export default function CargarComprobanteTab({
           ? 'Compra de mercadería'
           : clasificacion === 'Gasto operativo'
             ? 'Gastos operativos'
-            : clasificacion || 'Gastos operativos';
+            : clasificacion === 'Gasto personal'
+              ? 'Gasto personal'
+              : clasificacion === 'Bien de uso'
+                ? 'Bien de uso'
+                : clasificacion || 'Gastos operativos';
 
       const res = await onSubirComprobante({
         clasificacion: clasificacion || '',
@@ -1579,6 +1583,89 @@ export default function CargarComprobanteTab({
                 );
               })}
             </div>
+
+            {!esModoConciliacion && !esPagoVep && !esPagoHonorarios && (
+              <div className="pt-2 space-y-1.5">
+                <span className="text-[11px] font-extrabold text-slate-600 block">
+                  ¿Este gasto es del negocio o personal?
+                </span>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  {[
+                    {
+                      id: 'NEGOCIO',
+                      titulo: 'Del negocio',
+                      sub: 'computa en tope 40%/80%',
+                      activo:
+                        clasificacion !== 'Gasto personal' && clasificacion !== 'Bien de uso',
+                      clsActivo: 'bg-petroleo text-white border-petroleo shadow-sm',
+                      onClick: () => {
+                        marcarCampoEditado('clasificacion');
+                        if (
+                          clasificacion === 'Gasto personal' ||
+                          clasificacion === 'Bien de uso'
+                        ) {
+                          setClasificacion(
+                            obtenerClasificacionGastoPorUnidad(unidadActiva, cliente)
+                          );
+                        }
+                      }
+                    },
+                    {
+                      id: 'PERSONAL',
+                      titulo: 'Personal',
+                      sub: 'no suma al 40%/80%',
+                      activo: clasificacion === 'Gasto personal',
+                      clsActivo: 'bg-violet-700 text-white border-violet-700 shadow-sm',
+                      onClick: () => {
+                        marcarCampoEditado('clasificacion');
+                        setClasificacion('Gasto personal');
+                      }
+                    },
+                    {
+                      id: 'BIEN_DE_USO',
+                      titulo: 'Bien de uso / Inversión',
+                      sub: 'no suma al 40%/80%',
+                      activo: clasificacion === 'Bien de uso',
+                      clsActivo: 'bg-sky-700 text-white border-sky-700 shadow-sm',
+                      onClick: () => {
+                        marcarCampoEditado('clasificacion');
+                        setClasificacion('Bien de uso');
+                      }
+                    }
+                  ].map((op) => (
+                    <button
+                      key={op.id}
+                      type="button"
+                      onClick={op.onClick}
+                      className={`p-2.5 rounded-2xl border-2 text-left transition leading-snug ${
+                        op.activo
+                          ? op.clsActivo
+                          : 'bg-white text-slate-700 border-slate-200 hover:border-petroleo/40'
+                      }`}
+                    >
+                      <span className="block text-[11px] font-extrabold">{op.titulo}</span>
+                      <span
+                        className={`block text-[10px] font-medium mt-0.5 ${
+                          op.activo ? 'text-white/85' : 'text-slate-500'
+                        }`}
+                      >
+                        {op.sub}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+                {clasificacion === 'Gasto personal' && (
+                  <p className="text-[10px] font-semibold text-violet-900 bg-violet-50 border border-violet-200 rounded-xl px-3 py-1.5">
+                    No computa en el límite del 40%/80% (Art. 20 inc. k). Se monitorea aparte frente a tus ingresos declarados (Art. 20 inc. e).
+                  </p>
+                )}
+                {clasificacion === 'Bien de uso' && (
+                  <p className="text-[10px] font-semibold text-sky-900 bg-sky-50 border border-sky-200 rounded-xl px-3 py-1.5">
+                    Los bienes de uso o inversiones (ej. maquinaria, rodado, PC de trabajo) no computan en el tope del 40%/80% (Art. 20 inc. k).
+                  </p>
+                )}
+              </div>
+            )}
 
             {onIrAMiMonotributoPago && (
               <button

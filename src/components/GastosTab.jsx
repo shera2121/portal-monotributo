@@ -11,7 +11,11 @@ import {
   normalizarTextoSinAcentos,
   parseMontoSeguro
 } from '../utils/fiscalCalculations.js';
-import { esResumenBancarioOMercadoPago } from '../utils/ocrMapper.js';
+import {
+  esBienDeUsoGasto,
+  esGastoComputableArt20IncK,
+  esGastoPersonalArt20IncE
+} from '../utils/ocrMapper.js';
 import CargarComprobanteTab from './CargarComprobanteTab.jsx';
 import HistorialTab from './HistorialTab.jsx';
 import SelectorUnidadesBar from './SelectorUnidadesBar.jsx';
@@ -62,17 +66,27 @@ export default function GastosTab({
   const resumenMensual = useMemo(() => {
     const delMes = (Array.isArray(comprasGastos) ? comprasGastos : []).filter((g) => {
       if (!g || typeof g !== 'object') return false;
-      if (String(g.estado || '').toLowerCase().includes('duplicado')) return false;
-      if (esResumenBancarioOMercadoPago(g)) return false;
       const p = g.periodo || String(g.fecha || '').slice(0, 7);
       return p === periodoActual;
     });
 
     let totalMercaderia = 0;
     let totalOperativos = 0;
+    let totalPersonales = 0;
+    let totalBienesDeUso = 0;
 
     delMes.forEach((g) => {
       const imp = parseMontoSeguro(g.importe ?? g.total, 0);
+      if (!(imp > 0)) return;
+      if (esGastoPersonalArt20IncE(g)) {
+        totalPersonales += imp;
+        return;
+      }
+      if (esBienDeUsoGasto(g)) {
+        totalBienesDeUso += imp;
+        return;
+      }
+      if (!esGastoComputableArt20IncK(g)) return;
       const txt = normalizarTextoSinAcentos(g.categoriaGasto || g.clasificacion || '');
       const esMercaderia =
         txt.includes('mercader') || txt.includes('compra / proveedor') || txt.includes('compra/proveedor');
@@ -83,6 +97,8 @@ export default function GastosTab({
     return {
       totalMercaderia: Math.round(totalMercaderia * 100) / 100,
       totalOperativos: Math.round(totalOperativos * 100) / 100,
+      totalPersonales: Math.round(totalPersonales * 100) / 100,
+      totalBienesDeUso: Math.round(totalBienesDeUso * 100) / 100,
       totalMes: Math.round((totalMercaderia + totalOperativos) * 100) / 100
     };
   }, [comprasGastos, periodoActual]);
@@ -179,6 +195,21 @@ export default function GastosTab({
                 </strong>
               </div>
             </div>
+
+            {(resumenMensual.totalPersonales > 0 || resumenMensual.totalBienesDeUso > 0) && (
+              <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px]">
+                {resumenMensual.totalPersonales > 0 && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-violet-50 border border-violet-200 px-2.5 py-1 font-bold text-violet-900">
+                    Personal: <strong className="tabular-nums">{formatARS(resumenMensual.totalPersonales)}</strong> (no suma al 40%/80%)
+                  </span>
+                )}
+                {resumenMensual.totalBienesDeUso > 0 && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-sky-50 border border-sky-200 px-2.5 py-1 font-bold text-sky-900">
+                    Bien de uso: <strong className="tabular-nums">{formatARS(resumenMensual.totalBienesDeUso)}</strong> (no suma al 40%/80%)
+                  </span>
+                )}
+              </div>
+            )}
           </div>
 
           <HistorialTab

@@ -14,7 +14,11 @@ import {
   parseMontoSeguro
 } from './fiscalCalculations.js';
 import { guardarJsonSeguro, leerJsonSeguro } from './storage.js';
-import { esResumenBancarioOMercadoPago } from './ocrMapper.js';
+import {
+  esDentroUltimos12Meses,
+  esGastoComputableArt20IncK,
+  esGastoPersonalArt20IncE
+} from './ocrMapper.js';
 
 export { PRECIO_UNITARIO_MAXIMO_BIENES };
 export const MAX_UNIDADES_EXPLOTACION = 3;
@@ -270,7 +274,8 @@ export function calcularReglasCruzadasMixtas({
   unidades = [],
   ventas = [],
   comprasGastos = [],
-  movimientosCuaderno = []
+  movimientosCuaderno = [],
+  fechaReferencia = new Date()
 } = {}) {
   const unidadesNorm = normalizarUnidadesCliente(cliente, unidades?.length ? unidades : null);
   const unidadPrincipal = unidadesNorm.find((u) => u.esPrincipal) || unidadesNorm[0];
@@ -439,12 +444,21 @@ export function calcularReglasCruzadasMixtas({
   });
 
   let sumaComprasListado = 0;
-  (Array.isArray(comprasGastos) ? comprasGastos : []).forEach((g) => {
+  let gastosPersonales12m = 0;
+  const listaComprasMix = Array.isArray(comprasGastos) ? comprasGastos : [];
+  listaComprasMix.forEach((g) => {
     if (!g || typeof g !== 'object') return;
-    if (String(g.estado || '').toLowerCase().includes('duplicado')) return;
-    if (esResumenBancarioOMercadoPago(g)) return;
+    if (!esDentroUltimos12Meses(g.fecha, fechaReferencia)) return;
     const monto = parseMontoSeguro(g.importe ?? g.total, 0);
     if (monto <= 0) return;
+
+    if (esGastoPersonalArt20IncE(g)) {
+      gastosPersonales12m += monto;
+      return;
+    }
+
+    if (!esGastoComputableArt20IncK(g)) return;
+
     sumaComprasListado += monto;
 
     const catTxt = normalizarTextoSinAcentos(g.categoriaGasto || g.clasificacion || '');
@@ -470,12 +484,31 @@ export function calcularReglasCruzadasMixtas({
     }
   });
 
-  const totalGastosArt20 = Math.max(parseMontoSeguro(cliente?.Total_Compras_Gastos, 0), sumaComprasListado);
+  const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+  // Evitar contaminar el tope Art. 20 inc. k con totales brutos históricos vía Math.max:
+  // si tenemos el detalle real de comprobantes, usamos la suma filtrada de los últimos 12 meses.
+  const totalGastosArt20 =
+    listaComprasMix.length > 0
+      ? round2(sumaComprasListado)
+      : parseMontoSeguro(cliente?.Total_Compras_Gastos, 0);
+  const totalGastosPersonales =
+    listaComprasMix.length > 0
+      ? round2(gastosPersonales12m)
+      : parseMontoSeguro(cliente?.Total_Gastos_Personales, 0);
   const porcentajeArt20 =
     limiteArt20 > 0 ? Math.round(((totalGastosArt20 / limiteArt20) * 100) * 10) / 10 : 0;
   const alertaExclusionArt20 = totalGastosArt20 > limiteArt20;
   const alertaPreventivaArt20 =
     !alertaExclusionArt20 && totalGastosArt20 / limiteArt20 >= UMBRAL_ALERTA_PREVENTIVA_ART20;
+  const excesoPersonalesSobreIngresos = Math.max(0, round2(totalGastosPersonales - totalIngresosUnificado));
+  const alertaGastosPersonalesIncE =
+    totalGastosPersonales > 0 && totalGastosPersonales > totalIngresosUnificado;
+  const porcentajePersonalesSobreIngresos =
+    totalIngresosUnificado > 0
+      ? Math.round(((totalGastosPersonales / totalIngresosUnificado) * 100) * 10) / 10
+      : totalGastosPersonales > 0
+        ? 100
+        : 0;
 
   // 4. Consolidación de parámetros físicos (m², kWh anuales, alquileres devengados)
   const superficieTotalM2 = Math.round(
@@ -546,6 +579,15 @@ export function calcularReglasCruzadasMixtas({
       exceso: Math.max(0, totalGastosArt20 - limiteArt20),
       alertaPreventiva: alertaPreventivaArt20,
       alertaExclusion: alertaExclusionArt20
+    },
+    art20IncE: {
+      totalGastosPersonales,
+      ingresosDeclarados: totalIngresosUnificado,
+      topeCategoria: topeCat,
+      excesoSobreIngresos: excesoPersonalesSobreIngresos,
+      porcentajeSobreIngresos: porcentajePersonalesSobreIngresos,
+      alertaPreventiva: alertaGastosPersonalesIncE,
+      superaTopeCategoria: totalGastosPersonales > 0 && totalGastosPersonales > topeCat
     },
     parametrosFisicos: {
       superficieTotalM2,

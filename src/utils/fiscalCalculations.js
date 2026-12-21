@@ -999,6 +999,10 @@ export const normalizarCliente = (raw = {}, index = 0) => {
       raw.Total_Compras_Gastos ?? raw.comprasGastosAcumulados ?? raw['Compras Acumuladas Bot ($)'],
       0
     ),
+    Total_Gastos_Personales: parseMontoSeguro(
+      raw.Total_Gastos_Personales ?? raw.gastosPersonalesAcumulados ?? raw['Gastos Personales 12m ($)'],
+      0
+    ),
     Estado: String(
       raw.Estado || raw.estado || raw['Estado Cliente'] || raw['Estado_Cliente'] || ''
     ).trim(),
@@ -1112,8 +1116,10 @@ export function calcularEstadoMonotributo(cliente, montoSimuladoVentas = 0, mont
   const cli = cliente || CLIENTE_PLANTILLA_NEUTRO;
   const ventasBase = parseMontoSeguro(cli?.Total_Ventas_Facturadas);
   const comprasBase = parseMontoSeguro(cli?.Total_Compras_Gastos);
+  const gastosPersonalesBase = parseMontoSeguro(cli?.Total_Gastos_Personales);
   const simVentas = parseMontoSeguro(montoSimuladoVentas);
   const simCompras = parseMontoSeguro(montoSimuladoCompras);
+  const alertaGastosPersonalesIncE = gastosPersonalesBase > 0 && gastosPersonalesBase > ventasBase;
 
   const ventasTotales = ventasBase + simVentas;
   const comprasTotales = comprasBase + simCompras;
@@ -1291,6 +1297,8 @@ export function calcularEstadoMonotributo(cliente, montoSimuladoVentas = 0, mont
   return {
     ventasBase,
     comprasBase,
+    gastosPersonalesBase,
+    alertaGastosPersonalesIncE,
     simVentas,
     simCompras,
     ventasTotales,

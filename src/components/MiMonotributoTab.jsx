@@ -1422,10 +1422,10 @@ export default function MiMonotributoTab({
               <div className="flex items-center justify-between gap-2">
                 <div>
                   <h3 className="text-sm font-black text-petroleo">
-                    Control de gastos
+                    Control de gastos ({rm.art20.porcentajeLimiteTexto} de Cat. K)
                   </h3>
                   <p className="text-[11px] text-slate-500">
-                    Compras y gastos acumulados frente a tu límite anual permitido
+                    Solo gastos de tu actividad (últimos 12 meses)
                   </p>
                 </div>
                 <span
@@ -1468,6 +1468,34 @@ export default function MiMonotributoTab({
                   </strong>
                 </div>
               </div>
+
+              {(rm.art20IncE?.totalGastosPersonales || 0) > 0 && (
+                <div
+                  className={`rounded-2xl border p-3 space-y-1.5 text-[11px] ${
+                    rm.art20IncE.alertaPreventiva
+                      ? 'bg-amber-50 border-amber-300 text-amber-950'
+                      : 'bg-violet-50/60 border-violet-200 text-violet-950'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="font-extrabold">Gastos personales (12 meses)</span>
+                    <strong className="font-black tabular-nums">
+                      {formatARS(rm.art20IncE.totalGastosPersonales)}
+                    </strong>
+                  </div>
+                  <p className="text-[10px] font-semibold opacity-90">
+                    No suman al tope 40%/80% (Art. 20 inc. k). Comparativa Art. 20 inc. e: ingresos facturados {formatARS(rm.art20IncE.ingresosDeclarados)} · tope Cat. {rm.categoriaActual}: {formatARS(rm.art20IncE.topeCategoria)}.
+                  </p>
+                  {rm.art20IncE.alertaPreventiva && (
+                    <div className="flex items-start gap-1.5 pt-0.5 text-[10px] font-bold text-amber-900">
+                      <AlertTriangle className="w-3.5 h-3.5 text-amber-700 shrink-0 mt-0.5" />
+                      <span>
+                        Aviso preventivo (Art. 20 inc. e): tus gastos personales superan tus ingresos declarados en {formatARS(rm.art20IncE.excesoSobreIngresos)}. Conviene justificar el origen de fondos con el estudio.
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
             </section>
             </div>
 

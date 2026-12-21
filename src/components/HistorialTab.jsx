@@ -37,9 +37,19 @@ import {
   leerMetaFacturaLocal
 } from '../utils/marcaDiseno.js';
 import { generarComprobantePDF } from '../utils/pdfComprobante.js';
+import {
+  esBienDeUsoGasto,
+  esGastoPersonalArt20IncE
+} from '../utils/ocrMapper.js';
 import LoadingOverlay from './LoadingOverlay.jsx';
 
 const FILTROS_TIPO_DOCUMENTO = ['Todos', 'VEP', 'Constancia', 'F. 184', 'F. 152', 'Factura / NC'];
+const FILTROS_TIPO_GASTO = [
+  { id: 'Todos', label: 'Todos' },
+  { id: 'NEGOCIO', label: 'Del negocio' },
+  { id: 'PERSONAL', label: 'Personal' },
+  { id: 'BIEN_DE_USO', label: 'Bien de uso' }
+];
 
 function esDocumentoFacturaONc(doc) {
   if (!doc || typeof doc !== 'object') return false;
@@ -105,6 +115,7 @@ export default function HistorialTab({
   };
   const [periodo, setPeriodo] = useState('Todos');
   const [filtroTipoDoc, setFiltroTipoDoc] = useState('Todos');
+  const [filtroTipoGasto, setFiltroTipoGasto] = useState('Todos');
   const [busqueda, setBusqueda] = useState('');
   const [visorItem, setVisorItem] = useState(null);
   const [overlayMsg, setOverlayMsg] = useState('');
@@ -137,6 +148,13 @@ export default function HistorialTab({
     return listaActual.filter((item) => {
       const itemPeriodo = item.periodo || String(item.fecha || '').slice(0, 7);
       if (periodo !== 'Todos' && itemPeriodo !== periodo) return false;
+      if (solapa === 'compras' && filtroTipoGasto !== 'Todos') {
+        const esPer = esGastoPersonalArt20IncE(item);
+        const esBdu = esBienDeUsoGasto(item);
+        if (filtroTipoGasto === 'PERSONAL' && !esPer) return false;
+        if (filtroTipoGasto === 'BIEN_DE_USO' && !esBdu) return false;
+        if (filtroTipoGasto === 'NEGOCIO' && (esPer || esBdu)) return false;
+      }
       if (!q) return true;
 
       const campos = [
@@ -148,6 +166,7 @@ export default function HistorialTab({
         item.descripcion,
         item.proveedor,
         item.clasificacion,
+        item.categoriaGasto,
         item.observacion,
         item.estado,
         item.motivoObservacion,
@@ -159,7 +178,7 @@ export default function HistorialTab({
 
       return campos.includes(q);
     });
-  }, [listaActual, periodo, busqueda, solapa]);
+  }, [listaActual, periodo, busqueda, solapa, filtroTipoGasto]);
 
   // Filtrado de Documentos del Estudio (VEPs, Constancias, Facturas y NC)
   const documentosFiltrados = useMemo(() => {
@@ -734,6 +753,32 @@ export default function HistorialTab({
               </div>
             </div>
 
+            {solapa === 'compras' && (
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {FILTROS_TIPO_GASTO.map((f) => {
+                  const activo = filtroTipoGasto === f.id;
+                  return (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setFiltroTipoGasto(f.id)}
+                      className={`px-3 py-1 rounded-full text-[11px] font-extrabold border transition ${
+                        activo
+                          ? f.id === 'PERSONAL'
+                            ? 'bg-violet-700 text-white border-violet-700'
+                            : f.id === 'BIEN_DE_USO'
+                              ? 'bg-sky-700 text-white border-sky-700'
+                              : 'bg-petroleo text-white border-petroleo'
+                          : 'bg-slate-50 text-slate-600 border-slate-200 hover:border-petroleo/40'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
             {/* Barra superior de totales filtrados */}
             <div className="bg-petroleo text-white rounded-2xl px-4 py-3 flex items-center justify-between gap-2">
               <div>
@@ -927,6 +972,16 @@ export default function HistorialTab({
                       <span className="text-[11px] font-extrabold text-petroleo">
                         {solapa === 'ventas' ? item.tipoComprobante : item.clasificacion}
                       </span>
+                      {solapa === 'compras' && esGastoPersonalArt20IncE(item) && (
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[9px] font-black uppercase bg-violet-100 text-violet-900 border border-violet-200">
+                          Personal
+                        </span>
+                      )}
+                      {solapa === 'compras' && esBienDeUsoGasto(item) && (
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[9px] font-black uppercase bg-sky-100 text-sky-900 border border-sky-200">
+                          Bien de uso
+                        </span>
+                      )}
                     </div>
                     <h3 className="text-sm font-black text-slate-900 mt-0.5 leading-snug">
                       {solapa === 'ventas'

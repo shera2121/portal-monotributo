@@ -76,6 +76,8 @@ export function esResumenBancarioOMercadoPago(gasto = {}) {
 export const CLASIFICACIONES_COMPROBANTE = [
   'Compra / Proveedor',
   'Gasto operativo',
+  'Gasto personal',
+  'Bien de uso',
   'Resumen Bancario / Mercado Pago',
   'Pago VEP / Monotributo',
   'Pago Honorarios',
@@ -92,7 +94,118 @@ export const CLASIFICACIONES_GASTOS_COMUNES = [
 export function obtenerEtiquetaVisibleClasificacion(item = '') {
   if (item === 'Compra / Proveedor') return 'Compra de mercadería';
   if (item === 'Gasto operativo') return 'Gastos del negocio';
+  if (item === 'Gasto personal') return 'Gasto personal';
+  if (item === 'Bien de uso') return 'Bien de uso / Inversión';
   return String(item || '');
+}
+
+/**
+ * Devuelve true si el comprobante está duplicado, anulado o rechazado.
+ */
+export function esGastoAnuladoODuplicado(g = {}) {
+  if (!g || typeof g !== 'object') return true;
+  const est = normalizarTextoSinAcentos(g.estado || '');
+  return est.includes('duplicad') || est.includes('anulad') || est.includes('rechaz');
+}
+
+/**
+ * Devuelve true si el comprobante corresponde a Pago de VEP / Monotributo u Honorarios del Estudio.
+ */
+export function esPagoVepOHonorarios(g = {}) {
+  if (!g || typeof g !== 'object') return false;
+  const tipoOp = String(g.tipoOperacion || '').trim().toUpperCase();
+  if (tipoOp === 'PAGO_VEP' || tipoOp === 'PAGO_HONORARIOS') return true;
+  const texto = normalizarTextoSinAcentos(
+    [g.clasificacion, g.categoriaGasto, g.tipoComprobante].filter(Boolean).join(' ')
+  );
+  return (
+    texto.includes('pago vep') ||
+    texto.includes('monotributo') ||
+    /\bvep\b/.test(texto) ||
+    texto.includes('honorario')
+  );
+}
+
+/**
+ * Devuelve true si el gasto corresponde a consumo particular (Art. 20 inc. e).
+ */
+export function esGastoPersonalArt20IncE(g = {}) {
+  if (!g || typeof g !== 'object') return false;
+  if (esGastoAnuladoODuplicado(g)) return false;
+  const catNorm = normalizarTextoSinAcentos(g.categoriaGasto || '');
+  const clasifNorm = normalizarTextoSinAcentos(g.clasificacion || '');
+  const tipoNorm = normalizarTextoSinAcentos(g.tipoComprobante || '');
+  const texto = [catNorm, clasifNorm, tipoNorm].filter(Boolean).join(' | ');
+  if (
+    texto.includes('gasto personal') ||
+    texto.includes('consumo personal') ||
+    texto.includes('gastos personales')
+  ) {
+    return true;
+  }
+  return catNorm === 'personal' || clasifNorm === 'personal';
+}
+
+/**
+ * Devuelve true si el gasto corresponde a un Bien de uso / Inversión (excluido Art. 20 inc. k).
+ */
+export function esBienDeUsoGasto(g = {}) {
+  if (!g || typeof g !== 'object') return false;
+  const texto = normalizarTextoSinAcentos(
+    [g.categoriaGasto, g.clasificacion, g.tipoComprobante].filter(Boolean).join(' ')
+  );
+  return texto.includes('bien de uso') || texto.includes('bienes de uso');
+}
+
+/**
+ * Evalúa si una fecha cae dentro de los últimos 12 meses móviles respecto de fechaRef.
+ * Si no viene fecha (registros históricos sin fecha en fixtures), devuelve true.
+ */
+export function esDentroUltimos12Meses(fechaRaw, fechaRef = new Date()) {
+  if (fechaRaw === null || fechaRaw === undefined || String(fechaRaw).trim() === '') {
+    return true;
+  }
+  const ref =
+    fechaRef instanceof Date && !Number.isNaN(fechaRef.getTime()) ? fechaRef : new Date();
+  const corte = new Date(ref.getFullYear() - 1, ref.getMonth(), ref.getDate());
+  corte.setHours(0, 0, 0, 0);
+
+  let d = null;
+  if (fechaRaw instanceof Date && !Number.isNaN(fechaRaw.getTime())) {
+    d = new Date(fechaRaw.getFullYear(), fechaRaw.getMonth(), fechaRaw.getDate());
+  } else {
+    const iso = normalizarFechaOcr(fechaRaw);
+    if (!iso) return true;
+    const [y, m, day] = iso.split('-').map(Number);
+    d = new Date(y, (m || 1) - 1, day || 1);
+  }
+  d.setHours(0, 0, 0, 0);
+  return d.getTime() >= corte.getTime();
+}
+
+/**
+ * Devuelve true únicamente si el gasto es inherente a la actividad y computa en el
+ * tope del 40% (Servicios) / 80% (Cosas Muebles) sobre Categoría K (Art. 20 inc. k).
+ * Excluye: Gasto personal, Bien de uso, Resumen Bancario / MP, Pago VEP / Monotributo,
+ * Pago Honorarios, duplicados y anulados. Preserva compatibilidad con comprobantes
+ * históricos sin Categoria_Gasto cargada.
+ */
+export function esGastoComputableArt20IncK(
+  g = {},
+  { verificar12Meses = false, fechaReferencia = null } = {}
+) {
+  if (!g || typeof g !== 'object') return false;
+  if (esGastoAnuladoODuplicado(g)) return false;
+  const monto = parseMontoSeguro(g.importe ?? g.total ?? g.monto, 0);
+  if (!(monto > 0)) return false;
+  if (esResumenBancarioOMercadoPago(g)) return false;
+  if (esPagoVepOHonorarios(g)) return false;
+  if (esGastoPersonalArt20IncE(g)) return false;
+  if (esBienDeUsoGasto(g)) return false;
+  if (verificar12Meses && !esDentroUltimos12Meses(g.fecha, fechaReferencia || new Date())) {
+    return false;
+  }
+  return true;
 }
 
 export function obtenerClasificacionGastoPorUnidad(unidadActiva = null, cliente = null) {
@@ -132,6 +245,12 @@ export function normalizarClasificacionOcr(valor, contexto = {}) {
   }
   if (/honorario/i.test(combinado)) {
     return 'Pago Honorarios';
+  }
+  if (/gasto\s+personal|consumo\s+personal|gastos\s+personales/i.test(combinado)) {
+    return 'Gasto personal';
+  }
+  if (/bien(?:es)?\s+de\s+uso/i.test(combinado)) {
+    return 'Bien de uso';
   }
   if (/ticket|consumo|recibo/i.test(String(valor || contexto.tipoComprobante || '').toLowerCase())) {
     return 'Ticket / Otro';
@@ -437,9 +556,10 @@ export function normalizarRespuestaOcr(respuesta = null) {
     datos.impuestosInternos
   ]);
 
+  const categoriaGastoRaw = primerTexto([datos.categoriaGasto, datos.categoria_gasto]);
   const clasificacion = normalizarClasificacionOcr(
-    primerTexto([datos.clasificacion, datos.categoria]),
-    { tipoComprobante, tipoOperacion, proveedor, observacion }
+    primerTexto([categoriaGastoRaw, datos.clasificacion, datos.categoria]),
+    { tipoComprobante, tipoOperacion, proveedor, observacion, categoria: categoriaGastoRaw }
   );
 
   const esConciliacion =
@@ -484,6 +604,7 @@ export function normalizarRespuestaOcr(respuesta = null) {
   return {
     esConciliacion,
     clasificacion,
+    categoriaGasto: categoriaGastoRaw,
     tipoComprobante,
     tipoOperacion: esConciliacion ? 'CONCILIACION' : tipoOperacion,
     fecha,

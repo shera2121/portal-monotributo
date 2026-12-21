@@ -34,6 +34,10 @@ import {
 } from '../config.js';
 import { crearDatosDemoIniciales } from '../data/mockData.js';
 import {
+  esGastoComputableArt20IncK,
+  esGastoPersonalArt20IncE
+} from '../utils/ocrMapper.js';
+import {
   DEMO_RESERVED_CREDENTIALS,
   DEMO_SIMULATED_ACTION_MESSAGE,
   activarSesionDemoSessionStorage,
@@ -582,6 +586,7 @@ export function normalizarVentasCliente(rawVentas, cuitCliente = '', nombreClien
 
     items.push({
       ...row,
+      categoriaGasto: String(row.categoriaGasto || row.Categoria_Gasto || '').trim(),
       importe
     });
   }
@@ -633,6 +638,7 @@ export function normalizarComprasCliente(rawCompras, cuitCliente = '', nombreCli
 
     items.push({
       ...row,
+      categoriaGasto: String(row.categoriaGasto || row.Categoria_Gasto || '').trim(),
       importe
     });
   }
@@ -871,6 +877,9 @@ export function normalizarRespuestaPortal(data, cuitBuscado = '', pinBuscado = '
     }
     if (resumen.comprasGastosAcumulados !== undefined && cli.Total_Compras_Gastos === 0) {
       cli.Total_Compras_Gastos = parseMontoSeguro(resumen.comprasGastosAcumulados, 0);
+    }
+    if (resumen.gastosPersonalesAcumulados !== undefined && cli.Total_Gastos_Personales === 0) {
+      cli.Total_Gastos_Personales = parseMontoSeguro(resumen.gastosPersonalesAcumulados, 0);
     }
 
     // Si la respuesta filtró comprobantes ajenos y el cliente quedó con 0 comprobantes propios,
@@ -1608,8 +1617,15 @@ export async function uploadReceipt({
 
     db.comprasGastos = [nuevo, ...(db.comprasGastos || [])];
     if (!esConciliacion && nuevo.importe > 0) {
-      db.cliente.Total_Compras_Gastos = (Number(db.cliente.Total_Compras_Gastos) || 0) + nuevo.importe;
-      db.resumen12Meses.comprasGastosAcumulados = db.cliente.Total_Compras_Gastos;
+      if (esGastoPersonalArt20IncE(nuevo)) {
+        db.cliente.Total_Gastos_Personales =
+          (Number(db.cliente.Total_Gastos_Personales) || 0) + nuevo.importe;
+        db.resumen12Meses.gastosPersonalesAcumulados = db.cliente.Total_Gastos_Personales;
+      } else if (esGastoComputableArt20IncK(nuevo)) {
+        db.cliente.Total_Compras_Gastos =
+          (Number(db.cliente.Total_Compras_Gastos) || 0) + nuevo.importe;
+        db.resumen12Meses.comprasGastosAcumulados = db.cliente.Total_Compras_Gastos;
+      }
       if (db.cliente?.planInfo?.usoActual) {
         db.cliente.planInfo.usoActual.gastosMes =
           (Number(db.cliente.planInfo.usoActual.gastosMes) || 0) + 1;
@@ -1694,6 +1710,8 @@ export async function uploadReceipt({
     tipoUnidad: String(payload?.tipoUnidad || '').trim(),
     medioCobro: String(payload?.medioCobro || '').trim(),
     estadoFiscal: String(payload?.estadoFiscal || 'COMPROBANTE_GASTO').trim(),
+    ...(payload?.categoriaGasto ? { categoriaGasto: String(payload.categoriaGasto).trim() } : {}),
+    ...(payload?.clasificacion ? { clasificacion: String(payload.clasificacion).trim() } : {}),
     ...(estadoPagoNorm ? { estadoPago: estadoPagoNorm } : {}),
     ...(montoCanceladoNorm !== undefined ? { montoCancelado: montoCanceladoNorm } : {})
   };
