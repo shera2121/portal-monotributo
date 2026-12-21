@@ -7,7 +7,21 @@ import {
   Users,
   Wallet
 } from 'lucide-react';
-import { mapearMedioCobroACondicionVenta } from '../utils/cuadernoVentas.js';
+import { ARCA_DIRECT_MODE } from '../config.js';
+import {
+  mapearMedioCobroACondicionVenta,
+  reconciliarMovimientosConVentasArca
+} from '../utils/cuadernoVentas.js';
+import {
+  ESTADOS_PRESUPUESTO,
+  construirVentaDesdePresupuesto,
+  reconciliarPresupuestosConVentas,
+  resolverModalidadFacturacion
+} from '../utils/flujoComercial.js';
+import {
+  actualizarPresupuestoCliente,
+  leerPresupuestosCliente
+} from '../utils/marcaDiseno.js';
 import {
   findMinPlanForFeature,
   isFeatureEnabled,
@@ -41,6 +55,9 @@ export default function VentasTab({
   onEliminarMovimientoCuaderno,
   onCobrarFiadoCuaderno,
   onMarcarMovimientosFacturados,
+  onMarcarMovimientosFacturaPedida,
+  onLiberarMovimientoFacturaPedida,
+  onReconciliarMovimientosCuaderno,
   onCerrarCajaDiaria,
   onNotificarAlertaEstudio,
   onSolicitarFactura,
@@ -60,6 +77,9 @@ export default function VentasTab({
   const [clientePreseleccionado, setClientePreseleccionado] = useState(null);
 
   const esComercio = unidadActiva?.tipo === 'COMERCIO';
+  const modalidadFacturacion = resolverModalidadFacturacion(cliente, {
+    arcaDirectModeGlobal: ARCA_DIRECT_MODE
+  });
   const planCfg = resolvePlanConfig({ ...(planInfo || {}), planInfo, cliente });
   const planesComparativa = resolvePlanesComparativa({ cliente, planInfo });
   const permiteCuadernoCaja = isFeatureEnabled(planCfg, 'habilitaCuadernoCaja');
@@ -71,6 +91,36 @@ export default function VentasTab({
   useEffect(() => {
     setVista(defaultVistaPorUnidad(unidadActiva));
   }, [unidadActiva?.id, unidadActiva?.tipo]);
+
+  // Reconciliación automática al llegar ventas actualizadas desde el backend:
+  // si una factura manual pasó a Emitida/CAE, actualiza ventas y presupuestos en "Factura pedida".
+  useEffect(() => {
+    const cuitCli = cliente?.CUIT || '';
+    if (!cuitCli || !Array.isArray(ventas) || ventas.length === 0) return;
+
+    const { cambios: cambiosPres } = reconciliarPresupuestosConVentas(
+      leerPresupuestosCliente(cuitCli),
+      ventas
+    );
+    if (cambiosPres.length > 0) {
+      cambiosPres.forEach((c) => {
+        actualizarPresupuestoCliente(
+          cuitCli,
+          c.id,
+          c.destrabado
+            ? { estado: c.estado, solicitudVinculada: null }
+            : { estado: ESTADOS_PRESUPUESTO.FACTURADO, facturaVinculada: c.facturaVinculada }
+        );
+      });
+    }
+
+    if (onReconciliarMovimientosCuaderno) {
+      onReconciliarMovimientosCuaderno(ventas);
+    } else {
+      reconciliarMovimientosConVentasArca(cuitCli, ventas);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ventas, cliente?.CUIT]);
 
   // Navegación directa desde alertas accionables de Inicio
   useEffect(() => {
@@ -109,6 +159,12 @@ export default function VentasTab({
       condicionVenta: mov.condicionVentaSugerida || mapearMedioCobroACondicionVenta(mov.medioCobro),
       medioCobro: mov.medioCobro || 'Contado',
       receptorNombre: mov.clienteNombre || '',
+      receptorDocumento: mov.receptorDocumento || '',
+      receptorDomicilio: mov.receptorDomicilio || '',
+      condicionIvaReceptorId: mov.condicionIvaReceptorId || null,
+      condicionIvaDescripcion: mov.condicionIvaDescripcion || '',
+      presupuestoOrigenId: mov.presupuestoOrigenId || '',
+      presupuestoOrigenNumero: mov.presupuestoOrigenNumero || '',
       items: [
         {
           descripcion: mov.detalle || 'Venta de mostrador',
@@ -120,6 +176,38 @@ export default function VentasTab({
     });
     setVista('factura');
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleIrANuevaFactura = () => {
+    setPrefillVenta(null);
+    setClientePreseleccionado(null);
+    setVista('factura');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleAprobarPresupuestoComoVenta = async (pres, opciones = {}) => {
+    if (!pres) return null;
+    const payloadVenta = construirVentaDesdePresupuesto(pres, {
+      unidadActiva,
+      medioCobro: opciones.medioCobro || 'Transferencia / QR',
+      esSena: Boolean(opciones.esSena),
+      importeSena: opciones.importe
+    });
+    const nuevaVenta = await onAgregarMovimientoCuaderno?.(payloadVenta);
+    if (nuevaVenta?.id) {
+      actualizarPresupuestoCliente(cliente?.CUIT, pres.id, {
+        estado: ESTADOS_PRESUPUESTO.APROBADO,
+        ventaVinculadaId: nuevaVenta.id
+      });
+    }
+    return nuevaVenta;
+  };
+
+  const handleLiberarPresupuestoFacturaPedida = (pres) => {
+    if (!pres) return;
+    if (pres.ventaVinculadaId) {
+      onLiberarMovimientoFacturaPedida?.(pres.ventaVinculadaId);
+    }
   };
 
   const handleFacturarAgrupados = (movs = [], meta = null) => {
@@ -213,25 +301,36 @@ export default function VentasTab({
       </div>
 
       {esComercio && vistaEfectiva === 'caja' && (
-        <CajaRapidaPanel
-          key={`caja-${unidadActiva?.id || 'default'}-${cajaSubTab}-${subTabNonce}`}
-          cliente={cliente}
-          planInfo={planInfo}
-          unidadActiva={unidadActiva}
-          movimientos={movimientosCuaderno}
-          subTabInicial={cajaSubTab}
-          onAgregarMovimiento={onAgregarMovimientoCuaderno}
-          onAgregarAjusteEfectivo={onAgregarAjusteEfectivoCuaderno}
-          onEditarMovimiento={onEditarMovimientoCuaderno}
-          onEliminarMovimiento={onEliminarMovimientoCuaderno}
-          onCobrarFiado={onCobrarFiadoCuaderno}
-          onFacturarMovimiento={handleFacturarMovimientoIndividual}
-          onFacturarAgrupados={handleFacturarAgrupados}
-          onCerrarCajaDiaria={onCerrarCajaDiaria}
-          onNotificarAlertaEstudio={onNotificarAlertaEstudio}
-          onAbrirUpgradePlan={onAbrirUpgradePlan}
-          onToast={onToast}
-        />
+        <ErrorBoundary
+          compacto
+          nombreModulo="Caja Rápida"
+          resetKey={`${cliente?.CUIT || 'cli'}-caja-${unidadActiva?.id || 'default'}`}
+          onReset={() => setVista('caja')}
+          onVolverInicio={() => setVista('factura')}
+        >
+          <CajaRapidaPanel
+            key={`caja-${unidadActiva?.id || 'default'}-${cajaSubTab}-${subTabNonce}`}
+            cliente={cliente}
+            planInfo={planInfo}
+            unidadActiva={unidadActiva}
+            movimientos={movimientosCuaderno}
+            subTabInicial={cajaSubTab}
+            esModoAutomatico={modalidadFacturacion.esAutomatico}
+            onAgregarMovimiento={onAgregarMovimientoCuaderno}
+            onAgregarAjusteEfectivo={onAgregarAjusteEfectivoCuaderno}
+            onEditarMovimiento={onEditarMovimientoCuaderno}
+            onEliminarMovimiento={onEliminarMovimientoCuaderno}
+            onCobrarFiado={onCobrarFiadoCuaderno}
+            onFacturarMovimiento={handleFacturarMovimientoIndividual}
+            onFacturarAgrupados={handleFacturarAgrupados}
+            onLiberarFacturaPedida={onLiberarMovimientoFacturaPedida}
+            onIrANuevaFactura={handleIrANuevaFactura}
+            onCerrarCajaDiaria={onCerrarCajaDiaria}
+            onNotificarAlertaEstudio={onNotificarAlertaEstudio}
+            onAbrirUpgradePlan={onAbrirUpgradePlan}
+            onToast={onToast}
+          />
+        </ErrorBoundary>
       )}
 
       {(vistaEfectiva === 'factura' || vistaEfectiva === 'presupuesto') && (
@@ -254,14 +353,49 @@ export default function VentasTab({
             prefillVenta={prefillVenta}
             onLimpiarPrefillVenta={() => setPrefillVenta(null)}
             onFacturaEmitida={(info) => {
-              if (Array.isArray(info?.movimientosIds) && info.movimientosIds.length > 0) {
-                onMarcarMovimientosFacturados?.(info.movimientosIds, {
-                  numeroComprobante: info.numeroComprobante,
-                  cae: info.cae,
-                  vtoCae: info.vtoCae
-                });
+              const idsMov = Array.isArray(info?.movimientosIds) ? info.movimientosIds : [];
+              const esPedidoEstudio = Boolean(info?.esPendienteEstudio);
+
+              if (idsMov.length > 0) {
+                if (esPedidoEstudio) {
+                  onMarcarMovimientosFacturaPedida?.(idsMov, {
+                    solicitudRef: info?.solicitudRef || '',
+                    presupuestoOrigenId: info?.presupuestoOrigenId || ''
+                  });
+                } else {
+                  onMarcarMovimientosFacturados?.(idsMov, {
+                    numeroComprobante: info.numeroComprobante,
+                    cae: info.cae,
+                    vtoCae: info.vtoCae
+                  });
+                }
+              }
+
+              if (info?.presupuestoOrigenId) {
+                if (esPedidoEstudio) {
+                  actualizarPresupuestoCliente(cliente?.CUIT, info.presupuestoOrigenId, {
+                    estado: ESTADOS_PRESUPUESTO.FACTURA_PEDIDA,
+                    solicitudVinculada: {
+                      fila: info?.fila || null,
+                      solicitudRef: info?.solicitudRef || '',
+                      fecha: new Date().toISOString().slice(0, 10)
+                    }
+                  });
+                } else {
+                  actualizarPresupuestoCliente(cliente?.CUIT, info.presupuestoOrigenId, {
+                    estado: ESTADOS_PRESUPUESTO.FACTURADO,
+                    facturaVinculada: {
+                      numeroComprobante: info.numeroComprobante || '',
+                      cae: info.cae || '',
+                      fecha: new Date().toISOString().slice(0, 10)
+                    }
+                  });
+                }
               }
             }}
+            onAprobarPresupuestoComoVenta={handleAprobarPresupuestoComoVenta}
+            onLiberarPresupuestoFacturaPedida={handleLiberarPresupuestoFacturaPedida}
+            onIrANuevaFactura={handleIrANuevaFactura}
             onNotificarAlertaEstudio={onNotificarAlertaEstudio}
             clientePreseleccionado={clientePreseleccionado}
             onLimpiarClientePreseleccionado={() => setClientePreseleccionado(null)}
@@ -275,46 +409,70 @@ export default function VentasTab({
       )}
 
       {vistaEfectiva === 'clientes' && (
-        <ClientesTab
-          key={cliente?.CUIT || 'clientes'}
-          cliente={cliente}
-          planInfo={planInfo}
-          sesionPin={sesionPin}
-          onFacturarCliente={(contacto) => {
-            setClientePreseleccionado(contacto);
-            setVista('factura');
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }}
-          onAbrirUpgradePlan={onAbrirUpgradePlan}
-          onToast={onToast}
-        />
+        <ErrorBoundary
+          compacto
+          nombreModulo="Clientes"
+          resetKey={`${cliente?.CUIT || 'cli'}-clientes`}
+          onReset={() => setVista('clientes')}
+          onVolverInicio={handleIrANuevaFactura}
+        >
+          <ClientesTab
+            key={cliente?.CUIT || 'clientes'}
+            cliente={cliente}
+            planInfo={planInfo}
+            sesionPin={sesionPin}
+            onFacturarCliente={(contacto) => {
+              setClientePreseleccionado(contacto);
+              setVista('factura');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onAbrirUpgradePlan={onAbrirUpgradePlan}
+            onToast={onToast}
+          />
+        </ErrorBoundary>
       )}
 
       {vistaEfectiva === 'pendientes' && (
-        <PendientesTab
-          key={cliente?.CUIT || 'pendientes'}
-          cliente={cliente}
-          planInfo={planInfo}
-          sesionPin={sesionPin}
-          onPendientesActualizados={onPendientesActualizados}
-          onAbrirUpgradePlan={onAbrirUpgradePlan}
-          onToast={onToast}
-        />
+        <ErrorBoundary
+          compacto
+          nombreModulo="Cobros"
+          resetKey={`${cliente?.CUIT || 'cli'}-pendientes`}
+          onReset={() => setVista('pendientes')}
+          onVolverInicio={handleIrANuevaFactura}
+        >
+          <PendientesTab
+            key={cliente?.CUIT || 'pendientes'}
+            cliente={cliente}
+            planInfo={planInfo}
+            sesionPin={sesionPin}
+            onPendientesActualizados={onPendientesActualizados}
+            onAbrirUpgradePlan={onAbrirUpgradePlan}
+            onToast={onToast}
+          />
+        </ErrorBoundary>
       )}
 
       {vistaEfectiva === 'historial' && (
-        <HistorialTab
-          key={cliente?.CUIT || 'hist-ventas'}
-          cliente={cliente}
-          ventas={ventas}
-          comprasGastos={comprasGastos}
-          solicitudesDocumentos={solicitudesDocumentos}
-          solapaInicial="ventas"
-          soloSolapa="ventas"
-          actualizando={actualizando}
-          onRefrescar={onRefrescar}
-          onToast={onToast}
-        />
+        <ErrorBoundary
+          compacto
+          nombreModulo="Historial"
+          resetKey={`${cliente?.CUIT || 'cli'}-historial`}
+          onReset={() => setVista('historial')}
+          onVolverInicio={handleIrANuevaFactura}
+        >
+          <HistorialTab
+            key={cliente?.CUIT || 'hist-ventas'}
+            cliente={cliente}
+            ventas={ventas}
+            comprasGastos={comprasGastos}
+            solicitudesDocumentos={solicitudesDocumentos}
+            solapaInicial="ventas"
+            soloSolapa="ventas"
+            actualizando={actualizando}
+            onRefrescar={onRefrescar}
+            onToast={onToast}
+          />
+        </ErrorBoundary>
       )}
     </div>
   );

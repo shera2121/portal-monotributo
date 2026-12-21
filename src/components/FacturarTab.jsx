@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Clock,
   Download,
+  Eye,
   FileCheck2,
   FileMinus2,
   FileSpreadsheet,
@@ -43,8 +44,20 @@ import {
 } from '../services/api.js';
 import {
   combinarAgendaClientes,
-  leerContactosManuales
+  leerContactosManuales,
+  upsertContactoManual
 } from '../utils/agendaClientes.js';
+import {
+  MENSAJE_CUIT_INVALIDO,
+  MENSAJE_EXITO_AUTOMATICO,
+  MENSAJE_EXITO_MANUAL,
+  MENSAJE_TOPE_CF_COTIDIANO,
+  clasificarErrorEmisionArca,
+  crearControlEnvioUnico,
+  extraerLocalidadProvincia,
+  formatearCondicionIvaCotidiana,
+  resolverModalidadFacturacion
+} from '../utils/flujoComercial.js';
 import { verificarBiometriaParaEmision } from '../utils/biometricAuth.js';
 import { compartirDocumento, descargarBlob } from '../utils/documentHelpers.js';
 import {
@@ -74,6 +87,7 @@ import { generarComprobantePDF } from '../utils/pdfComprobante.js';
 import {
   CONDICION_CONSUMIDOR_FINAL,
   OPCIONES_CONDICION_IVA_FALLBACK,
+  esCuitValidoModulo11,
   resolverCbteTipoMonotributo,
   resolverCondicionIvaRG5616,
   validarCoherenciaRG5616
@@ -102,6 +116,9 @@ export default function FacturarTab({
   prefillVenta = null,
   onLimpiarPrefillVenta,
   onFacturaEmitida,
+  onAprobarPresupuestoComoVenta,
+  onLiberarPresupuestoFacturaPedida,
+  onIrANuevaFactura,
   onNotificarAlertaEstudio,
   modoSeccionInicial = 'factura',
   ocultarSelectorModo = false,
@@ -126,23 +143,17 @@ export default function FacturarTab({
   const limiteFacturasAlcanzado =
     limiteFacturasMes !== null && facturasMesActual >= Number(limiteFacturasMes);
 
-  const arcaModo = useMemo(() => {
-    const raw = String(cliente?.arcaModo || '').trim().toUpperCase();
-    if (raw === 'HOMO' || raw === 'PROD' || raw === 'COLA_ESTUDIO') return raw;
-    return 'COLA_ESTUDIO';
-  }, [cliente?.arcaModo]);
-
-  const esColaEstudio = arcaModo === 'COLA_ESTUDIO';
-  const esModoHomo = arcaModo === 'HOMO';
-
-  const esModoAutomatico = Boolean(
-    !esColaEstudio &&
-      (ARCA_DIRECT_MODE ||
-        cliente?.facturacionAutomatica ||
-        /autom[aá]tico|automatico_ws|direct/i.test(
-          String(cliente?.Modalidad_ARCA || cliente?.Modo_Facturacion || '')
-        ))
+  const modalidadFacturacion = useMemo(
+    () =>
+      resolverModalidadFacturacion(cliente, {
+        arcaDirectModeGlobal: ARCA_DIRECT_MODE
+      }),
+    [cliente]
   );
+  const arcaModo = modalidadFacturacion.arcaModo;
+  const esColaEstudio = modalidadFacturacion.esColaEstudio;
+  const esModoHomo = modalidadFacturacion.esModoHomo;
+  const esModoAutomatico = modalidadFacturacion.esAutomatico;
 
   const [modoSeccion, setModoSeccion] = useState(
     modoSeccionInicial === 'presupuesto' ? 'presupuesto' : 'factura'
@@ -281,6 +292,8 @@ export default function FacturarTab({
   const [descripcion, setDescripcion] = useState('');
   const [importeStr, setImporteStr] = useState('');
   const [itemsFactura, setItemsFactura] = useState([]); // Ítems detallados heredados desde Presupuesto
+  const [presupuestoOrigen, setPresupuestoOrigen] = useState(null); // { id, numero, receptorNombre }
+  const [mostrarDniOpcionalCF, setMostrarDniOpcionalCF] = useState(false);
   const [avisoPresupuestoConvertido, setAvisoPresupuestoConvertido] = useState('');
   const [ultimaFacturaEmitida, setUltimaFacturaEmitida] = useState(null);
   const [solicitudEstudioExito, setSolicitudEstudioExito] = useState(null);
@@ -290,8 +303,15 @@ export default function FacturarTab({
   const [avisoVoz, setAvisoVoz] = useState('');
   const [modalConfirmacion, setModalConfirmacion] = useState(false);
   const [errorModal, setErrorModal] = useState('');
+  const [estadoErrorEnvio, setEstadoErrorEnvio] = useState(null); // resultado de clasificarErrorEmisionArca
   const [verificandoBio, setVerificandoBio] = useState(false);
   const [enviando, setEnviando] = useState(false);
+  const [derivandoEstudio, setDerivandoEstudio] = useState(false);
+  const controlEnvioRef = useRef(null);
+  if (!controlEnvioRef.current) {
+    controlEnvioRef.current = crearControlEnvioUnico();
+  }
+  const ultimoPayloadConfirmadoRef = useRef(null);
 
   // Autocompletado automático del receptor desde Padrón ARCA (RG 5616) al completar 11 dígitos de CUIT
   useEffect(() => {
@@ -322,6 +342,20 @@ export default function FacturarTab({
       return undefined;
     }
 
+    if (!esCuitValidoModulo11(digitos)) {
+      ultimoCuitConsultadoRef.current = '';
+      setConsultandoPadron(false);
+      setMostrarFallbackCondicion(false);
+      setCondicionIvaReceptorId(null);
+      setCondicionIvaDescripcion('');
+      setEstadoPadron({
+        origen: 'invalido',
+        cuit: digitos,
+        mensaje: MENSAJE_CUIT_INVALIDO
+      });
+      return undefined;
+    }
+
     const claveConsulta = `${digitos}-${padronRetryNonce}`;
     if (ultimoCuitConsultadoRef.current === claveConsulta) {
       return undefined;
@@ -345,13 +379,21 @@ export default function FacturarTab({
       }
 
       if (res?.ok && res.condicionIvaReceptorId) {
+        const condLegible = formatearCondicionIvaCotidiana(
+          res.condicionIvaReceptorId,
+          res.condicionIvaDescripcion
+        );
+        const locProv = extraerLocalidadProvincia(res.domicilio, res);
         setCondicionIvaReceptorId(res.condicionIvaReceptorId);
         setCondicionIvaDescripcion(res.condicionIvaDescripcion);
         setMostrarFallbackCondicion(Boolean(res.fallbackManual));
         setEstadoPadron({
           origen: 'padron',
           cuit: digitos,
-          mensaje: `Padrón ARCA verificado: ${res.razonSocial || formatCUIT(digitos)} — ${res.condicionIvaDescripcion}.`
+          razonSocial: res.razonSocial || formatCUIT(digitos),
+          condicionLegible: condLegible,
+          localidadProvincia: locProv,
+          mensaje: `${res.razonSocial || formatCUIT(digitos)} — ${condLegible}`
         });
       } else {
         // Nunca pisar el CUIT (docTipo = 80) ni forzar Consumidor Final si el padrón no responde
@@ -363,7 +405,7 @@ export default function FacturarTab({
           cuit: digitos,
           mensaje:
             res?.error ||
-            'No se encontró en padrón automático; completá razón social y condición frente al IVA manualmente.'
+            'No pudimos traer los datos automáticos de ARCA. Completá el nombre y la condición fiscal a mano y seguí sin problema.'
         });
       }
     }, 350);
@@ -511,15 +553,41 @@ export default function FacturarTab({
     setFacturaAsociada('');
     setFecha(getHoyISO());
     setConcepto(unidadEsComercio ? 'Productos' : 'Servicios');
-    setReceptorTipo('Consumidor Final');
-    setPideFacturaConCuit(false);
-    setReceptorDocumento('');
-    setReceptorNombre(String(prefillVenta.receptorNombre || '').trim());
-    setReceptorDomicilio('');
-    setCondicionIvaReceptorId(CONDICION_CONSUMIDOR_FINAL.id);
-    setCondicionIvaDescripcion(CONDICION_CONSUMIDOR_FINAL.descripcion);
-    setEstadoPadron(null);
-    setMostrarFallbackCondicion(false);
+    const docPrefill = String(prefillVenta.receptorDocumento || '').replace(/\D/g, '');
+    if (docPrefill.length === 11) {
+      setReceptorTipo('CUIT / DNI específico');
+      setPideFacturaConCuit(true);
+      setReceptorDocumento(docPrefill);
+      setReceptorNombre(String(prefillVenta.receptorNombre || '').trim());
+      setReceptorDomicilio(String(prefillVenta.receptorDomicilio || '').trim());
+      if (prefillVenta.condicionIvaReceptorId) {
+        setCondicionIvaReceptorId(Number(prefillVenta.condicionIvaReceptorId));
+        setCondicionIvaDescripcion(String(prefillVenta.condicionIvaDescripcion || '').trim());
+        ultimoCuitConsultadoRef.current = `${docPrefill}-${padronRetryNonce}`;
+      } else {
+        ultimoCuitConsultadoRef.current = '';
+      }
+    } else {
+      setReceptorTipo('Consumidor Final');
+      setPideFacturaConCuit(false);
+      setReceptorDocumento(docPrefill);
+      setReceptorNombre(String(prefillVenta.receptorNombre || '').trim());
+      setReceptorDomicilio('');
+      setCondicionIvaReceptorId(CONDICION_CONSUMIDOR_FINAL.id);
+      setCondicionIvaDescripcion(CONDICION_CONSUMIDOR_FINAL.descripcion);
+      setEstadoPadron(null);
+      setMostrarFallbackCondicion(false);
+    }
+    setMostrarDniOpcionalCF(Boolean(docPrefill.length >= 7 && docPrefill.length <= 8));
+    setPresupuestoOrigen(
+      prefillVenta.presupuestoOrigenId || prefillVenta.presupuestoOrigenNumero
+        ? {
+            id: prefillVenta.presupuestoOrigenId || '',
+            numero: prefillVenta.presupuestoOrigenNumero || '',
+            receptorNombre: prefillVenta.receptorNombre || ''
+          }
+        : null
+    );
     setCondicionVenta(prefillVenta.condicionVenta || 'Contado');
     setEstadoPago('Cobrada');
     setMontoParcialStr('');
@@ -536,6 +604,8 @@ export default function FacturarTab({
     setMovimientosVinculadosIds(idsOrigen);
     setPrefillMedioCobro(String(prefillVenta.medioCobro || ''));
     setErrorForm('');
+    setEstadoErrorEnvio(null);
+    controlEnvioRef.current?.reiniciar();
     onLimpiarPrefillVenta?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [prefillVenta]);
@@ -589,22 +659,47 @@ export default function FacturarTab({
     setReceptorDomicilio(pres.receptor?.domicilio || '');
     if (docLimpio.length === 11) {
       setReceptorTipo('CUIT / DNI específico');
+      setPideFacturaConCuit(true);
       setReceptorDocumento(docLimpio);
       setReceptorNombre(pres.receptor?.nombre || '');
-      ultimoCuitConsultadoRef.current = '';
+      if (pres.receptor?.condicionIvaReceptorId) {
+        setCondicionIvaReceptorId(Number(pres.receptor.condicionIvaReceptorId));
+        setCondicionIvaDescripcion(String(pres.receptor.condicionIvaDescripcion || '').trim());
+        ultimoCuitConsultadoRef.current = `${docLimpio}-${padronRetryNonce}`;
+      } else {
+        ultimoCuitConsultadoRef.current = '';
+      }
+      setMostrarDniOpcionalCF(false);
     } else if (docLimpio.length >= 7) {
       setReceptorTipo('Consumidor Final');
+      setPideFacturaConCuit(false);
       setReceptorDocumento(docLimpio);
       setReceptorNombre(pres.receptor?.nombre || '');
       setCondicionIvaReceptorId(CONDICION_CONSUMIDOR_FINAL.id);
       setCondicionIvaDescripcion(CONDICION_CONSUMIDOR_FINAL.descripcion);
+      setMostrarDniOpcionalCF(true);
     } else {
       setReceptorTipo('Consumidor Final');
+      setPideFacturaConCuit(false);
       setReceptorDocumento('');
       setReceptorNombre(pres.receptor?.nombre || '');
       setCondicionIvaReceptorId(CONDICION_CONSUMIDOR_FINAL.id);
       setCondicionIvaDescripcion(CONDICION_CONSUMIDOR_FINAL.descripcion);
+      setMostrarDniOpcionalCF(false);
     }
+
+    setPresupuestoOrigen({
+      id: pres.id || '',
+      numero: pres.numero || '',
+      receptorNombre: pres.receptor?.nombre || ''
+    });
+    if (pres.ventaVinculadaId) {
+      setMovimientosVinculadosIds((prev) =>
+        prev.includes(pres.ventaVinculadaId) ? prev : [...prev, pres.ventaVinculadaId]
+      );
+    }
+    setEstadoErrorEnvio(null);
+    controlEnvioRef.current?.reiniciar();
 
     const itemsDetallados = Array.isArray(pres.items)
       ? pres.items
@@ -739,15 +834,22 @@ export default function FacturarTab({
       return;
     }
 
-    const preValidacion = validarCoherenciaRG5616({
-      tipoComprobante: cbteInfo.etiqueta,
-      receptorTipo,
-      receptorDocumento,
-      condicionIvaReceptorId: condicionIvaEfectivaId,
-      condicionIvaDescripcion: condicionIvaEfectivaDesc,
-      importe: importeNum,
-      facturaAsociada
-    });
+    const preValidacion =
+      receptorTipo === 'CUIT / DNI específico' &&
+      docDigitosActual.length === 11 &&
+      !esCuitValidoModulo11(docDigitosActual)
+        ? { ok: false, error: MENSAJE_CUIT_INVALIDO }
+        : receptorTipo === 'Consumidor Final' && superaTopeCF && faltaDocTopeCF
+          ? { ok: false, error: MENSAJE_TOPE_CF_COTIDIANO }
+          : validarCoherenciaRG5616({
+              tipoComprobante: cbteInfo.etiqueta,
+              receptorTipo,
+              receptorDocumento,
+              condicionIvaReceptorId: condicionIvaEfectivaId,
+              condicionIvaDescripcion: condicionIvaEfectivaDesc,
+              importe: importeNum,
+              facturaAsociada
+            });
 
     if (!preValidacion.ok) {
       setErrorForm(preValidacion.error);
@@ -776,6 +878,7 @@ export default function FacturarTab({
     }
 
     setErrorModal('');
+    setEstadoErrorEnvio(null);
     setModalConfirmacion(true);
   };
 
@@ -940,8 +1043,60 @@ export default function FacturarTab({
     }
   };
 
+  const guardarContactoEnAgendaLocal = (docLimpio, nombreFinal, domicilioFinal, condId, condDesc) => {
+    try {
+      if (cliente?.CUIT && docLimpio.length === 11 && nombreFinal && !/^CUIT\s/i.test(nombreFinal)) {
+        upsertContactoManual(cliente.CUIT, {
+          documento: docLimpio,
+          cuit: docLimpio,
+          razonSocial: nombreFinal,
+          domicilio: domicilioFinal,
+          condicionIvaReceptorId: condId,
+          condicionIva: condDesc
+        });
+      }
+    } catch {
+      // No interrumpir el flujo principal si falla el guardado local de agenda
+    }
+  };
+
+  const resetearFormularioFactura = () => {
+    setDescripcion('');
+    setImporteStr('');
+    setEstadoPago('Cobrada');
+    setMontoParcialStr('');
+    setClienteFrecuenteSel('');
+    setFacturaRecienteSel('');
+    setItemsFactura([]);
+    setPresupuestoOrigen(null);
+    setMostrarDniOpcionalCF(false);
+    setMovimientosVinculadosIds([]);
+    setPrefillMedioCobro('');
+    setPideFacturaConCuit(false);
+    setAvisoPresupuestoConvertido('');
+    setFacturaAsociada('');
+    setReceptorDocumento('');
+    setReceptorNombre('');
+    setReceptorDomicilio('');
+    setEstadoPadron(null);
+    setMostrarFallbackCondicion(false);
+    setEstadoErrorEnvio(null);
+    ultimoCuitConsultadoRef.current = '';
+    controlEnvioRef.current?.reiniciar();
+    ultimoPayloadConfirmadoRef.current = null;
+    if (receptorTipo === 'Consumidor Final') {
+      setCondicionIvaReceptorId(CONDICION_CONSUMIDOR_FINAL.id);
+      setCondicionIvaDescripcion(CONDICION_CONSUMIDOR_FINAL.descripcion);
+    } else {
+      setCondicionIvaReceptorId(null);
+      setCondicionIvaDescripcion('');
+    }
+  };
+
   const handleConfirmarEnvio = async () => {
+    if (controlEnvioRef.current?.estaEnCurso()) return;
     setErrorModal('');
+    setEstadoErrorEnvio(null);
 
     // Validación de Precio Unitario Máximo ($716.840,77) en Comercio
     if (!validacionPrecioUnitario.ok) {
@@ -954,6 +1109,15 @@ export default function FacturarTab({
         tipoUnidad: unidadActiva?.tipo || 'COMERCIO',
         detalle: descripcion.trim()
       });
+      return;
+    }
+
+    if (
+      receptorTipo === 'CUIT / DNI específico' &&
+      docDigitosActual.length === 11 &&
+      !esCuitValidoModulo11(docDigitosActual)
+    ) {
+      setErrorModal(MENSAJE_CUIT_INVALIDO);
       return;
     }
 
@@ -1011,9 +1175,16 @@ export default function FacturarTab({
       }
     }
 
+    const inicioCtrl = controlEnvioRef.current.iniciar({
+      presupuestoId: presupuestoOrigen?.id || '',
+      ventaId: movimientosVinculadosIds[0] || ''
+    });
+    if (!inicioCtrl.permitido) return;
+    const requestIdIntento = inicioCtrl.requestId;
+
     setErrorPdf('');
     setEnviando(true);
-    setOverlayMsg(esModoAutomatico ? 'Autorizando factura en ARCA...' : 'Enviando solicitud...');
+    setOverlayMsg(modalidadFacturacion.textoEnviando);
     try {
       const itemsParaEmitir =
         itemsFactura.length > 0
@@ -1049,7 +1220,8 @@ export default function FacturarTab({
           ? 'Cuenta Corriente'
           : condicionVenta;
 
-      const res = await onSolicitarFactura({
+      const payloadEnvio = {
+        requestId: requestIdIntento,
         tipoComprobante: preVal.tipoComprobante,
         cbteTipo: preVal.cbteTipo,
         puntoVenta: puntoVentaActivo,
@@ -1078,9 +1250,11 @@ export default function FacturarTab({
         unidadExplotacion: unidadActiva?.nombreComercial || '',
         tipoUnidad:
           unidadActiva?.tipo || (conceptoCodigoFinal === 1 ? 'COMERCIO' : 'SERVICIOS'),
-        estadoFiscal: 'FACTURADO_ARCA',
+        estadoFiscal: esModoAutomatico ? 'FACTURADO_ARCA' : 'FACTURA_PEDIDA',
         movimientosAgrupados:
           movimientosVinculadosIds.length > 0 ? movimientosVinculadosIds : undefined,
+        presupuestoOrigenId: presupuestoOrigen?.id || '',
+        presupuestoOrigenNumero: presupuestoOrigen?.numero || '',
         descripcion: descripcion.trim(),
         items: itemsParaEmitir,
         importe: importeNum,
@@ -1092,7 +1266,10 @@ export default function FacturarTab({
         modoFacturacion: esModoAutomatico ? 'AUTOMATICO_WS' : 'MANUAL_WEB',
         verificacionBiometrica: verificadoBiometricamente,
         biometricCredentialId: credentialIdVerificado
-      });
+      };
+      ultimoPayloadConfirmadoRef.current = payloadEnvio;
+
+      const res = await onSolicitarFactura(payloadEnvio);
 
       if (res?.errorCode === 'LIMITE_PLAN_ALCANZADO') {
         setModalConfirmacion(false);
@@ -1124,14 +1301,34 @@ export default function FacturarTab({
       const pendienteWsaa = Boolean(
         res?.pendientePorWsaa || res?.codigo === 'WSAA_TA_YA_VIGENTE'
       );
-      if (!pendienteWsaa && movimientosVinculadosIds.length > 0 && onFacturaEmitida) {
+      const esEnvioColaEstudio =
+        !caeEmitido &&
+        (esColaEstudio ||
+          !esModoAutomatico ||
+          pendienteWsaa ||
+          String(res?.modo || res?.arcaModo || '').toUpperCase() === 'COLA_ESTUDIO' ||
+          /pendiente/i.test(String(res?.estado || '')));
+
+      if (onFacturaEmitida && (movimientosVinculadosIds.length > 0 || presupuestoOrigen?.id)) {
         onFacturaEmitida({
           movimientosIds: movimientosVinculadosIds,
+          presupuestoOrigenId: presupuestoOrigen?.id || '',
+          esPendienteEstudio: esEnvioColaEstudio,
+          fila: res?.fila || null,
+          solicitudRef: requestIdIntento,
           numeroComprobante: nroEmitido || res?.item?.numeroComprobante || 'Solicitada',
           cae: caeEmitido,
           vtoCae: vtoCaeEmitido ? formatFechaAR(vtoCaeEmitido) : ''
         });
       }
+
+      guardarContactoEnAgendaLocal(
+        docLimpioEnvio,
+        receptorNombreFinal,
+        receptorDomicilioFinal,
+        preVal.condicionIvaReceptorId,
+        preVal.condicionIvaDescripcion
+      );
 
       const clavesFactura = [caeEmitido, nroEmitido, res?.item?.id];
       if (itemsFactura.length > 0) {
@@ -1213,7 +1410,7 @@ export default function FacturarTab({
           setErrorPdf(`Factura autorizada (CAE ${caeEmitido}), pero falló la generación del PDF diseñado: ${msgPdf}`);
           onToast?.(`Error al generar PDF diseñado: ${msgPdf}`, 'error');
         }
-      } else if (esColaEstudio || String(res?.modo || res?.arcaModo || '').toUpperCase() === 'COLA_ESTUDIO') {
+      } else {
         setSolicitudEstudioExito({
           tipoComprobante: preVal.tipoComprobante,
           receptorNombre: receptorNombreFinal,
@@ -1222,41 +1419,17 @@ export default function FacturarTab({
           mensaje:
             res?.mensaje ||
             res?.message ||
-            'Solicitud enviada al estudio para su emisión en ARCA.'
+            'Tu pedido quedó registrado en Pendientes. Te avisamos apenas el PDF esté listo.'
         });
       }
 
-      setDescripcion('');
-      setImporteStr('');
-      setEstadoPago('Cobrada');
-      setMontoParcialStr('');
-      setClienteFrecuenteSel('');
-      setFacturaRecienteSel('');
-      setItemsFactura([]);
-      setMovimientosVinculadosIds([]);
-      setPrefillMedioCobro('');
-      setPideFacturaConCuit(false);
-      setAvisoPresupuestoConvertido('');
-      setFacturaAsociada('');
-      setReceptorDocumento('');
       // Actualizar cache de agenda y últimas facturas en segundo plano
       if (cliente?.CUIT) {
         obtenerAgendaYUltimasFacturas({ cuit: cliente.CUIT, pin: sesionPin })
           .then((resAg) => resAg && setAgendaData(resAg))
           .catch(() => {});
       }
-      setReceptorNombre('');
-      setReceptorDomicilio('');
-      setEstadoPadron(null);
-      setMostrarFallbackCondicion(false);
-      ultimoCuitConsultadoRef.current = '';
-      if (receptorTipo === 'Consumidor Final') {
-        setCondicionIvaReceptorId(CONDICION_CONSUMIDOR_FINAL.id);
-        setCondicionIvaDescripcion(CONDICION_CONSUMIDOR_FINAL.descripcion);
-      } else {
-        setCondicionIvaReceptorId(null);
-        setCondicionIvaDescripcion('');
-      }
+      resetearFormularioFactura();
     } catch (err) {
       if (
         err?.errorCode === 'LIMITE_PLAN_ALCANZADO' ||
@@ -1272,9 +1445,77 @@ export default function FacturarTab({
         });
         return;
       }
-      setErrorModal(err?.message || `No se pudo procesar la ${cbteInfo.etiqueta}.`);
+      const clasif = clasificarErrorEmisionArca(err, { esModoAutomatico });
+      setEstadoErrorEnvio(clasif);
+      setErrorModal(clasif.mensajeUsuario);
     } finally {
+      controlEnvioRef.current?.finalizar();
       setEnviando(false);
+      setOverlayMsg('');
+    }
+  };
+
+  // Plan B (solo ante error confirmado SIN CAE en Modo Automático): derivar el mismo borrador al Estudio
+  const handleDerivarAEstudioPlanB = async () => {
+    if (derivandoEstudio || enviando) return;
+    const base = ultimoPayloadConfirmadoRef.current;
+    if (!base) return;
+    setDerivandoEstudio(true);
+    setOverlayMsg('Enviando pedido al Estudio...');
+    setErrorModal('');
+    try {
+      const requestIdDeriv = `${base.requestId || `REQ-${Date.now()}`}-EST`;
+      const res = await onSolicitarFactura({
+        ...base,
+        requestId: requestIdDeriv,
+        arcaDirectMode: false,
+        forzarColaManual: true,
+        forzarColaEstudio: true,
+        modoFacturacion: 'MANUAL_WEB',
+        estadoFiscal: 'FACTURA_PEDIDA',
+        observaciones: `Derivada al Estudio desde App tras error en emisión automática${
+          base.presupuestoOrigenNumero ? ` | Presupuesto ${base.presupuestoOrigenNumero}` : ''
+        }`
+      });
+      if (!res) return;
+
+      if (onFacturaEmitida && (movimientosVinculadosIds.length > 0 || presupuestoOrigen?.id)) {
+        onFacturaEmitida({
+          movimientosIds: movimientosVinculadosIds,
+          presupuestoOrigenId: presupuestoOrigen?.id || '',
+          esPendienteEstudio: true,
+          fila: res?.fila || null,
+          solicitudRef: requestIdDeriv,
+          numeroComprobante: 'Solicitada',
+          cae: '',
+          vtoCae: ''
+        });
+      }
+
+      guardarContactoEnAgendaLocal(
+        base.receptorDocumento,
+        base.receptorNombre,
+        base.receptorDomicilio,
+        base.condicionIvaReceptorId,
+        base.condicionIvaDescripcion
+      );
+
+      setModalConfirmacion(false);
+      setSolicitudEstudioExito({
+        tipoComprobante: base.tipoComprobante,
+        receptorNombre: base.receptorNombre,
+        importe: base.importe,
+        fecha: base.fecha,
+        mensaje:
+          'Ya le enviamos tus datos a GR Estudio para que te hagan la factura. No perdiste nada de lo que cargaste.'
+      });
+      resetearFormularioFactura();
+    } catch (err) {
+      setErrorModal(
+        err?.message || 'No pudimos enviar el pedido al Estudio en este momento. Tus datos siguen guardados.'
+      );
+    } finally {
+      setDerivandoEstudio(false);
       setOverlayMsg('');
     }
   };
@@ -1384,8 +1625,13 @@ export default function FacturarTab({
           <PresupuestosPanel
             cliente={cliente}
             diseno={disenoMarca}
+            ventas={ventas}
+            esModoAutomatico={esModoAutomatico}
             onAbrirDiseno={() => setModalDisenoAbierto(true)}
             onConvertirAFactura={handleConvertirPresupuestoAFactura}
+            onAprobarYAnotarVenta={onAprobarPresupuestoComoVenta}
+            onLiberarFacturaPedida={onLiberarPresupuestoFacturaPedida}
+            onIrANuevaFactura={onIrANuevaFactura}
             onToast={onToast}
           />
         </ErrorBoundary>
@@ -1401,6 +1647,20 @@ export default function FacturarTab({
                       ? 'Emitir Nota de Crédito C'
                       : 'Hacer Factura C'}
                   </h2>
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-extrabold border ${
+                      esModoAutomatico
+                        ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                        : 'bg-hueso border-hueso-border text-petroleo'
+                    }`}
+                  >
+                    {esModoAutomatico ? (
+                      <CheckCircle2 className="w-3 h-3 text-emerald-700 shrink-0" />
+                    ) : (
+                      <Clock className="w-3 h-3 text-ladrillo shrink-0" />
+                    )}
+                    {modalidadFacturacion.badgeTitulo}
+                  </span>
                   {esModoHomo && (
                     <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 border border-amber-300 px-2.5 py-0.5 text-[10px] font-extrabold text-amber-900">
                       <AlertTriangle className="w-3 h-3 text-amber-700 shrink-0" />
@@ -1409,11 +1669,7 @@ export default function FacturarTab({
                   )}
                 </div>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  {esColaEstudio
-                    ? 'Emisión asistida por el Estudio · Cargá los datos y generamos tu comprobante en ARCA'
-                    : esModoAutomatico
-                      ? 'Comprobante electrónico ARCA • Protección biométrica activa'
-                      : 'Comprobante electrónico ARCA • Revisión del estudio'}
+                  {modalidadFacturacion.badgeSubtitulo}
                 </p>
               </div>
               {tipoComprobante === 'Nota de Crédito C' && (
@@ -1454,7 +1710,10 @@ export default function FacturarTab({
                     <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
                     <div className="min-w-0 space-y-0.5">
                       <p className="text-xs sm:text-sm font-black text-emerald-950 leading-tight">
-                        ¡{ultimaFacturaEmitida.venta.tipoComprobante} {ultimaFacturaEmitida.venta.numeroComprobante} autorizada en ARCA!
+                        {MENSAJE_EXITO_AUTOMATICO}
+                      </p>
+                      <p className="text-[11px] font-extrabold text-emerald-800">
+                        {ultimaFacturaEmitida.venta.tipoComprobante} {ultimaFacturaEmitida.venta.numeroComprobante}
                       </p>
                       <p className="text-[11px] text-emerald-900 font-semibold">
                         Receptor: <strong>{ultimaFacturaEmitida.venta.receptorNombre || 'Consumidor Final'}</strong>
@@ -1520,7 +1779,7 @@ export default function FacturarTab({
                     className="py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs flex items-center justify-center gap-1.5"
                   >
                     <Share2 className="w-3.5 h-3.5" />
-                    <span>Compartir WhatsApp</span>
+                    <span>Enviar factura por WhatsApp</span>
                   </button>
                 </div>
               </div>
@@ -1705,6 +1964,24 @@ export default function FacturarTab({
             </div>
           )}
 
+          {/* Píldora de origen si proviene de un Presupuesto */}
+          {presupuestoOrigen && (
+            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-petroleo-50 border border-petroleo/25 text-xs font-extrabold text-petroleo">
+              <FileSpreadsheet className="w-3.5 h-3.5 text-ladrillo shrink-0" />
+              <span>
+                Desde Presupuesto {presupuestoOrigen.numero || `#${presupuestoOrigen.id}`}
+              </span>
+              <button
+                type="button"
+                onClick={() => setPresupuestoOrigen(null)}
+                className="text-petroleo/60 hover:text-petroleo"
+                aria-label="Desvincular presupuesto"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
           {/* 1. Monto total de la venta (arriba de todo con separador visual de miles en vivo) */}
           <div>
             <label className="block text-xs font-extrabold text-slate-700 mb-1">
@@ -1757,41 +2034,47 @@ export default function FacturarTab({
             </label>
             <div className="grid grid-cols-2 gap-2">
               {[
-                { val: 'Consumidor Final', label: 'Consumidor Final' },
-                { val: 'CUIT / DNI específico', label: 'Con CUIT o DNI' }
+                { val: 'Consumidor Final', label: 'Cliente común (sin datos)', sub: 'Consumidor Final' },
+                { val: 'CUIT / DNI específico', label: 'Con CUIT (empresa o negocio)', sub: 'Con CUIT o DNI' }
               ].map((opt) => (
                 <button
                   key={opt.val}
                   type="button"
                   onClick={() => handleSeleccionarReceptorTipo(opt.val)}
-                  className={`py-2.5 px-2 rounded-xl text-xs font-extrabold border-2 transition ${
+                  className={`py-2.5 px-2.5 rounded-xl text-left border-2 transition ${
                     receptorTipo === opt.val
                       ? 'bg-petroleo-50 border-petroleo text-petroleo'
                       : 'bg-slate-50 border-slate-200 text-slate-600'
                   }`}
                 >
-                  {opt.label}
+                  <span className="block text-xs font-extrabold leading-tight">{opt.label}</span>
+                  <span className="block text-[10px] font-semibold opacity-75 mt-0.5">{opt.sub}</span>
                 </button>
               ))}
             </div>
 
             {receptorTipo === 'Consumidor Final' ? (
-              (superaTopeCF || receptorDocumento) && (
-                <div className="space-y-2 pt-0.5">
+              <div className="space-y-2 pt-0.5">
+                {!superaTopeCF && !receptorDocumento && !mostrarDniOpcionalCF && (
+                  <button
+                    type="button"
+                    onClick={() => setMostrarDniOpcionalCF(true)}
+                    className="text-[11px] font-bold text-petroleo hover:text-ladrillo underline"
+                  >
+                    ¿Te pidió poner su DNI igual? Agregar DNI (opcional)
+                  </button>
+                )}
+
+                {(superaTopeCF || receptorDocumento || mostrarDniOpcionalCF) && (
                   <div className="rounded-2xl bg-amber-50 border border-amber-300 p-3 space-y-2">
                     <div className="flex items-start gap-2 text-xs text-amber-950">
                       <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                       <div className="space-y-0.5">
                         <p className="font-extrabold">
                           {superaTopeCF
-                            ? `Desde ${formatARS(TOPE_CONSUMIDOR_FINAL)} es obligatorio identificar al comprador.`
+                            ? MENSAJE_TOPE_CF_COTIDIANO
                             : 'Datos opcionales del comprador'}
                         </p>
-                        {superaTopeCF && (
-                          <p className="text-[11px]">
-                            Por normativa ARCA (RG 5866/2026) debés ingresar su DNI o CUIT y condición frente al IVA (RG 5616).
-                          </p>
-                        )}
                       </div>
                     </div>
 
@@ -1812,8 +2095,8 @@ export default function FacturarTab({
                         }}
                         placeholder={
                           superaTopeCF
-                            ? 'DNI (7-8 díg.) o CUIT (11 díg.) obligatorio *'
-                            : 'DNI o CUIT (opcional)'
+                            ? 'DNI (7-8 díg.) obligatorio *'
+                            : 'DNI (opcional)'
                         }
                         className={`w-full px-3 py-2.5 rounded-xl border-2 text-xs font-bold focus:outline-none ${
                           faltaDocTopeCF
@@ -1830,8 +2113,8 @@ export default function FacturarTab({
                       />
                     </div>
                   </div>
-                </div>
-              )
+                )}
+              </div>
             ) : (
               <div className="space-y-2.5 pt-1 rounded-2xl bg-[#F8FAFC] border border-slate-200 p-3">
                 {clientesAgendaCombinados.length > 0 && (
@@ -1921,25 +2204,45 @@ export default function FacturarTab({
                 {consultandoPadron && (
                   <div className="p-2.5 rounded-xl bg-petroleo-50 border border-petroleo/20 text-[11px] font-bold text-petroleo flex items-center gap-2">
                     <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                    <span>Consultando Padrón ARCA para completar Razón Social, Domicilio y Condición frente al IVA...</span>
+                    <span>Buscando datos en ARCA...</span>
                   </div>
                 )}
 
                 {!consultandoPadron && estadoPadron && (
                   <div
-                    className={`p-2.5 rounded-xl border text-[11px] font-bold flex items-start justify-between gap-2 ${
+                    className={`p-3 rounded-xl border text-[11px] font-bold flex items-start justify-between gap-2 ${
                       estadoPadron.origen === 'padron'
                         ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                        : 'bg-amber-50 border-amber-300 text-amber-950'
+                        : estadoPadron.origen === 'invalido'
+                          ? 'bg-red-50 border-red-200 text-red-800'
+                          : 'bg-amber-50 border-amber-300 text-amber-950'
                     }`}
                   >
                     <div className="flex items-start gap-2 min-w-0">
                       {estadoPadron.origen === 'padron' ? (
                         <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
                       ) : (
-                        <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                        <AlertTriangle
+                          className={`w-4 h-4 shrink-0 mt-0.5 ${
+                            estadoPadron.origen === 'invalido' ? 'text-red-600' : 'text-amber-600'
+                          }`}
+                        />
                       )}
-                      <span className="leading-snug">{estadoPadron.mensaje}</span>
+                      {estadoPadron.origen === 'padron' ? (
+                        <div className="space-y-0.5 leading-snug">
+                          <p className="font-black text-emerald-950">{estadoPadron.razonSocial}</p>
+                          <p className="text-[11px] font-bold text-emerald-800">
+                            {estadoPadron.condicionLegible}
+                          </p>
+                          {estadoPadron.localidadProvincia && (
+                            <p className="text-[10px] font-medium text-emerald-700">
+                              {estadoPadron.localidadProvincia}
+                            </p>
+                          )}
+                        </div>
+                      ) : (
+                        <span className="leading-snug">{estadoPadron.mensaje}</span>
+                      )}
                     </div>
                     {estadoPadron.origen === 'padron' && !mostrarFallbackCondicion && (
                       <button
@@ -2002,12 +2305,35 @@ export default function FacturarTab({
                 onClick={() => setMostrarCambioDatosAuto((prev) => !prev)}
                 className="text-[11px] font-extrabold text-petroleo hover:text-ladrillo underline shrink-0"
               >
-                {mostrarCambioDatosAuto ? 'Listo' : 'Cambiar'}
+                {mostrarCambioDatosAuto ? 'Listo' : 'Cambiar fecha o tipo de venta (opcional)'}
               </button>
             </div>
 
             {mostrarCambioDatosAuto && (
               <div className="space-y-2.5 pt-2 border-t border-slate-200/80">
+                {!forzarServiciosArca && (
+                  <div>
+                    <label className="block text-[11px] font-extrabold text-slate-600 mb-1">
+                      Tipo de venta
+                    </label>
+                    <div className="grid grid-cols-2 gap-2">
+                      {['Productos', 'Servicios'].map((opt) => (
+                        <button
+                          key={opt}
+                          type="button"
+                          onClick={() => setConcepto(opt)}
+                          className={`py-2 px-2 rounded-xl border text-xs font-extrabold transition ${
+                            concepto === opt
+                              ? 'bg-petroleo text-white border-petroleo'
+                              : 'bg-white text-slate-600 border-slate-200'
+                          }`}
+                        >
+                          {opt}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
                 <div>
                   <label className="block text-[11px] font-extrabold text-slate-600 mb-1">
                     Fecha comprobante
@@ -2193,26 +2519,39 @@ export default function FacturarTab({
             </div>
           )}
 
-          <button
-            type="submit"
-            disabled={
-              consultandoPadron ||
-              !validacionPrecioUnitario.ok ||
-              !condicionIvaEfectivaId ||
-              (receptorTipo === 'CUIT / DNI específico' && !docDigitosActual)
-            }
-            className="w-full py-4 rounded-2xl bg-ladrillo hover:bg-ladrillo-dark disabled:opacity-50 text-white font-extrabold text-sm shadow-md transition active:scale-[0.99]"
-          >
-            {consultandoPadron
-              ? 'Consultando Padrón ARCA...'
-              : !condicionIvaEfectivaId
-                ? 'Seleccioná la condición frente al IVA para emitir'
-                : esColaEstudio
-                  ? 'Enviar solicitud al Estudio'
-                  : esModoAutomatico
-                    ? `Emitir ${cbteInfo.etiqueta}`
-                    : `Solicitar ${cbteInfo.etiqueta}`}
-          </button>
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+            <button
+              type="submit"
+              disabled={
+                consultandoPadron ||
+                !validacionPrecioUnitario.ok ||
+                !condicionIvaEfectivaId ||
+                estadoPadron?.origen === 'invalido' ||
+                (receptorTipo === 'CUIT / DNI específico' && !docDigitosActual)
+              }
+              className="sm:col-span-5 py-3.5 px-3 rounded-2xl bg-white hover:bg-petroleo-50 disabled:opacity-50 text-petroleo border-2 border-petroleo/25 font-extrabold text-xs flex items-center justify-center gap-1.5 transition"
+            >
+              <Eye className="w-4 h-4 shrink-0" />
+              <span>Ver cómo queda</span>
+            </button>
+            <button
+              type="submit"
+              disabled={
+                consultandoPadron ||
+                !validacionPrecioUnitario.ok ||
+                !condicionIvaEfectivaId ||
+                estadoPadron?.origen === 'invalido' ||
+                (receptorTipo === 'CUIT / DNI específico' && !docDigitosActual)
+              }
+              className="sm:col-span-7 py-4 px-4 rounded-2xl bg-ladrillo hover:bg-ladrillo-dark disabled:opacity-50 text-white font-extrabold text-sm shadow-md transition active:scale-[0.99]"
+            >
+              {consultandoPadron
+                ? 'Buscando datos en ARCA...'
+                : !condicionIvaEfectivaId
+                  ? 'Elegí la condición fiscal para seguir'
+                  : modalidadFacturacion.ctaPrincipal}
+            </button>
+          </div>
 
           {/* Acceso discreto a Nota de Crédito C al pie del formulario */}
           <div className="pt-1 text-center">
@@ -2454,9 +2793,59 @@ export default function FacturarTab({
               )}
 
               {errorModal && (
-                <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-bold text-red-700 flex items-start gap-2">
-                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                  <span>{errorModal}</span>
+                <div
+                  className={`p-3.5 rounded-2xl border text-xs font-bold space-y-2.5 ${
+                    estadoErrorEnvio?.tipo === 'INCERTIDUMBRE_RED'
+                      ? 'bg-amber-50 border-amber-300 text-amber-950'
+                      : 'bg-red-50 border-red-200 text-red-800'
+                  }`}
+                >
+                  <div className="flex items-start gap-2">
+                    <AlertTriangle
+                      className={`w-4 h-4 shrink-0 mt-0.5 ${
+                        estadoErrorEnvio?.tipo === 'INCERTIDUMBRE_RED'
+                          ? 'text-amber-600'
+                          : 'text-red-600'
+                      }`}
+                    />
+                    <span className="leading-snug">{errorModal}</span>
+                  </div>
+
+                  {estadoErrorEnvio?.tipo === 'INCERTIDUMBRE_RED' && onIrAHistorial && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setModalConfirmacion(false);
+                        setEstadoErrorEnvio(null);
+                        onIrAHistorial();
+                      }}
+                      className="w-full py-2.5 px-3 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-extrabold text-xs"
+                    >
+                      Revisar mi historial antes de reintentar
+                    </button>
+                  )}
+
+                  {estadoErrorEnvio?.tipo === 'ERROR_CONFIRMADO_SIN_EMISION' &&
+                    estadoErrorEnvio.permitirDerivarEstudio && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-0.5">
+                        <button
+                          type="button"
+                          disabled={enviando || derivandoEstudio}
+                          onClick={handleConfirmarEnvio}
+                          className="py-2.5 px-3 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-petroleo font-extrabold text-xs"
+                        >
+                          Reintentar
+                        </button>
+                        <button
+                          type="button"
+                          disabled={enviando || derivandoEstudio}
+                          onClick={handleDerivarAEstudioPlanB}
+                          className="py-2.5 px-3 rounded-xl bg-petroleo hover:bg-petroleo-dark text-white font-extrabold text-xs"
+                        >
+                          {derivandoEstudio ? 'Enviando al Estudio...' : 'Pedírsela al Estudio'}
+                        </button>
+                      </div>
+                    )}
                 </div>
               )}
 
@@ -2528,32 +2917,31 @@ export default function FacturarTab({
               <div className="grid grid-cols-2 gap-3">
                 <button
                   type="button"
+                  disabled={enviando || verificandoBio || derivandoEstudio}
                   onClick={() => setModalConfirmacion(false)}
                   className="py-3.5 rounded-2xl border-2 border-slate-200 text-slate-700 font-extrabold text-xs hover:bg-slate-50"
                 >
-                  Editar datos
+                  {estadoErrorEnvio?.tipo === 'INCERTIDUMBRE_RED' ? 'Cerrar' : 'Editar datos'}
                 </button>
-                <button
-                  type="button"
-                  disabled={enviando || verificandoBio}
-                  onClick={handleConfirmarEnvio}
-                  className="py-3.5 rounded-2xl bg-ladrillo hover:bg-ladrillo-dark disabled:opacity-60 text-white font-extrabold text-xs shadow-md flex items-center justify-center gap-1.5"
-                >
-                  {esModoAutomatico && <Fingerprint className="w-4 h-4 shrink-0" />}
-                  <span>
-                    {verificandoBio
-                      ? 'Validando huella...'
-                      : enviando
-                        ? esModoAutomatico
-                          ? 'Emitiendo en ARCA...'
-                          : 'Enviando...'
-                        : esColaEstudio
-                          ? 'Enviar solicitud al Estudio'
+                {estadoErrorEnvio?.tipo !== 'INCERTIDUMBRE_RED' && (
+                  <button
+                    type="button"
+                    disabled={enviando || verificandoBio || derivandoEstudio}
+                    onClick={handleConfirmarEnvio}
+                    className="py-3.5 rounded-2xl bg-ladrillo hover:bg-ladrillo-dark disabled:opacity-60 text-white font-extrabold text-xs shadow-md flex items-center justify-center gap-1.5"
+                  >
+                    {esModoAutomatico && <Fingerprint className="w-4 h-4 shrink-0" />}
+                    <span>
+                      {verificandoBio
+                        ? 'Validando huella...'
+                        : enviando
+                          ? modalidadFacturacion.textoEnviando
                           : esModoAutomatico
-                            ? 'Validar huella y Emitir'
-                            : 'Confirmar envío'}
-                  </span>
-                </button>
+                            ? 'Validar huella y emitir'
+                            : 'Pedir factura al Estudio'}
+                    </span>
+                  </button>
+                )}
               </div>
             </div>
           </div>
@@ -2575,7 +2963,7 @@ export default function FacturarTab({
             <div className="bg-emerald-700 text-white px-5 py-4 flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <CheckCircle2 className="w-5 h-5 text-emerald-100" />
-                <h4 className="font-extrabold text-base">Solicitud registrada</h4>
+                <h4 className="font-extrabold text-base">{MENSAJE_EXITO_MANUAL}</h4>
               </div>
               <button
                 type="button"
@@ -2588,10 +2976,11 @@ export default function FacturarTab({
             </div>
             <div className="p-5 space-y-4 text-xs">
               <p className="text-sm font-bold text-slate-800 leading-snug">
-                Tu pedido de <strong>{solicitudEstudioExito.tipoComprobante}</strong> quedó registrado en el estudio.
+                Tu pedido de <strong>{solicitudEstudioExito.tipoComprobante}</strong> quedó registrado en <strong>Pendientes</strong>.
               </p>
               <p className="text-slate-600 leading-relaxed">
-                Nuestro equipo generará el comprobante en ARCA y te enviaremos el <strong>PDF emitido</strong> apenas esté disponible.
+                {solicitudEstudioExito.mensaje ||
+                  'Nuestro equipo generará el comprobante en ARCA y te avisaremos apenas el PDF emitido esté listo.'}
               </p>
               <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 space-y-1.5">
                 <FilaResumen label="Receptor" valor={solicitudEstudioExito.receptorNombre} />

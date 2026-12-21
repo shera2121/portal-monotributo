@@ -13,6 +13,7 @@ import {
   BookOpen,
   CheckCircle2,
   CheckSquare,
+  Clock,
   CreditCard,
   Delete,
   Download,
@@ -34,6 +35,7 @@ import {
   MEDIOS_COBRO_CUADERNO,
   MEDIOS_COBRO_EFECTIVOS,
   MENSAJE_BLOQUEO_FACTURADO_ARCA,
+  MENSAJE_BLOQUEO_FACTURA_PEDIDA,
   SUBTIPOS_AJUSTE_EFECTIVO,
   calcularTableroDia,
   construirResumenCierreDiario,
@@ -72,6 +74,7 @@ export default function CajaRapidaPanel({
   unidadActiva = null,
   movimientos = [],
   subTabInicial = 'caja',
+  esModoAutomatico = false,
   onAgregarMovimiento,
   onAgregarAjusteEfectivo,
   onEditarMovimiento,
@@ -79,6 +82,8 @@ export default function CajaRapidaPanel({
   onCobrarFiado,
   onFacturarMovimiento,
   onFacturarAgrupados,
+  onLiberarFacturaPedida,
+  onIrANuevaFactura,
   onCerrarCajaDiaria,
   onNotificarAlertaEstudio,
   onAbrirUpgradePlan,
@@ -434,6 +439,10 @@ export default function CajaRapidaPanel({
       onToast?.(MENSAJE_BLOQUEO_FACTURADO_ARCA, 'error');
       return;
     }
+    if (mov.estadoFiscal === ESTADOS_FISCALES.FACTURA_PEDIDA) {
+      onToast?.(MENSAJE_BLOQUEO_FACTURA_PEDIDA, 'error');
+      return;
+    }
     setMovAEditar(mov);
     setEditImporteStr(String(mov.importe || ''));
     setEditDetalle(mov.detalle || '');
@@ -445,6 +454,10 @@ export default function CajaRapidaPanel({
     if (!mov) return;
     if (mov.estadoFiscal === ESTADOS_FISCALES.FACTURADO_ARCA) {
       onToast?.(MENSAJE_BLOQUEO_FACTURADO_ARCA, 'error');
+      return;
+    }
+    if (mov.estadoFiscal === ESTADOS_FISCALES.FACTURA_PEDIDA) {
+      onToast?.(MENSAJE_BLOQUEO_FACTURA_PEDIDA, 'error');
       return;
     }
     setMovAEliminar(mov);
@@ -804,6 +817,16 @@ export default function CajaRapidaPanel({
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
+                {onIrANuevaFactura && (
+                  <button
+                    type="button"
+                    onClick={onIrANuevaFactura}
+                    className="text-[11px] font-extrabold text-petroleo bg-petroleo-50 hover:bg-petroleo/15 border border-petroleo/25 px-2.5 py-1.5 rounded-xl inline-flex items-center gap-1 transition"
+                  >
+                    <FileText className="w-3.5 h-3.5 shrink-0" />
+                    <span>Nueva factura</span>
+                  </button>
+                )}
                 {ventasAgrupablesHoyTodas.length > 0 && (
                   <button
                     type="button"
@@ -858,6 +881,8 @@ export default function CajaRapidaPanel({
               <div className="space-y-2.5">
                 {movimientosListaDia.map((mov) => {
                   const yaFacturado = mov.estadoFiscal === ESTADOS_FISCALES.FACTURADO_ARCA;
+                  const facturaPedida = mov.estadoFiscal === ESTADOS_FISCALES.FACTURA_PEDIDA;
+                  const bloqueadoPorFactura = yaFacturado || facturaPedida;
                   const esAjuste = esAjusteEfectivo(mov);
                   const esRetiro = mov.subtipoAjuste === SUBTIPOS_AJUSTE_EFECTIVO.RETIRO_CAJA;
                   const digital = !esAjuste && esCobroDigital(mov.medioCobro);
@@ -869,13 +894,15 @@ export default function CajaRapidaPanel({
                       className={`p-3 rounded-2xl border transition space-y-2 ${
                         yaFacturado
                           ? 'bg-emerald-50/40 border-emerald-200'
-                          : esAjuste
-                            ? esRetiro
-                              ? 'bg-rose-50/50 border-rose-200'
-                              : 'bg-sky-50/50 border-sky-200'
-                            : digital
-                              ? 'bg-amber-50/50 border-amber-300'
-                              : 'bg-[#F8FAFC] border-slate-200'
+                          : facturaPedida
+                            ? 'bg-amber-50/60 border-amber-300'
+                            : esAjuste
+                              ? esRetiro
+                                ? 'bg-rose-50/50 border-rose-200'
+                                : 'bg-sky-50/50 border-sky-200'
+                              : digital
+                                ? 'bg-amber-50/50 border-amber-300'
+                                : 'bg-[#F8FAFC] border-slate-200'
                       }`}
                     >
                       <div className="flex items-start justify-between gap-2">
@@ -886,7 +913,11 @@ export default function CajaRapidaPanel({
                             ) : (
                               <ArrowDownCircle className="w-5 h-5 text-sky-600 shrink-0 mt-0.5" />
                             )
-                          ) : !yaFacturado ? (
+                          ) : yaFacturado ? (
+                            <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+                          ) : facturaPedida ? (
+                            <Clock className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                          ) : (
                             <button
                               type="button"
                               onClick={() => toggleSeleccion(mov.id)}
@@ -899,8 +930,6 @@ export default function CajaRapidaPanel({
                                 <Square className="w-5 h-5 text-slate-400" />
                               )}
                             </button>
-                          ) : (
-                            <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
                           )}
                           <div className="min-w-0">
                             <p className="text-xs font-black text-slate-900 truncate">
@@ -908,6 +937,7 @@ export default function CajaRapidaPanel({
                             </p>
                             <p className="text-[11px] font-semibold text-slate-500">
                               {formatFechaAR(mov.fecha)} {mov.hora ? `· ${mov.hora}` : ''} · {mov.medioCobro}
+                              {mov.presupuestoOrigenNumero ? ` · Presup. ${mov.presupuestoOrigenNumero}` : ''}
                             </p>
                           </div>
                         </div>
@@ -930,7 +960,12 @@ export default function CajaRapidaPanel({
                         {yaFacturado ? (
                           <span className="inline-flex items-center gap-1 text-[10px] font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-200 px-2.5 py-0.5 rounded-full">
                             <CheckCircle2 className="w-3 h-3" />
-                            Facturado ARCA {mov.numeroComprobante ? `(${mov.numeroComprobante})` : ''}
+                            Facturada {mov.numeroComprobante ? `(${mov.numeroComprobante})` : ''}
+                          </span>
+                        ) : facturaPedida ? (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-extrabold bg-amber-100 text-amber-900 border border-amber-300 px-2.5 py-0.5 rounded-full">
+                            <Clock className="w-3 h-3" />
+                            Factura pedida (en proceso)
                           </span>
                         ) : esAjuste ? (
                           <span
@@ -959,10 +994,16 @@ export default function CajaRapidaPanel({
                           <button
                             type="button"
                             onClick={() => intentarAbrirEdicion(mov)}
-                            title={yaFacturado ? MENSAJE_BLOQUEO_FACTURADO_ARCA : 'Editar movimiento'}
+                            title={
+                              yaFacturado
+                                ? MENSAJE_BLOQUEO_FACTURADO_ARCA
+                                : facturaPedida
+                                  ? MENSAJE_BLOQUEO_FACTURA_PEDIDA
+                                  : 'Editar movimiento'
+                            }
                             aria-label="Editar movimiento"
                             className={`p-1.5 rounded-xl border transition ${
-                              yaFacturado
+                              bloqueadoPorFactura
                                 ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
                                 : 'bg-white border-slate-200 text-petroleo hover:bg-petroleo-50'
                             }`}
@@ -972,10 +1013,16 @@ export default function CajaRapidaPanel({
                           <button
                             type="button"
                             onClick={() => intentarConfirmarEliminacion(mov)}
-                            title={yaFacturado ? MENSAJE_BLOQUEO_FACTURADO_ARCA : 'Eliminar movimiento'}
+                            title={
+                              yaFacturado
+                                ? MENSAJE_BLOQUEO_FACTURADO_ARCA
+                                : facturaPedida
+                                  ? MENSAJE_BLOQUEO_FACTURA_PEDIDA
+                                  : 'Eliminar movimiento'
+                            }
                             aria-label="Eliminar movimiento"
                             className={`p-1.5 rounded-xl border transition ${
-                              yaFacturado
+                              bloqueadoPorFactura
                                 ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
                                 : 'bg-white border-red-200 text-red-600 hover:bg-red-50'
                             }`}
@@ -983,7 +1030,18 @@ export default function CajaRapidaPanel({
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
 
-                          {!yaFacturado && !esAjuste && (
+                          {facturaPedida && onLiberarFacturaPedida && (
+                            <button
+                              type="button"
+                              onClick={() => onLiberarFacturaPedida(mov.id)}
+                              title="Si el pedido al Estudio fue cancelado o rechazado sin emitirse en ARCA, destrabá la venta para volver a facturarla"
+                              className="py-1.5 px-2.5 rounded-xl bg-amber-100 hover:bg-amber-200 border border-amber-300 text-amber-950 font-extrabold text-[10px] transition"
+                            >
+                              Destrabar
+                            </button>
+                          )}
+
+                          {!bloqueadoPorFactura && !esAjuste && (
                             <button
                               type="button"
                               onClick={() =>
@@ -995,7 +1053,7 @@ export default function CajaRapidaPanel({
                               className="py-1.5 px-3 rounded-xl bg-ladrillo hover:bg-ladrillo-dark text-white font-extrabold text-[11px] inline-flex items-center gap-1 shadow-sm transition active:scale-95"
                             >
                               <FileText className="w-3.5 h-3.5" />
-                              <span>Facturar ahora</span>
+                              <span>{esModoAutomatico ? 'Hacer factura' : 'Pedir factura'}</span>
                             </button>
                           )}
                         </div>

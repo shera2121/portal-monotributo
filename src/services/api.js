@@ -1828,6 +1828,8 @@ export async function consultarReceptorArca(cuitRaw, { signal } = {}) {
       cuit: cuitLimpio,
       razonSocial: 'Comercio Demo del Norte S.R.L.',
       domicilio: 'Av. Belgrano 450, Salta',
+      localidad: 'Salta',
+      provincia: 'Salta',
       condicionIvaReceptorId: 1,
       condicionIvaDescripcion: 'IVA Responsable Inscripto',
       fallbackManual: false,
@@ -1877,14 +1879,20 @@ export async function consultarReceptorArca(cuitRaw, { signal } = {}) {
 
     const domicilioObj = src?.domicilioFiscal || src?.domicilio;
     let domicilio = '';
+    let localidad = String(src?.localidad || '').trim();
+    let provincia = String(src?.descripcionProvincia || src?.provincia || '').trim();
     if (typeof domicilioObj === 'string') {
       domicilio = domicilioObj.trim();
     } else if (domicilioObj && typeof domicilioObj === 'object') {
+      localidad = localidad || String(domicilioObj.localidad || '').trim();
+      provincia =
+        provincia ||
+        String(domicilioObj.descripcionProvincia || domicilioObj.provincia || '').trim();
       domicilio = [
         domicilioObj.direccion,
         domicilioObj.calle,
-        domicilioObj.localidad,
-        domicilioObj.descripcionProvincia || domicilioObj.provincia
+        localidad,
+        provincia
       ]
         .filter(Boolean)
         .join(', ')
@@ -1921,6 +1929,8 @@ export async function consultarReceptorArca(cuitRaw, { signal } = {}) {
       cuit: cuitLimpio,
       razonSocial,
       domicilio,
+      localidad,
+      provincia,
       condicionIvaReceptorId: condResuelta?.id || null,
       condicionIvaDescripcion: condResuelta?.descripcion || '',
       fallbackManual: Boolean(sinCondicion || data?.fallbackManual || data?.modoPrueba),
@@ -1998,11 +2008,14 @@ export async function requestInvoice({ cuit, pin, payload }) {
         (Number(db.cliente.planInfo.usoActual.facturasMes) || 0) + 1;
     }
     guardarDbDemo(db);
+    const forzarManualDemo = Boolean(payload?.forzarColaManual || payload?.forzarColaEstudio);
     return {
       ok: true,
       demo: true,
       isDemo: true,
       modo: 'COLA_ESTUDIO',
+      derivadoAEstudio: forzarManualDemo,
+      requestId: String(payload?.requestId || '').trim(),
       item: nueva,
       portalData: db,
       mensaje: DEMO_SIMULATED_ACTION_MESSAGE
@@ -2052,50 +2065,81 @@ export async function requestInvoice({ cuit, pin, payload }) {
   const tipoUnidadInv = String(payload.tipoUnidad || '').trim();
   const medioCobroInv = String(payload.medioCobro || payload.condicionVenta || '').trim();
   const estadoFiscalInv = String(payload.estadoFiscal || 'FACTURADO_ARCA').trim();
+  const requestIdInv = String(payload.requestId || '').trim();
+  const forzarColaManualInv = Boolean(payload.forzarColaManual || payload.forzarColaEstudio);
+  const presupuestoOrigenIdInv = String(payload.presupuestoOrigenId || '').trim();
+  const presupuestoOrigenNumeroInv = String(payload.presupuestoOrigenNumero || '').trim();
 
-  return postAppsScript(
-    'requestInvoice',
-    cuit,
-    pin,
-    {
-      ...payload,
-      cbteTipo: cbteTipoFinal,
-      cbte_tipo: cbteTipoFinal,
-      puntoVenta: Number(payload.puntoVenta) || 1,
-      conceptoCodigo:
-        Number(payload.conceptoCodigo) || (payload.concepto === 'Productos' ? 1 : 2),
-      docTipo: docTipoFinal,
-      doc_tipo: docTipoFinal,
-      docNro: docNroFinal,
-      doc_nro: docNroFinal,
-      receptorDocumento: docNroFinal > 0 ? String(docNroFinal) : '',
-      receptorNombre: String(payload.receptorNombre || '').trim(),
-      CondicionIVAReceptorId: condIvaIdFinal,
-      condicionIvaReceptorId: condIvaIdFinal,
-      cond_iva_id: condIvaIdFinal,
-      condicionIvaTexto: condIvaTextoFinal,
-      condicionIva: condIvaTextoFinal,
-      condicionIvaDescripcion: condIvaTextoFinal,
-      unidadExplotacion: unidadExplotacionInv,
-      tipoUnidad: tipoUnidadInv,
-      medioCobro: medioCobroInv,
-      estadoFiscal: estadoFiscalInv,
-      ...(Array.isArray(payload.movimientosAgrupados)
-        ? { movimientosAgrupados: payload.movimientosAgrupados }
-        : {}),
-      ...(estadoPagoInv ? { estadoPago: estadoPagoInv } : {}),
-      ...(montoCanceladoInv !== undefined ? { montoCancelado: montoCanceladoInv } : {}),
-      estado: 'Solicitada'
-    },
-    {
-      unidadExplotacion: unidadExplotacionInv,
-      tipoUnidad: tipoUnidadInv,
-      medioCobro: medioCobroInv,
-      estadoFiscal: estadoFiscalInv,
-      ...(estadoPagoInv ? { estadoPago: estadoPagoInv } : {}),
-      ...(montoCanceladoInv !== undefined ? { montoCancelado: montoCanceladoInv } : {})
+  try {
+    return await postAppsScript(
+      'requestInvoice',
+      cuit,
+      pin,
+      {
+        ...payload,
+        cbteTipo: cbteTipoFinal,
+        cbte_tipo: cbteTipoFinal,
+        puntoVenta: Number(payload.puntoVenta) || 1,
+        conceptoCodigo:
+          Number(payload.conceptoCodigo) || (payload.concepto === 'Productos' ? 1 : 2),
+        docTipo: docTipoFinal,
+        doc_tipo: docTipoFinal,
+        docNro: docNroFinal,
+        doc_nro: docNroFinal,
+        receptorDocumento: docNroFinal > 0 ? String(docNroFinal) : '',
+        receptorNombre: String(payload.receptorNombre || '').trim(),
+        CondicionIVAReceptorId: condIvaIdFinal,
+        condicionIvaReceptorId: condIvaIdFinal,
+        cond_iva_id: condIvaIdFinal,
+        condicionIvaTexto: condIvaTextoFinal,
+        condicionIva: condIvaTextoFinal,
+        condicionIvaDescripcion: condIvaTextoFinal,
+        unidadExplotacion: unidadExplotacionInv,
+        tipoUnidad: tipoUnidadInv,
+        medioCobro: medioCobroInv,
+        estadoFiscal: estadoFiscalInv,
+        ...(requestIdInv ? { requestId: requestIdInv } : {}),
+        ...(forzarColaManualInv ? { forzarColaManual: true, forzarColaEstudio: true } : {}),
+        ...(presupuestoOrigenIdInv ? { presupuestoOrigenId: presupuestoOrigenIdInv } : {}),
+        ...(presupuestoOrigenNumeroInv ? { presupuestoOrigenNumero: presupuestoOrigenNumeroInv } : {}),
+        ...(Array.isArray(payload.movimientosAgrupados)
+          ? { movimientosAgrupados: payload.movimientosAgrupados }
+          : {}),
+        ...(estadoPagoInv ? { estadoPago: estadoPagoInv } : {}),
+        ...(montoCanceladoInv !== undefined ? { montoCancelado: montoCanceladoInv } : {}),
+        estado: 'Solicitada'
+      },
+      {
+        unidadExplotacion: unidadExplotacionInv,
+        tipoUnidad: tipoUnidadInv,
+        medioCobro: medioCobroInv,
+        estadoFiscal: estadoFiscalInv,
+        ...(requestIdInv ? { requestId: requestIdInv } : {}),
+        ...(forzarColaManualInv ? { forzarColaManual: true, forzarColaEstudio: true } : {}),
+        ...(presupuestoOrigenIdInv ? { presupuestoOrigenId: presupuestoOrigenIdInv } : {}),
+        ...(presupuestoOrigenNumeroInv ? { presupuestoOrigenNumero: presupuestoOrigenNumeroInv } : {}),
+        ...(estadoPagoInv ? { estadoPago: estadoPagoInv } : {}),
+        ...(montoCanceladoInv !== undefined ? { montoCancelado: montoCanceladoInv } : {})
+      },
+      { timeoutMs: forzarColaManualInv ? 25000 : 45000 }
+    );
+  } catch (err) {
+    if (err && typeof err === 'object') {
+      const esRedOTimeout =
+        err.name === 'AbortError' ||
+        err.name === 'TimeoutError' ||
+        err.code === 'OCR_TIMEOUT' ||
+        /error de red|failed to fetch|networkerror|timeout|demor[oó] m[aá]s|http 50[234]/i.test(
+          String(err.message || '')
+        );
+      if (err.fromServerOkFalse) {
+        err.confirmadoSinEmision = true;
+      } else if (esRedOTimeout && !err.suspension) {
+        err.isTimeoutOrNetworkUncertainty = true;
+      }
     }
-  );
+    throw err;
+  }
 }
 
 /**

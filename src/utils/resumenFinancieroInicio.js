@@ -128,10 +128,29 @@ export function calcularResumenFinancieroInicio({
   let ventasDigitalCobradoMes = 0;
   let notasCreditoMes = 0;
   let facturasPendientesTotal = 0;
+  const presupuestosEnVentas = new Set();
 
   listaVentas.forEach((v) => {
     if (!v || typeof v !== 'object') return;
     if (esEstadoAnuladoODuplicado(v.estado)) return;
+
+    const presId = String(v.presupuestoOrigenId || '').trim();
+    if (presId) presupuestosEnVentas.add(presId);
+    const presNum = String(v.presupuestoOrigenNumero || '').trim().toUpperCase();
+    if (presNum) presupuestosEnVentas.add(presNum);
+    const textoVenta = `${v.observacion || ''} ${v.motivoObservacion || ''} ${v.descripcion || ''}`;
+    const matchesPres = textoVenta.match(/\[Presup:([^\]]+)\]|Presupuesto\s+(P-\d{4}-\d{8})/gi);
+    if (matchesPres) {
+      matchesPres.forEach((tok) => {
+        const clean = tok
+          .replace(/^\[Presup:/i, '')
+          .replace(/\]$/, '')
+          .replace(/^Presupuesto\s+/i, '')
+          .trim()
+          .toUpperCase();
+        if (clean) presupuestosEnVentas.add(clean);
+      });
+    }
 
     const esNc = esNotaDeCreditoVenta(v);
     const { cobrado, pendiente } = resolverMontosVenta(v);
@@ -187,7 +206,16 @@ export function calcularResumenFinancieroInicio({
     }
 
     const esDigital = esCobroDigital(m.medioCobro);
-    const yaFacturado = m.estadoFiscal === ESTADOS_FISCALES.FACTURADO_ARCA;
+    const presIdMov = String(m.presupuestoOrigenId || '').trim();
+    const presNumMov = String(m.presupuestoOrigenNumero || '').trim().toUpperCase();
+    const yaCubiertoPorFacturaPresupuesto = Boolean(
+      (presIdMov && presupuestosEnVentas.has(presIdMov)) ||
+        (presNumMov && presupuestosEnVentas.has(presNumMov))
+    );
+    const yaFacturado =
+      m.estadoFiscal === ESTADOS_FISCALES.FACTURADO_ARCA ||
+      m.estadoFiscal === ESTADOS_FISCALES.FACTURA_PEDIDA ||
+      yaCubiertoPorFacturaPresupuesto;
 
     if (!esDigital) {
       cuadernoEfectivoVentasMes += imp;

@@ -38,6 +38,7 @@ export const SUBTIPOS_AJUSTE_EFECTIVO = {
 
 export const ESTADOS_FISCALES = {
   ANOTADO_CUADERNO: 'ANOTADO_CUADERNO',
+  FACTURA_PEDIDA: 'FACTURA_PEDIDA',
   FACTURADO_ARCA: 'FACTURADO_ARCA',
   FIADO_PENDIENTE: 'FIADO_PENDIENTE',
   AJUSTE_EFECTIVO: 'AJUSTE_EFECTIVO'
@@ -45,6 +46,9 @@ export const ESTADOS_FISCALES = {
 
 export const MENSAJE_BLOQUEO_FACTURADO_ARCA =
   'Ya facturado en ARCA (para anular, emití Nota de Crédito C).';
+
+export const MENSAJE_BLOQUEO_FACTURA_PEDIDA =
+  'Esta venta ya tiene una factura pedida al estudio. Esperá a que se emita para evitar duplicados.';
 
 export function esAjusteEfectivo(mov) {
   if (!mov || typeof mov !== 'object') return false;
@@ -268,6 +272,14 @@ export function agregarMovimientoCuaderno(cuitRaw, data = {}, { isDemo = false }
     tipoUnidad: String(data.tipoUnidad || 'COMERCIO').toUpperCase() === 'SERVICIOS' ? 'SERVICIOS' : 'COMERCIO',
     puntoVentaArca: Math.max(1, Number(data.puntoVentaArca) || 1),
     clienteNombre: String(data.clienteNombre || '').trim(),
+    receptorDocumento: String(data.receptorDocumento || '').replace(/\D/g, ''),
+    receptorDomicilio: String(data.receptorDomicilio || '').trim(),
+    condicionIvaReceptorId: Number(data.condicionIvaReceptorId) || null,
+    condicionIvaDescripcion: String(data.condicionIvaDescripcion || '').trim(),
+    presupuestoOrigenId: String(data.presupuestoOrigenId || '').trim(),
+    presupuestoOrigenNumero: String(data.presupuestoOrigenNumero || '').trim(),
+    esSena: Boolean(data.esSena),
+    solicitudRef: String(data.solicitudRef || '').trim(),
     numeroComprobante: String(data.numeroComprobante || '').trim(),
     cae: String(data.cae || '').trim(),
     vtoCae: String(data.vtoCae || '').trim(),
@@ -347,6 +359,14 @@ export function editarMovimientoCuaderno(cuitRaw, movimientoId, cambios = {}, { 
       movimientos: existentes
     };
   }
+  if (objetivo.estadoFiscal === ESTADOS_FISCALES.FACTURA_PEDIDA) {
+    return {
+      ok: false,
+      bloqueadoFacturaPedida: true,
+      error: MENSAJE_BLOQUEO_FACTURA_PEDIDA,
+      movimientos: existentes
+    };
+  }
 
   let actualizado = null;
   const nuevos = existentes.map((m) => {
@@ -417,6 +437,14 @@ export function eliminarMovimientoCuaderno(cuitRaw, movimientoId, { isDemo = fal
       movimientos: existentes
     };
   }
+  if (objetivo.estadoFiscal === ESTADOS_FISCALES.FACTURA_PEDIDA) {
+    return {
+      ok: false,
+      bloqueadoFacturaPedida: true,
+      error: MENSAJE_BLOQUEO_FACTURA_PEDIDA,
+      movimientos: existentes
+    };
+  }
 
   const restantes = existentes.filter((m) => m.id !== movimientoId);
   guardarMovimientosCuaderno(cuitRaw, restantes, { isDemo });
@@ -472,6 +500,7 @@ export function marcarMovimientosFacturados(
     return {
       ...m,
       facturado: true,
+      facturaPedida: false,
       estadoFiscal: ESTADOS_FISCALES.FACTURADO_ARCA,
       numeroComprobante: nroFinal,
       numeroFactura: nroFinal,
@@ -482,6 +511,169 @@ export function marcarMovimientosFacturados(
 
   guardarMovimientosCuaderno(cuitRaw, actualizados, { isDemo });
   return actualizados;
+}
+
+/**
+ * Marca movimientos como FACTURA_PEDIDA (cola manual del estudio en proceso) para impedir duplicados
+ * sin marcarlos aún como FACTURADO_ARCA hasta que exista CAE emitido.
+ */
+export function marcarMovimientosFacturaPedida(
+  cuitRaw,
+  ids = [],
+  { solicitudRef = '', presupuestoOrigenId = '' } = {},
+  { isDemo = false } = {}
+) {
+  const idSet = new Set(Array.isArray(ids) ? ids : []);
+  if (idSet.size === 0) return leerMovimientosCuaderno(cuitRaw, { isDemo });
+
+  const existentes = leerMovimientosCuaderno(cuitRaw, { isDemo });
+  const actualizados = existentes.map((m) => {
+    if (!idSet.has(m.id)) return m;
+    if (m.estadoFiscal === ESTADOS_FISCALES.FACTURADO_ARCA) return m;
+    return {
+      ...m,
+      facturado: false,
+      facturaPedida: true,
+      estadoFiscal: ESTADOS_FISCALES.FACTURA_PEDIDA,
+      solicitudRef: String(solicitudRef || m.solicitudRef || '').trim(),
+      presupuestoOrigenId: String(presupuestoOrigenId || m.presupuestoOrigenId || '').trim()
+    };
+  });
+
+  guardarMovimientosCuaderno(cuitRaw, actualizados, { isDemo });
+  return actualizados;
+}
+
+/**
+ * Destraba un movimiento que quedó en FACTURA_PEDIDA (ej. si el pedido manual se canceló
+ * o rechazó sin emitirse en ARCA). Nunca destraba un movimiento ya FACTURADO_ARCA con CAE.
+ */
+export function liberarMovimientoFacturaPedida(
+  cuitRaw,
+  movimientoId,
+  { isDemo = false } = {}
+) {
+  const existentes = leerMovimientosCuaderno(cuitRaw, { isDemo });
+  const objetivo = existentes.find((m) => m.id === movimientoId);
+  if (!objetivo) {
+    return { ok: false, error: 'Movimiento no encontrado.', movimientos: existentes };
+  }
+  if (objetivo.estadoFiscal === ESTADOS_FISCALES.FACTURADO_ARCA || String(objetivo.cae || '').trim()) {
+    return {
+      ok: false,
+      bloqueadoArca: true,
+      error: MENSAJE_BLOQUEO_FACTURADO_ARCA,
+      movimientos: existentes
+    };
+  }
+  if (objetivo.estadoFiscal !== ESTADOS_FISCALES.FACTURA_PEDIDA) {
+    return { ok: true, movimiento: objetivo, movimientos: existentes };
+  }
+
+  let actualizado = null;
+  const nuevos = existentes.map((m) => {
+    if (m.id !== movimientoId) return m;
+    actualizado = {
+      ...m,
+      facturado: false,
+      facturaPedida: false,
+      estadoFiscal: ESTADOS_FISCALES.ANOTADO_CUADERNO,
+      solicitudRef: ''
+    };
+    return actualizado;
+  });
+  guardarMovimientosCuaderno(cuitRaw, nuevos, { isDemo });
+  return { ok: true, movimiento: actualizado, movimientos: nuevos };
+}
+
+/**
+ * Reconcilia movimientos en FACTURA_PEDIDA contra el backend:
+ * - Si aparece la factura Emitida (con CAE), promueve a FACTURADO_ARCA.
+ * - Si aparece el pedido Cancelado / Rechazado / Anulado sin CAE, destraba a ANOTADO_CUADERNO.
+ */
+export function reconciliarMovimientosConVentasArca(
+  cuitRaw,
+  ventas = [],
+  { isDemo = false } = {}
+) {
+  const existentes = leerMovimientosCuaderno(cuitRaw, { isDemo });
+  const listaVentas = Array.isArray(ventas) ? ventas.filter((v) => v && typeof v === 'object') : [];
+  const emitidas = listaVentas.filter(
+    (v) => String(v.cae || '').trim() || /emitida|autorizada/i.test(String(v.estado || ''))
+  );
+  const canceladasSinCae = listaVentas.filter(
+    (v) =>
+      !String(v.cae || '').trim() &&
+      /cancelad|rechazad|anulad/i.test(String(v.estado || ''))
+  );
+  if (existentes.length === 0 || (emitidas.length === 0 && canceladasSinCae.length === 0)) {
+    return { movimientos: existentes, cambios: 0 };
+  }
+
+  const coincideMovimientoVenta = (m, v) => {
+    const movImpCents = Math.round(parseMontoSeguro(m.importe, 0) * 100);
+    const movNom = String(m.clienteNombre || '').trim().toLowerCase();
+    const movSolRef = String(m.solicitudRef || '').trim().toUpperCase();
+    const agrupadosRaw = String(v.movimientosAgrupados || '');
+    if (m.id && agrupadosRaw.includes(m.id)) return true;
+    const obs = String(v.observacion || v.motivoObservacion || v.descripcion || '').toUpperCase();
+    if (movSolRef && obs.includes(movSolRef)) return true;
+    if (
+      m.presupuestoOrigenNumero &&
+      obs.includes(String(m.presupuestoOrigenNumero).toUpperCase())
+    ) {
+      return true;
+    }
+    const vImpCents = Math.round(parseMontoSeguro(v.importe, 0) * 100);
+    if (movImpCents <= 0 || vImpCents !== movImpCents) return false;
+    const vFecha = String(v.fecha || '').slice(0, 10);
+    if (m.fecha && vFecha && vFecha < m.fecha) return false;
+    if (movNom) {
+      const vNom = String(v.receptorNombre || '').trim().toLowerCase();
+      return Boolean(vNom && (vNom.includes(movNom) || movNom.includes(vNom)));
+    }
+    return true;
+  };
+
+  let cambios = 0;
+  const actualizados = existentes.map((m) => {
+    if (!m || m.estadoFiscal !== ESTADOS_FISCALES.FACTURA_PEDIDA) return m;
+
+    const match = emitidas.find((v) => coincideMovimientoVenta(m, v));
+    if (match) {
+      cambios += 1;
+      const nroFinal = String(match.numeroComprobante || m.numeroComprobante || '').trim();
+      return {
+        ...m,
+        facturado: true,
+        facturaPedida: false,
+        estadoFiscal: ESTADOS_FISCALES.FACTURADO_ARCA,
+        numeroComprobante: nroFinal,
+        numeroFactura: nroFinal,
+        cae: String(match.cae || m.cae || '').trim(),
+        vtoCae: String(match.vtoCae || m.vtoCae || '').trim()
+      };
+    }
+
+    const matchCancelada = canceladasSinCae.find((v) => coincideMovimientoVenta(m, v));
+    if (matchCancelada) {
+      cambios += 1;
+      return {
+        ...m,
+        facturado: false,
+        facturaPedida: false,
+        estadoFiscal: ESTADOS_FISCALES.ANOTADO_CUADERNO,
+        solicitudRef: ''
+      };
+    }
+
+    return m;
+  });
+
+  if (cambios > 0) {
+    guardarMovimientosCuaderno(cuitRaw, actualizados, { isDemo });
+  }
+  return { movimientos: actualizados, cambios };
 }
 
 export function filtrarVentasAgrupablesDia(

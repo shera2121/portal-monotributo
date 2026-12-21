@@ -60,8 +60,11 @@ import {
   editarMovimientoCuaderno,
   eliminarMovimientoCuaderno,
   leerMovimientosCuaderno,
+  liberarMovimientoFacturaPedida,
   marcarCajaCerrada,
   marcarMovimientosFacturados,
+  marcarMovimientosFacturaPedida,
+  reconciliarMovimientosConVentasArca,
   resetearMovimientosCuadernoDemo
 } from './utils/cuadernoVentas.js';
 import {
@@ -1206,6 +1209,40 @@ function ClientPortalApp() {
     setMovimientosCuaderno(actualizados);
   };
 
+  const handleMarcarMovimientosFacturaPedida = (ids = [], info = {}) => {
+    if (!clienteActual || !Array.isArray(ids) || ids.length === 0) return;
+    const actualizados = marcarMovimientosFacturaPedida(clienteActual.CUIT, ids, info, {
+      isDemo: esSesionDemo
+    });
+    setMovimientosCuaderno(actualizados);
+  };
+
+  const handleLiberarMovimientoFacturaPedida = (movId) => {
+    if (!clienteActual || !movId) return { ok: false };
+    const res = liberarMovimientoFacturaPedida(clienteActual.CUIT, movId, {
+      isDemo: esSesionDemo
+    });
+    if (res?.ok) {
+      setMovimientosCuaderno(res.movimientos);
+      mostrarToast('Venta destrabada: volvió a "sin facturar" para que puedas volver a enviarla.');
+    } else if (res?.error) {
+      mostrarToast(res.error, 'error');
+    }
+    return res;
+  };
+
+  const handleReconciliarMovimientosCuaderno = (ventasLista = []) => {
+    if (!clienteActual || !Array.isArray(ventasLista) || ventasLista.length === 0) return;
+    const { movimientos: actualizados, cambios } = reconciliarMovimientosConVentasArca(
+      clienteActual.CUIT,
+      ventasLista,
+      { isDemo: esSesionDemo }
+    );
+    if (cambios > 0) {
+      setMovimientosCuaderno(actualizados);
+    }
+  };
+
   const handleCerrarCajaDiaria = async (resumen) => {
     if (!clienteActual) return;
     await cerrarCajaDiaria({
@@ -1550,11 +1587,16 @@ function ClientPortalApp() {
   };
 
   const handleSolicitarFactura = async (payload) => {
+    const arcaModoCliente = String(clienteActual?.arcaModo || '').trim().toUpperCase();
+    const esColaGlobal = !arcaModoCliente || arcaModoCliente === 'COLA_ESTUDIO';
+    const derivaAEstudioManual = Boolean(payload?.forzarColaManual || payload?.forzarColaEstudio);
     const esClienteAutomatico = Boolean(
-      clienteActual?.facturacionAutomatica ||
-        /autom[aá]tico|automatico_ws|direct/i.test(
-          String(clienteActual?.Modalidad_ARCA || clienteActual?.Modo_Facturacion || '')
-        )
+      !esColaGlobal &&
+        !derivaAEstudioManual &&
+        (clienteActual?.facturacionAutomatica ||
+          /autom[aá]tico|automatico_ws|direct/i.test(
+            String(clienteActual?.Modalidad_ARCA || clienteActual?.Modo_Facturacion || '')
+          ))
     );
     if (
       esClienteAutomatico &&
@@ -2332,6 +2374,9 @@ function ClientPortalApp() {
                 onEliminarMovimientoCuaderno={handleEliminarMovimientoCuaderno}
                 onCobrarFiadoCuaderno={handleCobrarFiadoCuaderno}
                 onMarcarMovimientosFacturados={handleMarcarMovimientosFacturados}
+                onMarcarMovimientosFacturaPedida={handleMarcarMovimientosFacturaPedida}
+                onLiberarMovimientoFacturaPedida={handleLiberarMovimientoFacturaPedida}
+                onReconciliarMovimientosCuaderno={handleReconciliarMovimientosCuaderno}
                 onCerrarCajaDiaria={handleCerrarCajaDiaria}
                 onNotificarAlertaEstudio={handleNotificarAlertaEstudio}
                 onSolicitarFactura={handleSolicitarFactura}

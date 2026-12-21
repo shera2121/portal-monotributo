@@ -204,7 +204,26 @@ export function leerPresupuestosCliente(cuit) {
 
 export function guardarPresupuestoCliente(cuit, presupuesto) {
   const lista = leerPresupuestosCliente(cuit);
-  const actualizada = [presupuesto, ...lista.filter((p) => p.id !== presupuesto.id)].slice(0, 50);
+  const registro = {
+    ...presupuesto,
+    estado: presupuesto?.estado || 'Enviado'
+  };
+  const actualizada = [registro, ...lista.filter((p) => p.id !== registro.id)].slice(0, 50);
+  guardarJsonSeguro(keyPresupuestos(cuit), actualizada);
+  return actualizada;
+}
+
+export function actualizarPresupuestoCliente(cuit, id, patch = {}) {
+  const lista = leerPresupuestosCliente(cuit);
+  if (!id) return lista;
+  const actualizada = lista.map((p) => {
+    if (!p || p.id !== id) return p;
+    return {
+      ...p,
+      ...(patch && typeof patch === 'object' ? patch : {}),
+      actualizadoEn: new Date().toISOString()
+    };
+  });
   guardarJsonSeguro(keyPresupuestos(cuit), actualizada);
   return actualizada;
 }
