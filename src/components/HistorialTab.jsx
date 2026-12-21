@@ -33,12 +33,12 @@ import {
 import { generarComprobantePDF } from '../utils/pdfComprobante.js';
 import LoadingOverlay from './LoadingOverlay.jsx';
 
-const FILTROS_TIPO_DOCUMENTO = ['Todos', 'VEP', 'Constancia', 'Factura / NC'];
+const FILTROS_TIPO_DOCUMENTO = ['Todos', 'VEP', 'Constancia', 'F. 184', 'F. 152', 'Factura / NC'];
 
 function esDocumentoFacturaONc(doc) {
   if (!doc || typeof doc !== 'object') return false;
-  const tipoBase = `${doc.tipo || ''} ${doc.impuesto || ''}`.toLowerCase();
-  if (/\bvep\b|constancia|inscripci[oó]n/.test(tipoBase)) {
+  const tipoBase = `${doc.tipo || ''} ${doc.tipoDocumento || ''} ${doc.impuesto || ''}`.toLowerCase();
+  if (/\bvep\b|constancia|inscripci[oó]n|184|152|credencial/.test(tipoBase)) {
     return false;
   }
   const texto = [
@@ -58,12 +58,18 @@ function esDocumentoFacturaONc(doc) {
 
 function coincideFiltroTipoDocumento(doc, filtro) {
   if (filtro === 'Todos') return true;
-  const textoTipo = `${doc?.tipo || ''} ${doc?.impuesto || ''} ${doc?.detalle || ''}`.toLowerCase();
+  const textoTipo = `${doc?.tipo || ''} ${doc?.tipoDocumento || ''} ${doc?.impuesto || ''} ${doc?.detalle || ''}`.toLowerCase();
   if (filtro === 'VEP') {
     return /\bvep\b/.test(textoTipo);
   }
+  if (filtro === 'F. 184') {
+    return /184/.test(textoTipo);
+  }
+  if (filtro === 'F. 152') {
+    return /152|credencial/.test(textoTipo);
+  }
   if (filtro === 'Constancia') {
-    return /constancia|inscripci/.test(textoTipo);
+    return /constancia|inscripci/.test(textoTipo) && !/184|152|credencial/.test(textoTipo);
   }
   if (filtro === 'Factura / NC') {
     return esDocumentoFacturaONc(doc);

@@ -797,6 +797,19 @@ export function normalizarRespuestaPortal(data, cuitBuscado = '', pinBuscado = '
         data.cliente.solicitudConstanciaPendiente !== undefined
           ? data.cliente.solicitudConstanciaPendiente
           : data.solicitudConstanciaPendiente,
+      documentosVigentes:
+        data.cliente.documentosVigentes !== undefined
+          ? data.cliente.documentosVigentes
+          : data.documentosVigentes || null,
+      historialVep: Array.isArray(data.cliente.historialVep)
+        ? data.cliente.historialVep
+        : Array.isArray(data.historialVep)
+          ? data.historialVep
+          : [],
+      ultimaConstanciaPago:
+        data.cliente.ultimaConstanciaPago !== undefined
+          ? data.cliente.ultimaConstanciaPago
+          : data.ultimaConstanciaPago || null,
       vencimientoPlan:
         data.cliente.vencimientoPlan !== undefined
           ? data.cliente.vencimientoPlan
@@ -888,6 +901,69 @@ export function normalizarRespuestaPortal(data, cuitBuscado = '', pinBuscado = '
       cli.solicitudVepPendiente = derivado.ultimoPendiente;
     }
 
+    // Respaldo inteligente para documentosVigentes (F. 184/F y F. 152/F. 1520) si el backend aún no los pobló
+    if (!cli.documentosVigentes || typeof cli.documentosVigentes !== 'object') {
+      const f184Hit = solicitudesNorm.find(
+        (s) =>
+          (String(s.tipoDocumento || '').toUpperCase() === 'F184' || /184/.test(String(s.tipo || ''))) &&
+          String(s.urlPdf || s.pdfUrl || '').startsWith('http')
+      );
+      const f152Hit = solicitudesNorm.find(
+        (s) =>
+          (String(s.tipoDocumento || '').toUpperCase() === 'F152' || /152|credencial/i.test(String(s.tipo || ''))) &&
+          String(s.urlPdf || s.pdfUrl || '').startsWith('http')
+      );
+      cli.documentosVigentes = {
+        constanciaInscripcion: cli.constanciaDisponible || null,
+        f184: f184Hit
+          ? {
+              vigente: true,
+              fileId: f184Hit.fileId || '',
+              url: f184Hit.urlPdf || f184Hit.pdfUrl,
+              urlPdf: f184Hit.urlPdf || f184Hit.pdfUrl,
+              downloadUrl: f184Hit.urlDescarga || f184Hit.urlPdf || f184Hit.pdfUrl,
+              fechaActualizacion: f184Hit.fechaEmision || f184Hit.fechaSolicitudTexto || '',
+              motivo: f184Hit.motivoActualizacion || 'Alta',
+              codigoCorrelativo: f184Hit.codigoCorrelativo || '',
+              solicitudPendiente: false
+            }
+          : {
+              vigente: false,
+              fileId: '',
+              url: '',
+              urlPdf: '',
+              downloadUrl: '',
+              fechaActualizacion: '',
+              motivo: '',
+              solicitudPendiente: false
+            },
+        f152: f152Hit
+          ? {
+              vigente: true,
+              fileId: f152Hit.fileId || '',
+              url: f152Hit.urlPdf || f152Hit.pdfUrl,
+              urlPdf: f152Hit.urlPdf || f152Hit.pdfUrl,
+              downloadUrl: f152Hit.urlDescarga || f152Hit.urlPdf || f152Hit.pdfUrl,
+              fechaActualizacion: f152Hit.fechaEmision || f152Hit.fechaSolicitudTexto || '',
+              tipoCredencial: String(f152Hit.tipoCredencial || '').includes('1520') ? 'F1520' : 'F152',
+              cur: String(f152Hit.cur || '').replace(/\D/g, ''),
+              codigoCorrelativo: f152Hit.codigoCorrelativo || '',
+              solicitudPendiente: false
+            }
+          : {
+              vigente: false,
+              fileId: '',
+              url: '',
+              urlPdf: '',
+              downloadUrl: '',
+              fechaActualizacion: '',
+              tipoCredencial: 'F152',
+              cur: '',
+              solicitudPendiente: false
+            }
+      };
+    }
+
     const consentimientoNorm = normalizarConsentimientoBackend(
       data.consentimiento || data.cliente?.consentimiento || null
     );
@@ -910,6 +986,9 @@ export function normalizarRespuestaPortal(data, cuitBuscado = '', pinBuscado = '
       comprasGastos: comprasNorm.items,
       alertasArca: alertasNorm,
       solicitudesTramites: solicitudesNorm,
+      documentosVigentes: cli.documentosVigentes,
+      historialVep: cli.historialVep || [],
+      ultimaConstanciaPago: cli.ultimaConstanciaPago || null,
       novedades: normalizarNovedades(data.novedades || data.banners)
     };
   }
@@ -2095,6 +2174,49 @@ export async function requestConstancia({ cuit, pin, payload = {} }) {
       },
       ...(db.alertasArca || [])
     ];
+    guardarDbDemo(db);
+    return {
+      ok: true,
+      demo: true,
+      isDemo: true,
+      item: solicitud,
+      portalData: db,
+      mensaje: DEMO_SIMULATED_ACTION_MESSAGE
+    };
+  }
+
+  return postAppsScript('requestConstancia', cuit, pin, payload);
+}
+
+/**
+ * 4b. Solicitar actualización de documento vigente (CONSTANCIA_MT, F184 o F152)
+ */
+export async function solicitarActualizacionDocumento({ cuit, pin, tipoDocumento = 'F184', detalle = '' }) {
+  const tipoNorm = String(tipoDocumento || 'F184').trim().toUpperCase();
+  const payload = {
+    tipoDocumento: tipoNorm,
+    tipo: tipoNorm,
+    observacion: detalle || `Solicitud de actualización de ${tipoNorm}`
+  };
+
+  if (estaEnModoDemo()) {
+    await esperar(300);
+    const db = obtenerDbDemo();
+    const solicitud = {
+      id: `${tipoNorm}-${Date.now()}`,
+      tipo: tipoNorm,
+      tipoDocumento: tipoNorm,
+      detalle: payload.observacion,
+      fechaSolicitud: new Date().toISOString(),
+      estado: 'Pendiente de emisión'
+    };
+    db.solicitudesTramites = [solicitud, ...(db.solicitudesTramites || [])];
+    if (db.documentosVigentes && tipoNorm === 'F184' && db.documentosVigentes.f184) {
+      db.documentosVigentes.f184.solicitudPendiente = true;
+    }
+    if (db.documentosVigentes && tipoNorm === 'F152' && db.documentosVigentes.f152) {
+      db.documentosVigentes.f152.solicitudPendiente = true;
+    }
     guardarDbDemo(db);
     return {
       ok: true,

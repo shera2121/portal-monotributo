@@ -186,10 +186,18 @@ export async function compartirDocumento({ titulo, texto, url, blob, nombreArchi
     }
   }
 
-  // Fallback escritorio / navegadores sin Web Share API: descargar PDF o copiar texto
+  // Fallback escritorio / navegadores o WebView sin Web Share API: descargar PDF, abrir URL o copiar texto
   if (blob) {
     descargarBlob(blob, nombreArchivo || 'documento.pdf');
     return { shared: true, method: 'download-fallback' };
+  }
+  if (url && /^https?:\/\//i.test(url)) {
+    try {
+      window.open(url, '_blank', 'noopener,noreferrer');
+      return { shared: true, method: 'open-url-fallback' };
+    } catch {
+      // continuar a portapapeles
+    }
   }
   if (navigator.clipboard && texto) {
     await navigator.clipboard.writeText(`${titulo}\n${texto}${url ? `\n${url}` : ''}`);

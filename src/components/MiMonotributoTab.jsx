@@ -7,8 +7,10 @@ import {
   Building2,
   Calculator,
   CalendarClock,
+  Check,
   ChevronDown,
   ChevronUp,
+  Copy,
   Crown,
   Download,
   FileBadge2,
@@ -91,6 +93,10 @@ export default function MiMonotributoTab({
   onGuardarSuscripcionPush,
   onSolicitarVep,
   onSolicitarConstancia,
+  onSolicitarDocumento,
+  documentosVigentes = null,
+  historialVep = [],
+  ultimaConstanciaPago = null,
   onSubirComprobante,
   onAbrirUpgradePlan,
   onToast
@@ -133,6 +139,8 @@ export default function MiMonotributoTab({
   const [vepNota, setVepNota] = useState('');
   const [enviandoVep, setEnviandoVep] = useState(false);
   const [enviandoConstancia, setEnviandoConstancia] = useState(false);
+  const [enviandoDocTipo, setEnviandoDocTipo] = useState('');
+  const [curCopiado, setCurCopiado] = useState(false);
 
   // Push notifications
   const [estadoPush, setEstadoPush] = useState(() => obtenerEstadoPush(cliente?.CUIT));
@@ -326,6 +334,91 @@ export default function MiMonotributoTab({
       setModalConstancia(false);
     } finally {
       setEnviandoConstancia(false);
+    }
+  };
+
+  const docsVigentesEff = documentosVigentes || cliente?.documentosVigentes || null;
+  const f184Obj = docsVigentesEff?.f184 || null;
+  const f152Obj = docsVigentesEff?.f152 || null;
+  const historialVepEff =
+    Array.isArray(historialVep) && historialVep.length > 0
+      ? historialVep
+      : Array.isArray(cliente?.historialVep)
+        ? cliente.historialVep
+        : [];
+  const ultimaConstPagoEff =
+    ultimaConstanciaPago ||
+    cliente?.ultimaConstanciaPago ||
+    historialVepEff.find((h) => h?.comprobantePago && (h.comprobantePago.url || h.comprobantePago.urlPdf))?.comprobantePago ||
+    null;
+
+  const handleCopiarCur = async (curTexto) => {
+    const limpio = String(curTexto || '').replace(/\D/g, '');
+    if (!limpio) {
+      onToast?.('Todavía no hay un CUR cargado para copiar.', 'error');
+      return;
+    }
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(limpio);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = limpio;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      setCurCopiado(true);
+      onToast?.(`CUR copiado: ${limpio}`);
+      setTimeout(() => setCurCopiado(false), 2000);
+    } catch {
+      onToast?.('No se pudo copiar el CUR automáticamente.', 'error');
+    }
+  };
+
+  const handleDescargarUrlDocumento = (url, label) => {
+    if (!url) {
+      onToast?.(`Este documento todavía no tiene un archivo PDF publicado (${label}).`, 'error');
+      return;
+    }
+    window.open(url, '_blank', 'noopener,noreferrer');
+    onToast?.(`Abriendo ${label}...`);
+  };
+
+  const handleCompartirDocUrl = async ({ titulo, texto, url, nombreArchivo }) => {
+    if (!url) {
+      onToast?.('Todavía no hay un enlace PDF disponible para compartir.', 'error');
+      return;
+    }
+    const res = await compartirDocumento({ titulo, texto, url, nombreArchivo });
+    if (res?.shared) {
+      onToast?.(
+        res.method === 'open-url-fallback'
+          ? 'Abriendo documento (este navegador no admite compartir directo).'
+          : `${titulo} listo para compartir.`
+      );
+    }
+  };
+
+  const handleSolicitarDocEstudio = async (tipoDocumento, label) => {
+    setEnviandoDocTipo(tipoDocumento);
+    try {
+      if (onSolicitarDocumento) {
+        await onSolicitarDocumento({
+          tipoDocumento,
+          detalle: `Solicitud de actualización de ${label}`
+        });
+      } else {
+        await onSolicitarConstancia?.({
+          tipoDocumento,
+          tipo: label
+        });
+      }
+    } finally {
+      setEnviandoDocTipo('');
     }
   };
 
@@ -687,6 +780,312 @@ export default function MiMonotributoTab({
           </div>
 
           <div className="space-y-4">
+          {/* SECCIÓN SUPERIOR: MIS CONSTANCIAS Y DOCUMENTOS (Constancia MT, F. 184/F, F. 152/F. 1520 + Kit Obra Social) */}
+          <section className="bg-white rounded-3xl shadow-sm border border-slate-200/80 p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <div className="w-9 h-9 rounded-xl bg-petroleo-50 text-petroleo flex items-center justify-center shrink-0">
+                  <FileBadge2 className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-extrabold text-petroleo">Mis Constancias y Documentos</h3>
+                  <p className="text-[11px] text-slate-500">Documentación vigente de tu Monotributo</p>
+                </div>
+              </div>
+            </div>
+
+            {/* 1. Constancia de Inscripción */}
+            <div className="rounded-2xl bg-[#F8FAFC] border border-slate-200/80 p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-xs font-black text-petroleo">Constancia de Inscripción</p>
+                  <p className="text-[10px] text-slate-500">
+                    {constanciaVigenteObj
+                      ? `Emitida: ${constanciaVigenteObj.fechaEmision || 'Reciente'}`
+                      : constanciaDesactualizada
+                        ? 'Desactualizada (> 30 días)'
+                        : 'Pendiente de emisión'}
+                  </p>
+                </div>
+                <span
+                  className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full border shrink-0 ${
+                    constanciaVigenteObj
+                      ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                      : 'bg-amber-100 text-amber-900 border-amber-200'
+                  }`}
+                >
+                  {constanciaVigenteObj ? 'Vigente' : 'Pendiente'}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                {constanciaVigenteObj?.urlPdf ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleDescargarConstancia}
+                      className="py-2 rounded-xl bg-petroleo text-white font-extrabold text-[11px] flex items-center justify-center gap-1"
+                    >
+                      <Download className="w-3.5 h-3.5" /> Descargar PDF
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleCompartirConstancia}
+                      className="py-2 rounded-xl bg-ladrillo text-white font-extrabold text-[11px] flex items-center justify-center gap-1"
+                    >
+                      <Share2 className="w-3.5 h-3.5" /> Compartir
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={enviandoConstancia}
+                    onClick={() => setModalConstancia(true)}
+                    className="col-span-2 py-2 rounded-xl border border-petroleo/30 bg-white text-petroleo font-extrabold text-[11px]"
+                  >
+                    {constanciaPendiente ? 'Solicitud enviada · Ver detalle' : 'Solicitar al estudio'}
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* 2. Formulario 184 (F. 184/F) */}
+            <div className="rounded-2xl bg-[#F8FAFC] border border-slate-200/80 p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-xs font-black text-petroleo">Formulario 184 (F. 184/F)</p>
+                  <p className="text-[10px] text-slate-500">
+                    {f184Obj?.vigente
+                      ? `Actualizado: ${f184Obj.fechaActualizacion || 'Vigente'}${f184Obj.motivo ? ` · ${f184Obj.motivo}` : ''}`
+                      : 'Todavía no fue cargado por el estudio'}
+                  </p>
+                </div>
+                <span
+                  className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full border shrink-0 ${
+                    f184Obj?.vigente
+                      ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                      : 'bg-amber-100 text-amber-900 border-amber-200'
+                  }`}
+                >
+                  {f184Obj?.vigente ? 'Cargado' : f184Obj?.solicitudPendiente ? 'Solicitado' : 'Pendiente'}
+                </span>
+              </div>
+              {f184Obj?.vigente && (f184Obj.urlPdf || f184Obj.url || esSesionDemo) ? (
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleDescargarUrlDocumento(f184Obj.downloadUrl || f184Obj.urlPdf || f184Obj.url, 'Formulario 184')
+                    }
+                    className="py-2 rounded-xl bg-petroleo text-white font-extrabold text-[11px] flex items-center justify-center gap-1"
+                  >
+                    <Download className="w-3.5 h-3.5" /> Descargar PDF
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleCompartirDocUrl({
+                        titulo: `Formulario 184 — ${cliente?.Cliente || ''}`,
+                        texto: `F. 184/F (${f184Obj.motivo || 'Vigente'}) — CUIT ${formatCUIT(cliente?.CUIT)}`,
+                        url: f184Obj.urlPdf || f184Obj.url,
+                        nombreArchivo: `F184_${cliente?.CUIT}.pdf`
+                      })
+                    }
+                    className="py-2 rounded-xl bg-ladrillo text-white font-extrabold text-[11px] flex items-center justify-center gap-1"
+                  >
+                    <Share2 className="w-3.5 h-3.5" /> Compartir
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  disabled={enviandoDocTipo === 'F184'}
+                  onClick={() => handleSolicitarDocEstudio('F184', 'Formulario 184 (F. 184/F)')}
+                  className="w-full py-2 rounded-xl border border-petroleo/30 bg-white text-petroleo font-extrabold text-[11px]"
+                >
+                  {enviandoDocTipo === 'F184'
+                    ? 'Enviando solicitud...'
+                    : f184Obj?.solicitudPendiente
+                      ? 'Actualización solicitada al estudio'
+                      : 'Solicitar al estudio'}
+                </button>
+              )}
+            </div>
+
+            {/* 3. Credencial de Pago (F. 152 / F. 1520) con CUR */}
+            <div className="rounded-2xl bg-[#F8FAFC] border border-slate-200/80 p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-xs font-black text-petroleo">
+                    Credencial de Pago ({f152Obj?.tipoCredencial === 'F1520' ? 'F. 1520' : 'F. 152 / F. 1520'})
+                  </p>
+                  <p className="text-[10px] text-slate-500">
+                    {f152Obj?.vigente
+                      ? `Actualizado: ${f152Obj.fechaActualizacion || 'Vigente'}`
+                      : 'Todavía no fue cargada por el estudio'}
+                  </p>
+                </div>
+                <span
+                  className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full border shrink-0 ${
+                    f152Obj?.vigente
+                      ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                      : 'bg-amber-100 text-amber-900 border-amber-200'
+                  }`}
+                >
+                  {f152Obj?.vigente ? 'Cargada' : f152Obj?.solicitudPendiente ? 'Solicitada' : 'Pendiente'}
+                </span>
+              </div>
+
+              {f152Obj?.cur && (
+                <div className="flex items-center justify-between gap-2 rounded-xl bg-white border border-slate-200 px-3 py-2">
+                  <div className="min-w-0">
+                    <span className="text-[10px] font-bold uppercase text-slate-500 block">
+                      CUR (Código Único de Revista)
+                    </span>
+                    <span className="text-xs font-mono font-black text-slate-900 tracking-wide break-all">
+                      {f152Obj.cur}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleCopiarCur(f152Obj.cur)}
+                    className="shrink-0 inline-flex items-center gap-1 rounded-lg bg-petroleo-50 hover:bg-petroleo-100 text-petroleo px-2.5 py-1.5 text-[11px] font-extrabold transition"
+                  >
+                    {curCopiado ? <Check className="w-3.5 h-3.5 text-emerald-700" /> : <Copy className="w-3.5 h-3.5" />}
+                    <span>{curCopiado ? 'Copiado' : 'Copiar CUR'}</span>
+                  </button>
+                </div>
+              )}
+
+              {f152Obj?.vigente && (f152Obj.urlPdf || f152Obj.url || esSesionDemo) ? (
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleDescargarUrlDocumento(
+                        f152Obj.downloadUrl || f152Obj.urlPdf || f152Obj.url,
+                        `Credencial ${f152Obj.tipoCredencial || 'F. 152'}`
+                      )
+                    }
+                    className="py-2 rounded-xl bg-petroleo text-white font-extrabold text-[11px] flex items-center justify-center gap-1"
+                  >
+                    <Download className="w-3.5 h-3.5" /> Descargar PDF
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleCompartirDocUrl({
+                        titulo: `Credencial ${f152Obj.tipoCredencial || 'F. 152'} — ${cliente?.Cliente || ''}`,
+                        texto: `Credencial ${f152Obj.tipoCredencial || 'F. 152'}${f152Obj.cur ? ` · CUR ${f152Obj.cur}` : ''} — CUIT ${formatCUIT(cliente?.CUIT)}`,
+                        url: f152Obj.urlPdf || f152Obj.url,
+                        nombreArchivo: `F152_${cliente?.CUIT}.pdf`
+                      })
+                    }
+                    className="py-2 rounded-xl bg-ladrillo text-white font-extrabold text-[11px] flex items-center justify-center gap-1"
+                  >
+                    <Share2 className="w-3.5 h-3.5" /> Compartir
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  disabled={enviandoDocTipo === 'F152'}
+                  onClick={() => handleSolicitarDocEstudio('F152', 'Credencial F. 152 / F. 1520')}
+                  className="w-full py-2 rounded-xl border border-petroleo/30 bg-white text-petroleo font-extrabold text-[11px]"
+                >
+                  {enviandoDocTipo === 'F152'
+                    ? 'Enviando solicitud...'
+                    : f152Obj?.solicitudPendiente
+                      ? 'Actualización solicitada al estudio'
+                      : 'Solicitar al estudio'}
+                </button>
+              )}
+            </div>
+
+            {/* Acceso rápido: Kit Obra Social / Trámites */}
+            <div className="rounded-2xl bg-hueso/60 border border-hueso-border p-3 space-y-2">
+              <p className="text-[11px] font-black uppercase tracking-wider text-petroleo">
+                Kit Obra Social / Trámites
+              </p>
+              <div className="space-y-1.5 text-[11px]">
+                {[
+                  {
+                    key: 'f184',
+                    label: 'F. 184/F',
+                    ready: Boolean(f184Obj?.vigente && (f184Obj.urlPdf || f184Obj.url)),
+                    url: f184Obj?.downloadUrl || f184Obj?.urlPdf || f184Obj?.url || '',
+                    shareUrl: f184Obj?.urlPdf || f184Obj?.url || '',
+                    onMissing: () => handleSolicitarDocEstudio('F184', 'Formulario 184 (F. 184/F)')
+                  },
+                  {
+                    key: 'f152',
+                    label: `Credencial ${f152Obj?.tipoCredencial === 'F1520' ? 'F. 1520' : 'F. 152'}`,
+                    ready: Boolean(f152Obj?.vigente && (f152Obj.urlPdf || f152Obj.url)),
+                    url: f152Obj?.downloadUrl || f152Obj?.urlPdf || f152Obj?.url || '',
+                    shareUrl: f152Obj?.urlPdf || f152Obj?.url || '',
+                    onMissing: () => handleSolicitarDocEstudio('F152', 'Credencial F. 152 / F. 1520')
+                  },
+                  {
+                    key: 'pago',
+                    label: `Última Constancia de Pago${ultimaConstPagoEff?.periodo ? ` (${ultimaConstPagoEff.periodo})` : ''}`,
+                    ready: Boolean(ultimaConstPagoEff && (ultimaConstPagoEff.url || ultimaConstPagoEff.urlPdf)),
+                    url: ultimaConstPagoEff?.downloadUrl || ultimaConstPagoEff?.urlPdf || ultimaConstPagoEff?.url || '',
+                    shareUrl: ultimaConstPagoEff?.urlPdf || ultimaConstPagoEff?.url || '',
+                    onMissing: onSubirComprobante ? () => setModalPagoTipo('PAGO_VEP') : null
+                  }
+                ].map((k) => (
+                  <div
+                    key={k.key}
+                    className="flex items-center justify-between gap-2 rounded-xl bg-white/90 border border-slate-200/80 px-2.5 py-1.5"
+                  >
+                    <div className="min-w-0 flex items-center gap-2">
+                      <span
+                        className={`w-2 h-2 rounded-full shrink-0 ${
+                          k.ready ? 'bg-emerald-500' : 'bg-amber-400'
+                        }`}
+                      />
+                      <span className="font-bold text-slate-800 truncate">{k.label}</span>
+                    </div>
+                    {k.ready ? (
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleDescargarUrlDocumento(k.url, k.label)}
+                          className="px-2 py-1 rounded-lg bg-petroleo text-white text-[10px] font-extrabold"
+                        >
+                          PDF
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleCompartirDocUrl({
+                              titulo: `${k.label} — ${cliente?.Cliente || ''}`,
+                              texto: `${k.label} — CUIT ${formatCUIT(cliente?.CUIT)}`,
+                              url: k.shareUrl,
+                              nombreArchivo: `${k.key}_${cliente?.CUIT}.pdf`
+                            })
+                          }
+                          className="px-2 py-1 rounded-lg bg-ladrillo text-white text-[10px] font-extrabold"
+                        >
+                          Compartir
+                        </button>
+                      </div>
+                    ) : k.onMissing ? (
+                      <button
+                        type="button"
+                        onClick={k.onMissing}
+                        className="shrink-0 text-[10px] font-extrabold text-petroleo underline"
+                      >
+                        {k.key === 'pago' ? 'Subir' : 'Solicitar'}
+                      </button>
+                    ) : (
+                      <span className="shrink-0 text-[10px] font-bold text-amber-700">Pendiente</span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          </section>
+
           {/* BUZÓN DE ALERTAS ARCA */}
           <section className="bg-white rounded-3xl shadow-sm border border-slate-200/80 p-4 space-y-2.5">
             <div className="flex items-center justify-between">
@@ -736,6 +1135,88 @@ export default function MiMonotributoTab({
               </div>
             )}
           </section>
+
+          {/* HISTORIAL MENSUAL DE VEP Y CONSTANCIAS DE PAGO */}
+          {historialVepEff.length > 0 && (
+            <section className="bg-white rounded-3xl shadow-sm border border-slate-200/80 p-4 space-y-2.5">
+              <h3 className="text-sm font-extrabold text-petroleo flex items-center gap-2">
+                <Receipt className="w-4 h-4 text-ladrillo" />
+                Historial de VEP y Pagos ({historialVepEff.length})
+              </h3>
+              <div className="space-y-2">
+                {historialVepEff.map((item) => {
+                  const cp = item?.comprobantePago || null;
+                  const cpUrl = cp?.downloadUrl || cp?.urlPdf || cp?.url || '';
+                  const cpShareUrl = cp?.urlPdf || cp?.url || '';
+                  const vepUrl = item?.vep?.downloadUrl || item?.vep?.urlPdf || item?.vep?.url || '';
+                  return (
+                    <div
+                      key={item.periodo}
+                      className="rounded-2xl border border-slate-200 bg-[#F8FAFC] p-3 space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <p className="text-xs font-black text-petroleo">Período {item.periodo}</p>
+                          <p className="text-[10px] text-slate-500">
+                            {Number(item.importe) > 0 ? formatARS(item.importe) : 'Monotributo'}
+                            {cp?.medioPago ? ` · ${cp.medioPago}` : ''}
+                          </p>
+                        </div>
+                        <span
+                          className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full border ${
+                            item.estadoPago === 'PAGADO'
+                              ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                              : 'bg-amber-100 text-amber-900 border-amber-200'
+                          }`}
+                        >
+                          {item.estadoPago === 'PAGADO' ? 'Pagado' : 'Pendiente'}
+                        </span>
+                      </div>
+
+                      <div className="flex flex-wrap gap-2">
+                        {vepUrl && (
+                          <button
+                            type="button"
+                            onClick={() => handleDescargarUrlDocumento(vepUrl, `VEP ${item.periodo}`)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white border border-petroleo/30 text-petroleo text-[11px] font-extrabold"
+                          >
+                            <Download className="w-3.5 h-3.5" /> Ver VEP
+                          </button>
+                        )}
+                        {cpUrl && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleDescargarUrlDocumento(cpUrl, `Constancia de Pago ${item.periodo}`)
+                              }
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-petroleo text-white text-[11px] font-extrabold"
+                            >
+                              <Download className="w-3.5 h-3.5" /> Constancia de Pago
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleCompartirDocUrl({
+                                  titulo: `Constancia de Pago Monotributo ${item.periodo}`,
+                                  texto: `Pago Monotributo período ${item.periodo} — CUIT ${formatCUIT(cliente?.CUIT)}`,
+                                  url: cpShareUrl,
+                                  nombreArchivo: `PAGO_${item.periodoYm || item.periodo}_${cliente?.CUIT}.pdf`
+                                })
+                              }
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-ladrillo text-white text-[11px] font-extrabold"
+                            >
+                              <Share2 className="w-3.5 h-3.5" /> Compartir
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          )}
 
           {/* DOCUMENTOS DEL ESTUDIO (SIN SALIR DE MI MONOTRIBUTO) */}
           <section className="bg-white rounded-3xl shadow-sm border border-slate-200/80 overflow-hidden">

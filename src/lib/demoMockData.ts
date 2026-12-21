@@ -221,9 +221,77 @@ export function crearDatosDemoCategoriaC() {
       solicitudVepPendiente: null,
       constanciaDisponible: {
         tipo: 'Constancia de Opción Monotributo e Inscripción ARCA',
+        vigente: true,
         fechaEmision: `${periodoActual}-02`,
         vigenciaHasta: proximoVto,
+        periodo: `${periodoActual.slice(5, 7)}/${periodoActual.slice(0, 4)}`,
+        codigoCorrelativo: 'SOL-CMT-DEMO-001',
         urlPdf: ''
+      },
+      documentosVigentes: {
+        constanciaInscripcion: {
+          tipo: 'Constancia de Opción Monotributo e Inscripción ARCA',
+          vigente: true,
+          fechaEmision: `${periodoActual}-02`,
+          periodo: `${periodoActual.slice(5, 7)}/${periodoActual.slice(0, 4)}`,
+          codigoCorrelativo: 'SOL-CMT-DEMO-001',
+          urlPdf: ''
+        },
+        f184: {
+          vigente: true,
+          fileId: 'DEMO-F184',
+          url: '',
+          urlPdf: '',
+          downloadUrl: '',
+          fechaActualizacion: `02/${periodoActual.slice(5, 7)}/${periodoActual.slice(0, 4)}`,
+          motivo: 'Recategorización',
+          codigoCorrelativo: 'SOL-184-DEMO-001',
+          solicitudPendiente: false
+        },
+        f152: {
+          vigente: true,
+          fileId: 'DEMO-F152',
+          url: '',
+          urlPdf: '',
+          downloadUrl: '',
+          fechaActualizacion: `02/${periodoActual.slice(5, 7)}/${periodoActual.slice(0, 4)}`,
+          tipoCredencial: 'F152',
+          cur: '00200000000099123456',
+          codigoCorrelativo: 'SOL-152-DEMO-001',
+          solicitudPendiente: false
+        }
+      },
+      historialVep: [
+        {
+          periodo: `${periodoActual.slice(5, 7)}/${periodoActual.slice(0, 4)}`,
+          periodoYm: periodoActual,
+          impuesto: 'Monotributo',
+          importe: 66020.12,
+          estadoPago: 'PAGADO',
+          vep: null,
+          comprobantePago: {
+            fileId: 'DEMO-PAGO-ACT',
+            url: '',
+            urlPdf: '',
+            downloadUrl: '',
+            fechaPago: `18/${periodoActual.slice(5, 7)}/${periodoActual.slice(0, 4)}`,
+            fechaCargaPago: `18/${periodoActual.slice(5, 7)}/${periodoActual.slice(0, 4)} 14:30`,
+            importePagado: 66020.12,
+            medioPago: 'PagoMisCuentas (Demo)'
+          }
+        }
+      ],
+      ultimaConstanciaPago: {
+        periodo: `${periodoActual.slice(5, 7)}/${periodoActual.slice(0, 4)}`,
+        periodoYm: periodoActual,
+        fileId: 'DEMO-PAGO-ACT',
+        url: '',
+        urlPdf: '',
+        downloadUrl: '',
+        fechaPago: `18/${periodoActual.slice(5, 7)}/${periodoActual.slice(0, 4)}`,
+        fechaCargaPago: `18/${periodoActual.slice(5, 7)}/${periodoActual.slice(0, 4)} 14:30`,
+        importePagado: 66020.12,
+        medioPago: 'PagoMisCuentas (Demo)'
       },
       plan: 'ELITE',
       planPortal: 'ELITE',

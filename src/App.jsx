@@ -46,6 +46,7 @@ import {
   resetearDatosDemo,
   revocarConsentimiento,
   savePushSubscription,
+  solicitarActualizacionDocumento,
   uploadReceipt
 } from './services/api.js';
 import { leerSesionDemoSessionStorage } from './lib/demoMockData.ts';
@@ -1516,6 +1517,38 @@ function ClientPortalApp() {
     }
   };
 
+  const handleSolicitarDocumento = async ({ tipoDocumento, detalle }) => {
+    setAccionGlobalMsg('Enviando solicitud...');
+    try {
+      const res = await solicitarActualizacionDocumento({
+        cuit: sesion.cuit,
+        pin: sesion.pin,
+        tipoDocumento,
+        detalle
+      });
+      if (res?.portalData) {
+        actualizarPortalDataPreservandoConsentimiento(res.portalData);
+      } else {
+        await cargarDatosCliente(sesion, { silencioso: true });
+      }
+      const codeDoc = res?.item?.codigoCorrelativo || '';
+      const labelDoc = tipoDocumento === 'F184' ? 'Formulario 184' : tipoDocumento === 'F152' ? 'Credencial F. 152 / F. 1520' : 'Constancia';
+      mostrarToast(
+        esSesionDemo
+          ? DEMO_SIMULATED_ACTION_MESSAGE
+          : `Solicitud de actualización de ${labelDoc}${codeDoc ? ` · ${codeDoc}` : ''} enviada al estudio.`
+      );
+    } catch (err) {
+      if (err?.suspension?.suspendido === true) {
+        expulsarPorSuspension(err.suspension, sesion?.cuit);
+        return;
+      }
+      mostrarToast(err.message || 'No se pudo enviar la solicitud de actualización.', 'error');
+    } finally {
+      setAccionGlobalMsg('');
+    }
+  };
+
   const handleSolicitarFactura = async (payload) => {
     const esClienteAutomatico = Boolean(
       clienteActual?.facturacionAutomatica ||
@@ -2407,6 +2440,10 @@ function ClientPortalApp() {
                 }
                 onSolicitarVep={handleSolicitarVep}
                 onSolicitarConstancia={handleSolicitarConstancia}
+                onSolicitarDocumento={handleSolicitarDocumento}
+                documentosVigentes={portalData?.documentosVigentes || clienteActual?.documentosVigentes || null}
+                historialVep={portalData?.historialVep || clienteActual?.historialVep || []}
+                ultimaConstanciaPago={portalData?.ultimaConstanciaPago || clienteActual?.ultimaConstanciaPago || null}
                 onSubirComprobante={handleSubirComprobante}
                 onAbrirUpgradePlan={abrirUpgradePlan}
                 onToast={mostrarToast}
