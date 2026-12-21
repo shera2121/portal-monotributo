@@ -62,12 +62,13 @@ import {
   leerMovimientosCuaderno,
   liberarMovimientoFacturaPedida,
   liberarMovimientosAnulacionPedida,
-  marcarCajaCerrada,
   marcarMovimientosAnulacionPedida,
   marcarMovimientosAnuladosPorNc,
   marcarMovimientosFacturados,
   marcarMovimientosFacturaPedida,
+  reabrirCajaLocal,
   reconciliarMovimientosConVentasArca,
+  registrarCierreCajaLocal,
   resetearMovimientosCuadernoDemo
 } from './utils/cuadernoVentas.js';
 import {
@@ -1277,25 +1278,50 @@ function ClientPortalApp() {
   };
 
   const handleCerrarCajaDiaria = async (resumen) => {
-    if (!clienteActual) return;
-    await cerrarCajaDiaria({
-      cuit: sesion?.cuit || clienteActual.CUIT,
-      pin: sesion?.pin || '',
-      payload: resumen,
-      isDemo: esSesionDemo
-    });
-    const actualizados = marcarCajaCerrada(
+    if (!clienteActual) return null;
+    let errorRemoto = null;
+    try {
+      await cerrarCajaDiaria({
+        cuit: sesion?.cuit || clienteActual.CUIT,
+        pin: sesion?.pin || '',
+        payload: resumen,
+        isDemo: esSesionDemo
+      });
+    } catch (err) {
+      errorRemoto = err;
+    }
+    const { cierre, movimientos: actualizados } = registrarCierreCajaLocal(
       clienteActual.CUIT,
-      resumen?.fecha,
-      resumen?.unidadId || '',
-      { isDemo: esSesionDemo }
+      resumen,
+      {
+        isDemo: esSesionDemo,
+        observacion: resumen?.observacion,
+        diferenciaArqueo: resumen?.diferenciaArqueo,
+        sincronizadoEstudio: !errorRemoto
+      }
     );
     setMovimientosCuaderno(actualizados);
     mostrarToast(
       esSesionDemo
-        ? DEMO_SIMULATED_ACTION_MESSAGE
-        : `Cierre diario enviado (${resumen.unidadExplotacion} · ${formatARS(resumen.totalVendidoHoy)}).`
+        ? `${DEMO_SIMULATED_ACTION_MESSAGE} · Caja cerrada ${cierre.horaCierre}.`
+        : errorRemoto
+          ? `Caja cerrada localmente (${cierre.horaCierre} · ${formatARS(cierre.totalNetoCaja)}). Pendiente de sincronizar con el estudio.`
+          : `Caja cerrada (${cierre.horaCierre} · ${cierre.unidadExplotacion} · ${formatARS(cierre.totalNetoCaja)}).`
     );
+    return cierre;
+  };
+
+  const handleReabrirCajaDiaria = (fechaISO, unidadId) => {
+    if (!clienteActual) return null;
+    const { movimientos: actualizados } = reabrirCajaLocal(
+      clienteActual.CUIT,
+      fechaISO,
+      unidadId,
+      { isDemo: esSesionDemo }
+    );
+    setMovimientosCuaderno(actualizados);
+    mostrarToast('Caja reabierta. Ya podés seguir cargando ventas del día.');
+    return actualizados;
   };
 
   const handleAgregarAjusteEfectivoCuaderno = async (data) => {
@@ -2414,6 +2440,8 @@ function ClientPortalApp() {
                 onLiberarMovimientosAnulacionPedida={handleLiberarMovimientosAnulacionPedida}
                 onReconciliarMovimientosCuaderno={handleReconciliarMovimientosCuaderno}
                 onCerrarCajaDiaria={handleCerrarCajaDiaria}
+                onReabrirCajaDiaria={handleReabrirCajaDiaria}
+                isDemo={esSesionDemo}
                 onNotificarAlertaEstudio={handleNotificarAlertaEstudio}
                 onSolicitarFactura={handleSolicitarFactura}
                 onGuardarPdfEstilizado={(pdfPayload) =>

@@ -72,6 +72,8 @@ export default function VentasTab({
   onLiberarMovimientosAnulacionPedida,
   onReconciliarMovimientosCuaderno,
   onCerrarCajaDiaria,
+  onReabrirCajaDiaria = null,
+  isDemo = false,
   onNotificarAlertaEstudio,
   onSolicitarFactura,
   onGuardarPdfEstilizado,
@@ -447,6 +449,8 @@ export default function VentasTab({
             onAnularFacturaMovimiento={handleAnularDesdeMovimiento}
             onIrANuevaFactura={handleIrANuevaFactura}
             onCerrarCajaDiaria={onCerrarCajaDiaria}
+            onReabrirCajaDiaria={onReabrirCajaDiaria}
+            isDemo={isDemo}
             onNotificarAlertaEstudio={onNotificarAlertaEstudio}
             onAbrirUpgradePlan={onAbrirUpgradePlan}
             onToast={onToast}

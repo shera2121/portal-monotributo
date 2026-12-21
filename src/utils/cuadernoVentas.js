@@ -63,6 +63,43 @@ export function esAjusteEfectivo(mov) {
 }
 
 const STORAGE_PREFIX = 'gr_cuaderno_ventas_v1_';
+export const CIERRES_CAJA_STORAGE_PREFIX = 'gr_cierres_caja_v1_';
+
+function round2(n) {
+  return Math.round((Number(n) || 0) * 100) / 100;
+}
+
+function normalizarNombreUnidad(txt = '') {
+  return String(txt || '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+}
+
+function formatearHoraHHMM(fechaRef = new Date()) {
+  const d =
+    fechaRef instanceof Date && !Number.isNaN(fechaRef.getTime()) ? fechaRef : new Date();
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+export function perteneceAUnidad(mov, unidadIdFiltro = '', unidadNombreFiltro = '') {
+  if (!mov || typeof mov !== 'object') return false;
+  const filtroId = String(unidadIdFiltro || '').trim();
+  if (!filtroId) return true;
+  const movId = String(mov.unidadId || '').trim();
+  if (movId) return movId === filtroId;
+  const nombreFiltroNorm = normalizarNombreUnidad(unidadNombreFiltro);
+  const movNombreNorm = normalizarNombreUnidad(mov.unidadExplotacion);
+  if (nombreFiltroNorm && movNombreNorm) {
+    return movNombreNorm === nombreFiltroNorm;
+  }
+  return filtroId === 'U-1';
+}
+
+function claveCierresCaja(cuitRaw) {
+  return `${CIERRES_CAJA_STORAGE_PREFIX}${cleanCUIT(cuitRaw) || 'anon'}`;
+}
 
 function leerJsonSessionSeguro(clave, fallback = null) {
   try {
@@ -88,7 +125,28 @@ function guardarJsonSessionSeguro(clave, valor) {
 
 export function esCobroDigital(medioCobro = '') {
   const m = String(medioCobro || '').toLowerCase();
-  return m.includes('transferencia') || m.includes('qr') || m.includes('tarjeta') || m.includes('mp') || m.includes('mercado');
+  return (
+    m.includes('transferencia') ||
+    m.includes('qr') ||
+    m.includes('tarjeta') ||
+    m.includes('debito') ||
+    m.includes('débito') ||
+    m.includes('credito') ||
+    m.includes('crédito') ||
+    m.includes('mp') ||
+    m.includes('mercado')
+  );
+}
+
+export function esCobroTarjeta(medioCobro = '') {
+  const m = String(medioCobro || '').toLowerCase();
+  return (
+    m.includes('tarjeta') ||
+    m.includes('debito') ||
+    m.includes('débito') ||
+    m.includes('credito') ||
+    m.includes('crédito')
+  );
 }
 
 export function mapearMedioCobroACondicionVenta(medioCobro = '') {
@@ -883,20 +941,24 @@ export function evaluarAgrupacionFacturaDia(
 export function calcularTableroDia(
   movimientos = [],
   fechaISO = getHoyISO(),
-  unidadIdFiltro = ''
+  unidadIdFiltro = '',
+  unidadNombreFiltro = ''
 ) {
-  const lista = (Array.isArray(movimientos) ? movimientos : []).filter((m) => {
-    if (!m || typeof m !== 'object') return false;
-    if (unidadIdFiltro && m.unidadId && m.unidadId !== unidadIdFiltro) return false;
-    return true;
-  });
+  const lista = (Array.isArray(movimientos) ? movimientos : []).filter((m) =>
+    perteneceAUnidad(m, unidadIdFiltro, unidadNombreFiltro)
+  );
 
   const fiadosPendientes = lista.filter(
     (m) => !esAjusteEfectivo(m) && m.estadoFiscal === ESTADOS_FISCALES.FIADO_PENDIENTE
   );
-  const fiadosTotalMonto =
-    Math.round(fiadosPendientes.reduce((acc, m) => acc + parseMontoSeguro(m.importe, 0), 0) * 100) /
-    100;
+  const fiadosTotalMonto = round2(
+    fiadosPendientes.reduce((acc, m) => acc + parseMontoSeguro(m.importe, 0), 0)
+  );
+
+  const fiadosHoy = fiadosPendientes.filter((m) => m.fecha === fechaISO);
+  const fiadosHoyMonto = round2(
+    fiadosHoy.reduce((acc, m) => acc + parseMontoSeguro(m.importe, 0), 0)
+  );
 
   const delDiaActivos = lista.filter(
     (m) => m.fecha === fechaISO && m.estadoFiscal !== ESTADOS_FISCALES.FIADO_PENDIENTE
@@ -904,27 +966,50 @@ export function calcularTableroDia(
   const delDiaVentasCobradas = delDiaActivos.filter((m) => !esAjusteEfectivo(m));
   const ajustesEfectivoDia = delDiaActivos.filter((m) => esAjusteEfectivo(m));
 
+  const anuladasNcDia = delDiaVentasCobradas.filter(
+    (m) => m.estadoFiscal === ESTADOS_FISCALES.ANULADA_NC
+  );
+  const ventasActivasDia = delDiaVentasCobradas.filter(
+    (m) => m.estadoFiscal !== ESTADOS_FISCALES.ANULADA_NC
+  );
+
+  const anuladasNcHoyMonto = round2(
+    anuladasNcDia.reduce((acc, m) => acc + parseMontoSeguro(m.importe, 0), 0)
+  );
+
   let vendidoHoy = 0;
   let cobradoDigital = 0;
+  let cobradoTransferenciaMp = 0;
+  let cobradoTarjetaDebito = 0;
   let ventasEfectivoHoy = 0;
   let facturadoHoy = 0;
+  let facturaPedidaHoy = 0;
+  let anotadoSinFacturarHoy = 0;
   let ingresosCambioHoy = 0;
   let retirosEfectivoHoy = 0;
 
-  delDiaVentasCobradas.forEach((m) => {
-    if (m.estadoFiscal === ESTADOS_FISCALES.ANULADA_NC) return;
+  ventasActivasDia.forEach((m) => {
     const imp = parseMontoSeguro(m.importe, 0);
     vendidoHoy += imp;
-    if (esCobroDigital(m.medioCobro)) {
+    if (esCobroTarjeta(m.medioCobro)) {
+      cobradoTarjetaDebito += imp;
+      cobradoDigital += imp;
+    } else if (esCobroDigital(m.medioCobro)) {
+      cobradoTransferenciaMp += imp;
       cobradoDigital += imp;
     } else {
       ventasEfectivoHoy += imp;
     }
+
     if (
       m.estadoFiscal === ESTADOS_FISCALES.FACTURADO_ARCA ||
       m.estadoFiscal === ESTADOS_FISCALES.ANULACION_PEDIDA
     ) {
       facturadoHoy += imp;
+    } else if (m.estadoFiscal === ESTADOS_FISCALES.FACTURA_PEDIDA) {
+      facturaPedidaHoy += imp;
+    } else {
+      anotadoSinFacturarHoy += imp;
     }
   });
 
@@ -937,8 +1022,18 @@ export function calcularTableroDia(
     }
   });
 
-  const efectivoEnCaja =
-    Math.round((ventasEfectivoHoy + ingresosCambioHoy - retirosEfectivoHoy) * 100) / 100;
+  const ventasEfectivoR = round2(ventasEfectivoHoy);
+  const ingresosCambioR = round2(ingresosCambioHoy);
+  const retirosEfectivoR = round2(retirosEfectivoHoy);
+  const cobradoDigitalR = round2(cobradoDigital);
+  const cobradoTransferenciaMpR = round2(cobradoTransferenciaMp);
+  const cobradoTarjetaDebitoR = round2(cobradoTarjetaDebito);
+  const efectivoEnCaja = round2(ventasEfectivoR + ingresosCambioR - retirosEfectivoR);
+  const totalNetoCaja = round2(efectivoEnCaja + cobradoDigitalR);
+  const facturadoHoyR = round2(facturadoHoy);
+  const facturaPedidaHoyR = round2(facturaPedidaHoy);
+  const anotadoSinFacturarHoyR = round2(anotadoSinFacturarHoy);
+  const pendienteFacturarHoy = round2(anotadoSinFacturarHoyR + facturaPedidaHoyR);
 
   const digitalesSinFacturar = lista.filter(
     (m) =>
@@ -950,19 +1045,32 @@ export function calcularTableroDia(
   return {
     fechaISO,
     movimientosDia: delDiaVentasCobradas,
+    ventasActivasDia,
+    cantidadVentasActivas: ventasActivasDia.length,
     ajustesEfectivoDia,
-    vendidoHoy: Math.round(vendidoHoy * 100) / 100,
-    cobradoDigital: Math.round(cobradoDigital * 100) / 100,
-    ventasEfectivoHoy: Math.round(ventasEfectivoHoy * 100) / 100,
-    ingresosCambioHoy: Math.round(ingresosCambioHoy * 100) / 100,
-    retirosEfectivoHoy: Math.round(retirosEfectivoHoy * 100) / 100,
+    vendidoHoy: round2(vendidoHoy),
+    cobradoDigital: cobradoDigitalR,
+    cobradoTransferenciaMp: cobradoTransferenciaMpR,
+    cobradoTarjetaDebito: cobradoTarjetaDebitoR,
+    ventasEfectivoHoy: ventasEfectivoR,
+    ingresosCambioHoy: ingresosCambioR,
+    retirosEfectivoHoy: retirosEfectivoR,
     efectivoEnCaja,
-    facturadoHoy: Math.round(facturadoHoy * 100) / 100,
+    totalNetoCaja,
+    facturadoHoy: facturadoHoyR,
+    facturaPedidaHoy: facturaPedidaHoyR,
+    anotadoSinFacturarHoy: anotadoSinFacturarHoyR,
+    pendienteFacturarHoy,
+    anuladasNcHoyCount: anuladasNcDia.length,
+    anuladasNcHoyMonto,
     sinFacturarDigitales: digitalesSinFacturar,
     sinFacturarDigitalesCount: digitalesSinFacturar.length,
     fiadosPendientes,
     fiadosPendientesCount: fiadosPendientes.length,
-    fiadosTotalMonto
+    fiadosTotalMonto,
+    fiadosHoy,
+    fiadosHoyCount: fiadosHoy.length,
+    fiadosHoyMonto
   };
 }
 
@@ -971,10 +1079,12 @@ export function construirResumenCierreDiario(
   fechaISO = getHoyISO(),
   unidad = null
 ) {
-  const tablero = calcularTableroDia(movimientos, fechaISO, unidad?.id || '');
-  const sinFacturarHoy = tablero.movimientosDia
-    .filter((m) => !esAjusteEfectivo(m) && m.estadoFiscal === ESTADOS_FISCALES.ANOTADO_CUADERNO)
-    .reduce((acc, m) => acc + parseMontoSeguro(m.importe, 0), 0);
+  const tablero = calcularTableroDia(
+    movimientos,
+    fechaISO,
+    unidad?.id || '',
+    unidad?.nombreComercial || ''
+  );
 
   return {
     fecha: fechaISO,
@@ -982,15 +1092,26 @@ export function construirResumenCierreDiario(
     unidadId: unidad?.id || 'U-1',
     tipoUnidad: unidad?.tipo || 'COMERCIO',
     puntoVentaArca: unidad?.puntoVentaArca || 1,
-    cantidadOperaciones: tablero.movimientosDia.length,
+    cantidadOperaciones: tablero.cantidadVentasActivas,
     totalVendidoHoy: tablero.vendidoHoy,
+    totalCobradoRealHoy: tablero.vendidoHoy,
     totalEfectivo: tablero.efectivoEnCaja,
+    efectivoNeto: tablero.efectivoEnCaja,
     ventasEfectivoHoy: tablero.ventasEfectivoHoy,
     ingresosCambioHoy: tablero.ingresosCambioHoy,
     retirosEfectivoHoy: tablero.retirosEfectivoHoy,
+    transferenciaMp: tablero.cobradoTransferenciaMp,
+    tarjetaDebito: tablero.cobradoTarjetaDebito,
     totalDigital: tablero.cobradoDigital,
+    totalNetoCaja: tablero.totalNetoCaja,
     totalFacturado: tablero.facturadoHoy,
-    totalAnotadoSinFacturar: Math.round(sinFacturarHoy * 100) / 100,
+    totalFacturaPedida: tablero.facturaPedidaHoy,
+    totalAnotadoSinFacturar: tablero.anotadoSinFacturarHoy,
+    totalPendienteFacturar: tablero.pendienteFacturarHoy,
+    anuladasNcHoyCount: tablero.anuladasNcHoyCount,
+    anuladasNcHoyMonto: tablero.anuladasNcHoyMonto,
+    pendienteCobroHoyCount: tablero.fiadosHoyCount,
+    pendienteCobroHoyMonto: tablero.fiadosHoyMonto,
     fiadosPendientesCount: tablero.fiadosPendientesCount,
     fiadosPendientesMonto: tablero.fiadosTotalMonto
   };
@@ -1000,15 +1121,196 @@ export function marcarCajaCerrada(
   cuitRaw,
   fechaISO = getHoyISO(),
   unidadId = '',
-  { isDemo = false } = {}
+  { isDemo = false, unidadNombre = '' } = {}
 ) {
   const existentes = leerMovimientosCuaderno(cuitRaw, { isDemo });
   const actualizados = existentes.map((m) => {
     if (m.fecha !== fechaISO) return m;
-    if (unidadId && m.unidadId && m.unidadId !== unidadId) return m;
+    if (unidadId && !perteneceAUnidad(m, unidadId, unidadNombre)) return m;
     if (m.estadoFiscal === ESTADOS_FISCALES.FIADO_PENDIENTE) return m;
     return { ...m, cerradoEnCaja: true };
   });
   guardarMovimientosCuaderno(cuitRaw, actualizados, { isDemo });
   return actualizados;
+}
+
+export function leerCierresCaja(cuitRaw, { isDemo = false } = {}) {
+  const clave = claveCierresCaja(cuitRaw);
+  const raw = isDemo ? leerJsonSessionSeguro(clave, []) : leerJsonSeguro(clave, []);
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((c) => c && typeof c === 'object' && c.fecha)
+    .slice()
+    .sort((a, b) => String(b.cerradoEn || b.fecha).localeCompare(String(a.cerradoEn || a.fecha)));
+}
+
+export function guardarCierresCaja(cuitRaw, lista = [], { isDemo = false } = {}) {
+  const clave = claveCierresCaja(cuitRaw);
+  const recortada = (Array.isArray(lista) ? lista : [])
+    .filter((c) => c && typeof c === 'object' && c.fecha)
+    .slice()
+    .sort((a, b) => String(b.cerradoEn || b.fecha).localeCompare(String(a.cerradoEn || a.fecha)))
+    .slice(0, 60);
+  if (isDemo) {
+    guardarJsonSessionSeguro(clave, recortada);
+  } else {
+    guardarJsonSeguro(clave, recortada);
+  }
+  return recortada;
+}
+
+export function obtenerCierreCajaActivoDia(
+  cierres = [],
+  fechaISO = getHoyISO(),
+  unidadId = ''
+) {
+  const lista = Array.isArray(cierres) ? cierres : [];
+  const unidadFiltro = String(unidadId || '').trim();
+  const coincidentes = lista
+    .filter((c) => {
+      if (!c || typeof c !== 'object') return false;
+      if (c.fecha !== fechaISO) return false;
+      if (c.estado === 'REABIERTA') return false;
+      if (unidadFiltro && String(c.unidadId || 'U-1') !== unidadFiltro) return false;
+      return true;
+    })
+    .sort((a, b) => String(b.cerradoEn || b.fecha).localeCompare(String(a.cerradoEn || a.fecha)));
+  return coincidentes[0] || null;
+}
+
+export function registrarCierreCajaLocal(
+  cuitRaw,
+  resumen = {},
+  {
+    isDemo = false,
+    observacion = '',
+    diferenciaArqueo = null,
+    sincronizadoEstudio = true,
+    ahora = new Date()
+  } = {}
+) {
+  const fechaRef =
+    ahora instanceof Date && !Number.isNaN(ahora.getTime()) ? ahora : new Date();
+  const fechaISO = resumen?.fecha || getHoyISO();
+  const unidadId = String(resumen?.unidadId || 'U-1').trim() || 'U-1';
+  const unidadExplotacion = resumen?.unidadExplotacion || 'Local / Comercio';
+  const ventasEfectivoHoy = round2(resumen?.ventasEfectivoHoy);
+  const ingresosCambioHoy = round2(resumen?.ingresosCambioHoy);
+  const retirosEfectivoHoy = round2(resumen?.retirosEfectivoHoy);
+  const efectivoNeto = round2(
+    resumen?.efectivoNeto !== undefined
+      ? resumen.efectivoNeto
+      : resumen?.totalEfectivo !== undefined
+        ? resumen.totalEfectivo
+        : ventasEfectivoHoy + ingresosCambioHoy - retirosEfectivoHoy
+  );
+  const transferenciaMp = round2(resumen?.transferenciaMp);
+  const tarjetaDebito = round2(resumen?.tarjetaDebito);
+  const totalDigital = round2(
+    resumen?.totalDigital !== undefined ? resumen.totalDigital : transferenciaMp + tarjetaDebito
+  );
+  const totalNetoCaja = round2(
+    resumen?.totalNetoCaja !== undefined ? resumen.totalNetoCaja : efectivoNeto + totalDigital
+  );
+  const difNum =
+    diferenciaArqueo !== null &&
+    diferenciaArqueo !== undefined &&
+    String(diferenciaArqueo).trim() !== ''
+      ? round2(parseMontoSeguro(diferenciaArqueo, 0))
+      : null;
+
+  const cierre = {
+    id: `CC-${fechaISO}-${unidadId}-${fechaRef.getTime()}`,
+    fecha: fechaISO,
+    cerradoEn: fechaRef.toISOString(),
+    horaCierre: formatearHoraHHMM(fechaRef),
+    unidadId,
+    unidadExplotacion,
+    tipoUnidad: resumen?.tipoUnidad || 'COMERCIO',
+    puntoVentaArca: resumen?.puntoVentaArca || 1,
+    cantidadOperaciones: Number(resumen?.cantidadOperaciones) || 0,
+    totalVendidoHoy: round2(resumen?.totalVendidoHoy),
+    totalCobradoRealHoy: round2(
+      resumen?.totalCobradoRealHoy !== undefined
+        ? resumen.totalCobradoRealHoy
+        : resumen?.totalVendidoHoy
+    ),
+    ventasEfectivoHoy,
+    ingresosCambioHoy,
+    retirosEfectivoHoy,
+    efectivoNeto,
+    totalEfectivo: efectivoNeto,
+    transferenciaMp,
+    tarjetaDebito,
+    totalDigital,
+    totalNetoCaja,
+    totalFacturado: round2(resumen?.totalFacturado),
+    totalFacturaPedida: round2(resumen?.totalFacturaPedida),
+    totalAnotadoSinFacturar: round2(resumen?.totalAnotadoSinFacturar),
+    totalPendienteFacturar: round2(
+      resumen?.totalPendienteFacturar !== undefined
+        ? resumen.totalPendienteFacturar
+        : (Number(resumen?.totalAnotadoSinFacturar) || 0) +
+            (Number(resumen?.totalFacturaPedida) || 0)
+    ),
+    anuladasNcHoyCount: Number(resumen?.anuladasNcHoyCount) || 0,
+    anuladasNcHoyMonto: round2(resumen?.anuladasNcHoyMonto),
+    pendienteCobroHoyCount: Number(resumen?.pendienteCobroHoyCount) || 0,
+    pendienteCobroHoyMonto: round2(resumen?.pendienteCobroHoyMonto),
+    fiadosPendientesCount: Number(resumen?.fiadosPendientesCount) || 0,
+    fiadosPendientesMonto: round2(resumen?.fiadosPendientesMonto),
+    observacion: String(observacion || resumen?.observacion || '').trim(),
+    diferenciaArqueo: difNum,
+    estado: 'CERRADA',
+    reabiertaEn: '',
+    sincronizadoEstudio: Boolean(sincronizadoEstudio)
+  };
+
+  const existentes = leerCierresCaja(cuitRaw, { isDemo });
+  const filtrados = existentes.filter(
+    (c) => !(c.fecha === fechaISO && String(c.unidadId || 'U-1') === unidadId)
+  );
+  const cierres = guardarCierresCaja(cuitRaw, [cierre, ...filtrados], { isDemo });
+  const movimientos = marcarCajaCerrada(cuitRaw, fechaISO, unidadId, {
+    isDemo,
+    unidadNombre: unidadExplotacion
+  });
+
+  return { cierre, cierres, movimientos };
+}
+
+export function reabrirCajaLocal(
+  cuitRaw,
+  fechaISO = getHoyISO(),
+  unidadId = '',
+  { isDemo = false, unidadNombre = '', ahora = new Date() } = {}
+) {
+  const fechaRef =
+    ahora instanceof Date && !Number.isNaN(ahora.getTime()) ? ahora : new Date();
+  const unidadFiltro = String(unidadId || '').trim();
+  const existentes = leerCierresCaja(cuitRaw, { isDemo });
+  let reabierto = false;
+  const cierresActualizados = existentes.map((c) => {
+    if (c.fecha !== fechaISO) return c;
+    if (unidadFiltro && String(c.unidadId || 'U-1') !== unidadFiltro) return c;
+    if (c.estado === 'REABIERTA') return c;
+    reabierto = true;
+    return {
+      ...c,
+      estado: 'REABIERTA',
+      reabiertaEn: fechaRef.toISOString()
+    };
+  });
+  const cierres = guardarCierresCaja(cuitRaw, cierresActualizados, { isDemo });
+
+  const movsExistentes = leerMovimientosCuaderno(cuitRaw, { isDemo });
+  const movimientos = movsExistentes.map((m) => {
+    if (m.fecha !== fechaISO) return m;
+    if (unidadFiltro && !perteneceAUnidad(m, unidadFiltro, unidadNombre)) return m;
+    if (!m.cerradoEnCaja) return m;
+    return { ...m, cerradoEnCaja: false };
+  });
+  guardarMovimientosCuaderno(cuitRaw, movimientos, { isDemo });
+
+  return { cierres, movimientos, reabierto };
 }

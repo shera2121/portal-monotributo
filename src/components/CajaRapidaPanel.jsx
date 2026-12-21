@@ -13,22 +13,29 @@ import {
   BookOpen,
   CheckCircle2,
   CheckSquare,
+  ChevronDown,
+  ChevronUp,
   Clock,
   CreditCard,
   Delete,
   Download,
   Edit3,
+  Eye,
   FileText,
+  History,
   Layers,
   Lock,
   Plus,
   QrCode,
+  RotateCcw,
   ShieldAlert,
   Square,
   Trash2,
+  Unlock,
   Wallet,
   X
 } from 'lucide-react';
+import ErrorBoundary from './ErrorBoundary.jsx';
 import {
   ESTADOS_FISCALES,
   FILTROS_AGRUPACION_DIA,
@@ -43,7 +50,12 @@ import {
   esCobroDigital,
   evaluarAgrupacionFacturaDia,
   filtrarVentasAgrupablesDia,
-  mapearMedioCobroACondicionVenta
+  leerCierresCaja,
+  mapearMedioCobroACondicionVenta,
+  obtenerCierreCajaActivoDia,
+  perteneceAUnidad,
+  reabrirCajaLocal,
+  registrarCierreCajaLocal
 } from '../utils/cuadernoVentas.js';
 import { descargarBlob, generarPdfMovimientosCaja } from '../utils/documentHelpers.js';
 import {
@@ -86,6 +98,8 @@ export default function CajaRapidaPanel({
   onAnularFacturaMovimiento = null,
   onIrANuevaFactura,
   onCerrarCajaDiaria,
+  onReabrirCajaDiaria = null,
+  isDemo = false,
   onNotificarAlertaEstudio,
   onAbrirUpgradePlan,
   onToast
@@ -109,9 +123,17 @@ export default function CajaRapidaPanel({
   const [fiadoACobrar, setFiadoACobrar] = useState(null);
   const [medioCobroFiado, setMedioCobroFiado] = useState('Efectivo');
 
-  // Modal cierre diario
+  // Modal cierre diario e historial persistente
   const [modalCierreAbierto, setModalCierreAbierto] = useState(false);
   const [cerrandoCaja, setCerrandoCaja] = useState(false);
+  const [observacionCierre, setObservacionCierre] = useState('');
+  const [diferenciaArqueoStr, setDiferenciaArqueoStr] = useState('');
+  const [cierresCaja, setCierresCaja] = useState(() =>
+    leerCierresCaja(cliente?.CUIT, { isDemo })
+  );
+  const [cierreDetalleModal, setCierreDetalleModal] = useState(null);
+  const [historialCierresAbierto, setHistorialCierresAbierto] = useState(false);
+  const [filtroHistorialTodasUnidades, setFiltroHistorialTodasUnidades] = useState(false);
 
   // Modal agrupar ventas del día en 1 Factura C (Consumidor Final)
   const [modalAgruparDiaAbierto, setModalAgruparDiaAbierto] = useState(false);
@@ -138,9 +160,36 @@ export default function CajaRapidaPanel({
   const esComercio = (unidadActiva?.tipo || 'COMERCIO') === 'COMERCIO';
 
   const tablero = useMemo(
-    () => calcularTableroDia(movimientos, hoyISO, unidadActiva?.id || ''),
-    [movimientos, hoyISO, unidadActiva?.id]
+    () =>
+      calcularTableroDia(
+        movimientos,
+        hoyISO,
+        unidadActiva?.id || '',
+        unidadActiva?.nombreComercial || ''
+      ),
+    [movimientos, hoyISO, unidadActiva?.id, unidadActiva?.nombreComercial]
   );
+
+  useEffect(() => {
+    setCierresCaja(leerCierresCaja(cliente?.CUIT, { isDemo }));
+  }, [cliente?.CUIT, isDemo]);
+
+  const cierreHoyActivo = useMemo(
+    () => obtenerCierreCajaActivoDia(cierresCaja, hoyISO, unidadActiva?.id || ''),
+    [cierresCaja, hoyISO, unidadActiva?.id]
+  );
+
+  const hayMultiplesUnidadesEnHistorial = useMemo(() => {
+    const ids = new Set(cierresCaja.map((c) => String(c.unidadId || 'U-1')));
+    return ids.size > 1;
+  }, [cierresCaja]);
+
+  const historialCierresFiltrado = useMemo(() => {
+    if (filtroHistorialTodasUnidades || !unidadActiva?.id) return cierresCaja;
+    return cierresCaja.filter(
+      (c) => String(c.unidadId || 'U-1') === String(unidadActiva.id)
+    );
+  }, [cierresCaja, filtroHistorialTodasUnidades, unidadActiva?.id]);
 
   // Movimientos del cuaderno sin facturar elegibles para agrupar (solo ventas, nunca ajustes de efectivo)
   const movimientosSinFacturar = useMemo(
@@ -148,20 +197,24 @@ export default function CajaRapidaPanel({
       (Array.isArray(movimientos) ? movimientos : []).filter((m) => {
         if (!m || typeof m !== 'object') return false;
         if (esAjusteEfectivo(m)) return false;
-        if (unidadActiva?.id && m.unidadId && m.unidadId !== unidadActiva.id) return false;
+        if (!perteneceAUnidad(m, unidadActiva?.id || '', unidadActiva?.nombreComercial || '')) {
+          return false;
+        }
         return m.estadoFiscal === ESTADOS_FISCALES.ANOTADO_CUADERNO;
       }),
-    [movimientos, unidadActiva?.id]
+    [movimientos, unidadActiva?.id, unidadActiva?.nombreComercial]
   );
 
   const movimientosListaDia = useMemo(() => {
     const listaUnidad = (Array.isArray(movimientos) ? movimientos : []).filter((m) => {
       if (!m || typeof m !== 'object') return false;
-      if (unidadActiva?.id && m.unidadId && m.unidadId !== unidadActiva.id) return false;
+      if (!perteneceAUnidad(m, unidadActiva?.id || '', unidadActiva?.nombreComercial || '')) {
+        return false;
+      }
       return m.estadoFiscal !== ESTADOS_FISCALES.FIADO_PENDIENTE;
     });
     return listaUnidad;
-  }, [movimientos, unidadActiva?.id]);
+  }, [movimientos, unidadActiva?.id, unidadActiva?.nombreComercial]);
 
   const seleccionadosSet = useMemo(() => new Set(seleccionadosIds), [seleccionadosIds]);
   const movimientosSeleccionados = useMemo(
@@ -339,16 +392,17 @@ export default function CajaRapidaPanel({
   );
 
   useEffect(() => {
-    if (!modalAgruparDiaAbierto && !modalCierreAbierto) return undefined;
+    if (!modalAgruparDiaAbierto && !modalCierreAbierto && !cierreDetalleModal) return undefined;
     const onKeyDown = (e) => {
       if (e.key === 'Escape') {
         if (modalAgruparDiaAbierto) setModalAgruparDiaAbierto(false);
         if (modalCierreAbierto && !cerrandoCaja) setModalCierreAbierto(false);
+        if (cierreDetalleModal) setCierreDetalleModal(null);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [modalAgruparDiaAbierto, modalCierreAbierto, cerrandoCaja]);
+  }, [modalAgruparDiaAbierto, modalCierreAbierto, cierreDetalleModal, cerrandoCaja]);
 
   const abrirModalAgruparDia = (filtroInicial = FILTROS_AGRUPACION_DIA.TODAS) => {
     if (!permiteAgruparDia) {
@@ -401,11 +455,43 @@ export default function CajaRapidaPanel({
   const handleConfirmarCierreCaja = async () => {
     setCerrandoCaja(true);
     try {
-      await onCerrarCajaDiaria?.(resumenCierre);
+      const difTrim = diferenciaArqueoStr.trim();
+      const diferenciaArqueo = difTrim !== '' ? parseMontoSeguro(difTrim, 0) : null;
+      const payloadCierre = {
+        ...resumenCierre,
+        observacion: observacionCierre.trim(),
+        diferenciaArqueo
+      };
+      if (onCerrarCajaDiaria) {
+        await onCerrarCajaDiaria(payloadCierre);
+      } else {
+        registrarCierreCajaLocal(cliente?.CUIT, payloadCierre, {
+          isDemo,
+          observacion: payloadCierre.observacion,
+          diferenciaArqueo: payloadCierre.diferenciaArqueo
+        });
+      }
+      setCierresCaja(leerCierresCaja(cliente?.CUIT, { isDemo }));
+      setObservacionCierre('');
+      setDiferenciaArqueoStr('');
       setModalCierreAbierto(false);
     } finally {
       setCerrandoCaja(false);
     }
+  };
+
+  const handleReabrirCaja = (fechaTarget = hoyISO, unidadIdTarget = unidadActiva?.id || 'U-1') => {
+    if (onReabrirCajaDiaria) {
+      onReabrirCajaDiaria(fechaTarget, unidadIdTarget);
+    } else {
+      reabrirCajaLocal(cliente?.CUIT, fechaTarget, unidadIdTarget, {
+        isDemo,
+        unidadNombre: unidadActiva?.nombreComercial || ''
+      });
+      onToast?.('Caja reabierta. Ya podés seguir cargando ventas del día.');
+    }
+    setCierresCaja(leerCierresCaja(cliente?.CUIT, { isDemo }));
+    setCierreDetalleModal(null);
   };
 
   const handleGuardarAjusteEfectivo = async (e) => {
@@ -523,6 +609,70 @@ export default function CajaRapidaPanel({
 
   return (
     <div className="space-y-4">
+      {/* INDICADOR PERSISTENTE CUANDO LA CAJA DE HOY ESTÁ CERRADA */}
+      {cierreHoyActivo && (
+        <section
+          role="status"
+          aria-live="polite"
+          className="bg-emerald-50 border-2 border-emerald-300 rounded-3xl p-3.5 shadow-sm space-y-2.5"
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-2xl bg-emerald-600 text-white flex items-center justify-center shrink-0 mt-0.5">
+                <CheckCircle2 className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-black text-emerald-950 leading-tight">
+                  Caja cerrada hoy · {cierreHoyActivo.horaCierre}
+                </p>
+                <p className="text-[11px] font-semibold text-emerald-800 truncate mt-0.5">
+                  {cierreHoyActivo.unidadExplotacion} · {cierreHoyActivo.cantidadOperaciones} ventas cobradas
+                </p>
+              </div>
+            </div>
+            <div className="text-right shrink-0">
+              <span className="text-[9px] font-extrabold uppercase tracking-wide text-emerald-700 block">
+                Total neto
+              </span>
+              <strong className="text-sm font-black text-emerald-950 tabular-nums">
+                {formatARS(cierreHoyActivo.totalNetoCaja)}
+              </strong>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-emerald-200/80">
+            <p className="text-[10px] font-bold text-emerald-800">
+              Efectivo neto: <strong className="tabular-nums">{formatARS(cierreHoyActivo.efectivoNeto)}</strong>
+              {' · '}
+              Digital: <strong className="tabular-nums">{formatARS(cierreHoyActivo.totalDigital)}</strong>
+              {cierreHoyActivo.sincronizadoEstudio === false && (
+                <span className="block text-amber-800 font-extrabold mt-0.5">
+                  Guardado local · pendiente de sincronizar con el estudio
+                </span>
+              )}
+            </p>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setCierreDetalleModal(cierreHoyActivo)}
+                className="py-1.5 px-2.5 rounded-xl bg-white border border-emerald-300 hover:bg-emerald-100 text-emerald-900 font-extrabold text-[11px] inline-flex items-center gap-1 transition"
+              >
+                <Eye className="w-3.5 h-3.5" />
+                <span>Ver detalle</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleReabrirCaja(cierreHoyActivo.fecha, cierreHoyActivo.unidadId)}
+                className="py-1.5 px-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold text-[11px] inline-flex items-center gap-1 transition"
+              >
+                <Unlock className="w-3.5 h-3.5" />
+                <span>Reabrir caja</span>
+              </button>
+            </div>
+          </div>
+        </section>
+      )}
+
       {/* 1. TABLERO DEL DÍA EN VIVO */}
       <section className="bg-gradient-to-br from-petroleo to-petroleo-dark text-white rounded-3xl p-4 shadow-md space-y-3">
         <div className="flex items-center justify-between gap-2">
@@ -1088,15 +1238,141 @@ export default function CajaRapidaPanel({
             )}
 
             {/* BOTÓN CIERRE DIARIO */}
-            <div className="pt-2 border-t border-slate-100">
-              <button
-                type="button"
-                onClick={() => setModalCierreAbierto(true)}
-                className="w-full py-3 rounded-2xl bg-petroleo hover:bg-petroleo-dark text-white font-extrabold text-xs flex items-center justify-center gap-2 transition"
-              >
-                <Lock className="w-4 h-4 text-hueso" />
-                <span>Cerrar caja del día</span>
-              </button>
+            <div className="pt-2 border-t border-slate-100 space-y-2">
+              {cierreHoyActivo ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setCierreDetalleModal(cierreHoyActivo)}
+                    className="w-full py-3 px-3 rounded-2xl bg-emerald-700 hover:bg-emerald-800 text-white font-extrabold text-xs flex items-center justify-center gap-2 transition"
+                  >
+                    <CheckCircle2 className="w-4 h-4 text-hueso shrink-0" />
+                    <span>Caja cerrada hoy · {cierreHoyActivo.horaCierre}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleReabrirCaja(cierreHoyActivo.fecha, cierreHoyActivo.unidadId)}
+                    className="w-full py-3 px-3 rounded-2xl border-2 border-petroleo/25 bg-white hover:bg-slate-50 text-petroleo font-extrabold text-xs flex items-center justify-center gap-2 transition"
+                  >
+                    <RotateCcw className="w-4 h-4 shrink-0" />
+                    <span>Reabrir caja</span>
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setModalCierreAbierto(true)}
+                  className="w-full py-3 rounded-2xl bg-petroleo hover:bg-petroleo-dark text-white font-extrabold text-xs flex items-center justify-center gap-2 transition"
+                >
+                  <Lock className="w-4 h-4 text-hueso" />
+                  <span>Cerrar caja del día</span>
+                </button>
+              )}
+
+              {/* ACORDEÓN HISTORIAL DE CIERRES */}
+              <div className="rounded-2xl border border-slate-200 bg-[#F8FAFC] overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setHistorialCierresAbierto((v) => !v)}
+                  aria-expanded={historialCierresAbierto}
+                  className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-slate-100/80 transition"
+                >
+                  <span className="flex items-center gap-2 text-xs font-black text-petroleo">
+                    <History className="w-4 h-4 text-ladrillo shrink-0" />
+                    <span>Historial de cierres</span>
+                    <span className="px-1.5 py-0.5 rounded-full text-[10px] font-black bg-petroleo/10 text-petroleo">
+                      {historialCierresFiltrado.length}
+                    </span>
+                  </span>
+                  {historialCierresAbierto ? (
+                    <ChevronUp className="w-4 h-4 text-slate-500 shrink-0" />
+                  ) : (
+                    <ChevronDown className="w-4 h-4 text-slate-500 shrink-0" />
+                  )}
+                </button>
+
+                {historialCierresAbierto && (
+                  <div className="px-3.5 pb-3 pt-1 space-y-2 border-t border-slate-200/80">
+                    {hayMultiplesUnidadesEnHistorial && (
+                      <div className="flex items-center gap-1.5 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => setFiltroHistorialTodasUnidades(false)}
+                          className={`px-2.5 py-1 rounded-full text-[10px] font-extrabold border transition ${
+                            !filtroHistorialTodasUnidades
+                              ? 'bg-petroleo text-white border-petroleo'
+                              : 'bg-white text-slate-600 border-slate-200'
+                          }`}
+                        >
+                          Esta unidad
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setFiltroHistorialTodasUnidades(true)}
+                          className={`px-2.5 py-1 rounded-full text-[10px] font-extrabold border transition ${
+                            filtroHistorialTodasUnidades
+                              ? 'bg-petroleo text-white border-petroleo'
+                              : 'bg-white text-slate-600 border-slate-200'
+                          }`}
+                        >
+                          Todas ({cierresCaja.length})
+                        </button>
+                      </div>
+                    )}
+
+                    {historialCierresFiltrado.length === 0 ? (
+                      <p className="text-[11px] font-semibold text-slate-500 text-center py-3">
+                        Todavía no cerraste ninguna caja en esta unidad.
+                      </p>
+                    ) : (
+                      <div className="space-y-1.5 max-h-64 overflow-y-auto pr-0.5">
+                        {historialCierresFiltrado.map((c) => {
+                          const esReabierta = c.estado === 'REABIERTA';
+                          return (
+                            <div
+                              key={c.id}
+                              className="bg-white border border-slate-200 rounded-xl p-2.5 flex items-center justify-between gap-2"
+                            >
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="text-[11px] font-black text-slate-900">
+                                    {formatFechaAR(c.fecha)} · {c.horaCierre}
+                                  </span>
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded-full text-[9px] font-black uppercase ${
+                                      esReabierta
+                                        ? 'bg-amber-100 text-amber-900 border border-amber-200'
+                                        : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                                    }`}
+                                  >
+                                    {esReabierta ? 'Reabierta' : 'Cerrada'}
+                                  </span>
+                                </div>
+                                <p className="text-[10px] font-semibold text-slate-500 truncate mt-0.5">
+                                  {c.unidadExplotacion} · Ef. neto {formatARS(c.efectivoNeto)} · Dig. {formatARS(c.totalDigital)}
+                                </p>
+                              </div>
+                              <div className="flex items-center gap-2 shrink-0">
+                                <strong className="text-xs font-black text-petroleo tabular-nums">
+                                  {formatARS(c.totalNetoCaja)}
+                                </strong>
+                                <button
+                                  type="button"
+                                  onClick={() => setCierreDetalleModal(c)}
+                                  aria-label={`Ver detalle cierre ${formatFechaAR(c.fecha)}`}
+                                  className="p-1.5 rounded-lg bg-slate-100 hover:bg-hueso text-petroleo transition"
+                                >
+                                  <Eye className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
           </section>
           </div>
@@ -1405,76 +1681,224 @@ export default function CajaRapidaPanel({
 
       {/* MODAL CIERRE DIARIO CONSOLIDADO */}
       {modalCierreAbierto && (
-        <div
-          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
-          onClick={() => !cerrandoCaja && setModalCierreAbierto(false)}
+        <ErrorBoundary
+          compacto
+          nombreModulo="Cierre de Caja"
+          resetKey={`${cliente?.CUIT || 'cli'}-cierre-${unidadActiva?.id || 'u'}`}
+          onReset={() => setModalCierreAbierto(false)}
+          onVolverInicio={() => setModalCierreAbierto(false)}
         >
           <div
-            className="bg-white w-full max-w-md lg:max-w-2xl rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
+            className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+            onClick={() => !cerrandoCaja && setModalCierreAbierto(false)}
           >
-            <div className="bg-petroleo text-white px-5 py-4 flex items-center justify-between border-b-4 border-ladrillo">
-              <h4 className="font-extrabold text-base">Resumen Cierre de Caja</h4>
-              <button
-                type="button"
-                onClick={() => setModalCierreAbierto(false)}
-                className="p-1 rounded-lg hover:bg-white/15"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="p-5 space-y-4 text-xs">
-              <div className="bg-[#F8FAFC] border border-slate-200 rounded-2xl p-4 space-y-2">
-                <FilaCierre label="Unidad" valor={resumenCierre.unidadExplotacion} />
-                <FilaCierre label="Fecha" valor={formatFechaAR(resumenCierre.fecha)} />
-                <FilaCierre label="Operaciones cobradas" valor={String(resumenCierre.cantidadOperaciones)} />
-                <FilaCierre label="Efectivo en caja" valor={formatARS(resumenCierre.totalEfectivo)} />
-                <FilaCierre label="Digital (Banco / Billetera)" valor={formatARS(resumenCierre.totalDigital)} />
-                <FilaCierre label="Facturado en ARCA" valor={formatARS(resumenCierre.totalFacturado)} />
-                <FilaCierre label="Sin facturar del día" valor={formatARS(resumenCierre.totalAnotadoSinFacturar)} />
-                <div className="pt-2 border-t border-slate-200 flex items-center justify-between">
-                  <span className="font-black text-petroleo">Total vendido hoy</span>
-                  <strong className="text-base font-black text-ladrillo">
-                    {formatARS(resumenCierre.totalVendidoHoy)}
-                  </strong>
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={`Cierre de Caja ${resumenCierre.unidadExplotacion}`}
+              className="bg-white w-full max-w-md lg:max-w-2xl rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden max-h-[92vh] flex flex-col"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="bg-petroleo text-white px-5 py-4 flex items-center justify-between border-b-4 border-ladrillo shrink-0">
+                <div className="min-w-0">
+                  <h4 className="font-extrabold text-base leading-tight truncate">
+                    Cierre de Caja · {resumenCierre.unidadExplotacion}
+                  </h4>
+                  <p className="text-[11px] text-hueso/90 font-semibold mt-0.5">
+                    {formatFechaAR(resumenCierre.fecha)} · {resumenCierre.cantidadOperaciones} ventas cobradas
+                  </p>
                 </div>
-              </div>
-
-              {resumenCierre.totalAnotadoSinFacturar > 0 && ventasAgrupablesHoyTodas.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setModalCierreAbierto(false);
-                    abrirModalAgruparDia(FILTROS_AGRUPACION_DIA.TODAS);
-                  }}
-                  className="w-full py-2.5 px-3 rounded-2xl bg-hueso hover:bg-hueso-border/60 border border-hueso-border text-petroleo font-black text-xs flex items-center justify-center gap-1.5 transition"
-                >
-                  <Layers className="w-4 h-4 text-ladrillo shrink-0" />
-                  <span>Agrupar del día en 1 Factura C</span>
-                </button>
-              )}
-
-              <div className="grid grid-cols-2 gap-2.5">
                 <button
                   type="button"
                   onClick={() => setModalCierreAbierto(false)}
-                  className="py-3 rounded-2xl border-2 border-slate-200 text-slate-700 font-extrabold"
+                  aria-label="Cerrar modal de cierre de caja"
+                  className="p-1 rounded-lg hover:bg-white/15 shrink-0"
                 >
-                  Cancelar
+                  <X className="w-5 h-5" />
                 </button>
-                <button
-                  type="button"
-                  disabled={cerrandoCaja}
-                  onClick={handleConfirmarCierreCaja}
-                  className="py-3 rounded-2xl bg-petroleo hover:bg-petroleo-dark disabled:opacity-60 text-white font-extrabold"
-                >
-                  {cerrandoCaja ? 'Enviando...' : 'Enviar Cierre al Estudio'}
-                </button>
+              </div>
+
+              <div className="p-5 space-y-3.5 text-xs overflow-y-auto flex-1">
+                <ArqueoDesglosadoBlocks resumen={resumenCierre} />
+
+                {/* Observación y diferencia de arqueo opcionales */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
+                  <div className="sm:col-span-2">
+                    <label
+                      htmlFor="cierre-observacion"
+                      className="block text-[10px] font-extrabold uppercase tracking-wide text-slate-500 mb-1"
+                    >
+                      Observación de arqueo (opcional)
+                    </label>
+                    <input
+                      id="cierre-observacion"
+                      type="text"
+                      maxLength={140}
+                      value={observacionCierre}
+                      onChange={(e) => setObservacionCierre(e.target.value)}
+                      placeholder="Ej: Sobró $500 de cambio, billete roto..."
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-petroleo/30 focus:border-petroleo"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="cierre-diferencia"
+                      className="block text-[10px] font-extrabold uppercase tracking-wide text-slate-500 mb-1"
+                    >
+                      Diferencia ($)
+                    </label>
+                    <input
+                      id="cierre-diferencia"
+                      type="number"
+                      step="0.01"
+                      value={diferenciaArqueoStr}
+                      onChange={(e) => setDiferenciaArqueoStr(e.target.value)}
+                      placeholder="0"
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs text-slate-900 tabular-nums focus:outline-none focus:ring-2 focus:ring-petroleo/30 focus:border-petroleo"
+                    />
+                  </div>
+                </div>
+
+                {permiteAgruparDia &&
+                  resumenCierre.totalAnotadoSinFacturar > 0 &&
+                  ventasAgrupablesHoyTodas.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setModalCierreAbierto(false);
+                        abrirModalAgruparDia(FILTROS_AGRUPACION_DIA.TODAS);
+                      }}
+                      className="w-full py-2.5 px-3 rounded-2xl bg-hueso hover:bg-hueso-border/60 border border-hueso-border text-petroleo font-black text-xs flex items-center justify-center gap-1.5 transition"
+                    >
+                      <Layers className="w-4 h-4 text-ladrillo shrink-0" />
+                      <span>Agrupar del día en 1 Factura C</span>
+                    </button>
+                  )}
+
+                <div className="grid grid-cols-2 gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    disabled={cerrandoCaja}
+                    onClick={() => setModalCierreAbierto(false)}
+                    className="py-3 rounded-2xl border-2 border-slate-200 text-slate-700 font-extrabold disabled:opacity-60"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    disabled={cerrandoCaja}
+                    onClick={handleConfirmarCierreCaja}
+                    className="py-3 rounded-2xl bg-petroleo hover:bg-petroleo-dark disabled:opacity-60 text-white font-extrabold"
+                  >
+                    {cerrandoCaja ? 'Cerrando caja...' : 'Confirmar cierre de caja'}
+                  </button>
+                </div>
               </div>
             </div>
           </div>
-        </div>
+        </ErrorBoundary>
+      )}
+
+      {/* MODAL VER DETALLE DE UN CIERRE (HOY O HISTORIAL) */}
+      {cierreDetalleModal && (
+        <ErrorBoundary
+          compacto
+          nombreModulo="Detalle Cierre de Caja"
+          resetKey={cierreDetalleModal.id || 'detalle'}
+          onReset={() => setCierreDetalleModal(null)}
+          onVolverInicio={() => setCierreDetalleModal(null)}
+        >
+          <div
+            className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+            onClick={() => setCierreDetalleModal(null)}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={`Detalle Cierre de Caja ${cierreDetalleModal.unidadExplotacion}`}
+              className="bg-white w-full max-w-md lg:max-w-2xl rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden max-h-[92vh] flex flex-col"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="bg-petroleo text-white px-5 py-4 flex items-center justify-between border-b-4 border-ladrillo shrink-0">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h4 className="font-extrabold text-base leading-tight truncate">
+                      Detalle Cierre · {cierreDetalleModal.unidadExplotacion}
+                    </h4>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[9px] font-black uppercase ${
+                        cierreDetalleModal.estado === 'REABIERTA'
+                          ? 'bg-amber-200 text-amber-950'
+                          : 'bg-emerald-200 text-emerald-950'
+                      }`}
+                    >
+                      {cierreDetalleModal.estado === 'REABIERTA' ? 'Reabierta' : 'Cerrada'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-hueso/90 font-semibold mt-0.5">
+                    {formatFechaAR(cierreDetalleModal.fecha)} · Cerrada a las {cierreDetalleModal.horaCierre} · {cierreDetalleModal.cantidadOperaciones} ventas cobradas
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setCierreDetalleModal(null)}
+                  aria-label="Cerrar detalle"
+                  className="p-1 rounded-lg hover:bg-white/15 shrink-0"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="p-5 space-y-3.5 text-xs overflow-y-auto flex-1">
+                <ArqueoDesglosadoBlocks resumen={cierreDetalleModal} />
+
+                {(cierreDetalleModal.observacion || cierreDetalleModal.diferenciaArqueo !== null) && (
+                  <div className="bg-hueso/50 border border-hueso-border rounded-2xl p-3 space-y-1">
+                    {cierreDetalleModal.diferenciaArqueo !== null &&
+                      cierreDetalleModal.diferenciaArqueo !== undefined && (
+                        <FilaCierre
+                          label="Diferencia de arqueo"
+                          valor={formatARS(cierreDetalleModal.diferenciaArqueo)}
+                        />
+                      )}
+                    {cierreDetalleModal.observacion && (
+                      <p className="text-[11px] text-slate-700 font-semibold">
+                        <span className="font-black text-petroleo">Nota: </span>
+                        {cierreDetalleModal.observacion}
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                <div className="flex items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setCierreDetalleModal(null)}
+                    className="flex-1 py-3 rounded-2xl border-2 border-slate-200 text-slate-700 font-extrabold"
+                  >
+                    Cerrar
+                  </button>
+                  {cierreDetalleModal.estado !== 'REABIERTA' &&
+                    cierreDetalleModal.fecha === hoyISO && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleReabrirCaja(
+                            cierreDetalleModal.fecha,
+                            cierreDetalleModal.unidadId
+                          )
+                        }
+                        className="flex-1 py-3 rounded-2xl bg-ladrillo hover:bg-ladrillo-dark text-white font-extrabold inline-flex items-center justify-center gap-1.5"
+                      >
+                        <Unlock className="w-4 h-4" />
+                        <span>Reabrir caja</span>
+                      </button>
+                    )}
+                </div>
+              </div>
+            </div>
+          </div>
+        </ErrorBoundary>
       )}
 
       {/* MODAL AGRUPAR VENTAS DEL DÍA EN 1 FACTURA C (CONSUMIDOR FINAL) */}
@@ -1644,11 +2068,132 @@ export default function CajaRapidaPanel({
   );
 }
 
-function FilaCierre({ label, valor }) {
+function ArqueoDesglosadoBlocks({ resumen }) {
+  const ventasEf = Number(resumen?.ventasEfectivoHoy) || 0;
+  const cambio = Number(resumen?.ingresosCambioHoy) || 0;
+  const retiros = Number(resumen?.retirosEfectivoHoy) || 0;
+  const efectivoNeto =
+    resumen?.efectivoNeto !== undefined
+      ? Number(resumen.efectivoNeto) || 0
+      : Number(resumen?.totalEfectivo) || 0;
+  const transferMp = Number(resumen?.transferenciaMp) || 0;
+  const tarjeta = Number(resumen?.tarjetaDebito) || 0;
+  const digitalTotal = Number(resumen?.totalDigital) || 0;
+  const totalNetoCaja =
+    resumen?.totalNetoCaja !== undefined
+      ? Number(resumen.totalNetoCaja) || 0
+      : efectivoNeto + digitalTotal;
+  const pendienteHoyMonto = Number(resumen?.pendienteCobroHoyMonto) || 0;
+  const pendienteHoyCount = Number(resumen?.pendienteCobroHoyCount) || 0;
+  const fiadosTotalMonto = Number(resumen?.fiadosPendientesMonto) || 0;
+  const fiadosTotalCount = Number(resumen?.fiadosPendientesCount) || 0;
+  const totalFacturado = Number(resumen?.totalFacturado) || 0;
+  const totalFacturaPedida = Number(resumen?.totalFacturaPedida) || 0;
+  const totalSinFacturar = Number(resumen?.totalAnotadoSinFacturar) || 0;
+  const anuladasCount = Number(resumen?.anuladasNcHoyCount) || 0;
+  const anuladasMonto = Number(resumen?.anuladasNcHoyMonto) || 0;
+
+  return (
+    <div className="space-y-3">
+      {/* 1. COBRADO REAL HOY POR MEDIO */}
+      <div className="bg-[#F8FAFC] border border-slate-200 rounded-2xl p-3.5 space-y-2">
+        <p className="text-[10px] font-black uppercase tracking-wide text-petroleo">
+          1. Cobrado real hoy por medio
+        </p>
+
+        <div className="space-y-1 pb-2 border-b border-slate-200/80">
+          <FilaCierre label="Efectivo cobrado (ventas)" valor={formatARS(ventasEf)} />
+          {cambio > 0 && (
+            <FilaCierre label="+ Ingreso de cambio" valor={`+ ${formatARS(cambio)}`} />
+          )}
+          {retiros > 0 && (
+            <FilaCierre
+              label="− Retiros del día"
+              valor={`- ${formatARS(retiros)}`}
+              valorClass="text-rose-700"
+            />
+          )}
+          <div className="flex items-center justify-between gap-2 pt-1">
+            <span className="font-extrabold text-slate-800">= Efectivo neto en caja</span>
+            <span className="font-black text-petroleo tabular-nums">{formatARS(efectivoNeto)}</span>
+          </div>
+        </div>
+
+        <div className="space-y-1 pb-2 border-b border-slate-200/80">
+          <FilaCierre label="Transferencia / MP" valor={formatARS(transferMp)} />
+          <FilaCierre label="Tarjeta / Débito" valor={formatARS(tarjeta)} />
+        </div>
+
+        <FilaCierre
+          label="Total cobrado hoy (ventas)"
+          valor={formatARS(resumen?.totalVendidoHoy || 0)}
+        />
+        <div className="pt-1.5 border-t border-slate-200 flex items-center justify-between gap-2">
+          <div>
+            <span className="font-black text-petroleo block leading-tight">
+              Total neto en caja
+            </span>
+            <span className="text-[10px] text-slate-500 font-semibold">
+              Efectivo neto + Digital
+            </span>
+          </div>
+          <strong className="text-base font-black text-ladrillo tabular-nums">
+            {formatARS(totalNetoCaja)}
+          </strong>
+        </div>
+      </div>
+
+      {/* 2. PENDIENTE DE COBRO (FIADO / SEÑAS) */}
+      <div className="bg-amber-50/60 border border-amber-200 rounded-2xl p-3.5 space-y-1.5">
+        <p className="text-[10px] font-black uppercase tracking-wide text-amber-900">
+          2. Pendiente de cobro (Fiado / Señas)
+        </p>
+        <FilaCierre
+          label={`Vendido hoy a cobrar (${pendienteHoyCount} op.)`}
+          valor={formatARS(pendienteHoyMonto)}
+        />
+        {fiadosTotalMonto > pendienteHoyMonto && (
+          <FilaCierre
+            label={`Total fiados acumulados (${fiadosTotalCount} op.)`}
+            valor={formatARS(fiadosTotalMonto)}
+          />
+        )}
+        <p className="text-[10px] font-semibold text-amber-900/90 pt-0.5">
+          No suma a efectivo ni billetera en mano hasta que se cobre.
+        </p>
+      </div>
+
+      {/* 3. ESTADO FISCAL DEL DÍA */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-3.5 space-y-1.5">
+        <p className="text-[10px] font-black uppercase tracking-wide text-petroleo">
+          3. Estado fiscal del día
+        </p>
+        <FilaCierre label="Facturado en ARCA (neto)" valor={formatARS(totalFacturado)} />
+        {anuladasCount > 0 && (
+          <FilaCierre
+            label={`Anuladas con NC C (${anuladasCount}) · excluidas`}
+            valor={formatARS(anuladasMonto)}
+            valorClass="text-red-700"
+          />
+        )}
+        {totalFacturaPedida > 0 && (
+          <FilaCierre
+            label="Factura pedida al Estudio"
+            valor={formatARS(totalFacturaPedida)}
+            valorClass="text-amber-800"
+          />
+        )}
+        <FilaCierre label="Pendiente de facturar hoy" valor={formatARS(totalSinFacturar)} />
+      </div>
+    </div>
+  );
+}
+
+function FilaCierre({ label, valor, valorClass = 'text-slate-900' }) {
   return (
     <div className="flex items-center justify-between gap-2">
       <span className="text-slate-500 font-semibold">{label}:</span>
-      <span className="font-black text-slate-900">{valor}</span>
+      <span className={`font-black tabular-nums whitespace-nowrap ${valorClass}`}>{valor}</span>
     </div>
   );
 }
