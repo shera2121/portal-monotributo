@@ -36,6 +36,14 @@ import {
   resolvePlanConfig,
   resolvePlanesComparativa
 } from '../utils/planFeatures.js';
+import {
+  construirMovimientoCuadernoDesdeCobroMp,
+  construirPrefillFacturaDesdeCobroMp,
+  obtenerMpPaymentIdDeMovimiento,
+  vincularMovimientoCuadernoAMp,
+  yaExisteCobroMpEnMovimientos
+} from '../utils/mercadoPagoBridge.js';
+import { updateMpPaymentState } from '../services/api.js';
 import AnularFacturaModal from './AnularFacturaModal.jsx';
 import CajaRapidaPanel from './CajaRapidaPanel.jsx';
 import ClientesTab from './ClientesTab.jsx';
@@ -96,6 +104,7 @@ export default function VentasTab({
   const [anulacionesMapa, setAnulacionesMapa] = useState(() =>
     leerAnulacionesLocales(cliente?.CUIT)
   );
+  const [mpRefreshNonce, setMpRefreshNonce] = useState(0);
 
   const esComercio = unidadActiva?.tipo === 'COMERCIO';
   const modalidadFacturacion = resolverModalidadFacturacion(cliente, {
@@ -262,6 +271,7 @@ export default function VentasTab({
 
   const handleFacturarMovimientoIndividual = (mov) => {
     if (!mov) return;
+    const mpPayId = obtenerMpPaymentIdDeMovimiento(cliente?.CUIT, mov, { isDemo });
     setPrefillVenta({
       importe: mov.importe,
       descripcion: mov.detalle || 'Venta de mostrador',
@@ -274,6 +284,7 @@ export default function VentasTab({
       condicionIvaDescripcion: mov.condicionIvaDescripcion || '',
       presupuestoOrigenId: mov.presupuestoOrigenId || '',
       presupuestoOrigenNumero: mov.presupuestoOrigenNumero || '',
+      ...(mpPayId ? { mpPaymentId: mpPayId, mpPaymentIds: [mpPayId] } : {}),
       items: [
         {
           descripcion: mov.detalle || 'Venta de mostrador',
@@ -285,6 +296,27 @@ export default function VentasTab({
     });
     setVista('factura');
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleFacturarCobroMp = (cobro) => {
+    if (!cobro) return;
+    const prefill = construirPrefillFacturaDesdeCobroMp(cobro);
+    setPrefillVenta(prefill);
+    setVista('factura');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handlePasarCobroMpACaja = async (cobro) => {
+    if (!cobro?.id) return;
+    if (yaExisteCobroMpEnMovimientos(movimientosCuaderno, cobro.id, { cuit: cliente?.CUIT, isDemo })) {
+      onToast?.('Este cobro de Mercado Pago ya está anotado en Caja Rápida.', 'info');
+      return;
+    }
+    const payload = construirMovimientoCuadernoDesdeCobroMp(cobro, unidadActiva);
+    const nuevo = await onAgregarMovimientoCuaderno?.(payload);
+    if (nuevo?.id) {
+      vincularMovimientoCuadernoAMp(cliente?.CUIT, nuevo.id, cobro.id, { isDemo });
+    }
   };
 
   const handleIrANuevaFactura = () => {
@@ -331,6 +363,13 @@ export default function VentasTab({
       Array.isArray(meta?.movimientosCajaOrigenIds) && meta.movimientosCajaOrigenIds.length > 0
         ? meta.movimientosCajaOrigenIds
         : movs.map((m) => m.id);
+    const mpIds = Array.from(
+      new Set(
+        movs
+          .map((m) => obtenerMpPaymentIdDeMovimiento(cliente?.CUIT, m, { isDemo }))
+          .filter(Boolean)
+      )
+    );
 
     setPrefillVenta({
       importe: total,
@@ -339,6 +378,7 @@ export default function VentasTab({
         meta?.condicionVenta || (tieneDigital ? 'Transferencia / Mercado Pago' : 'Contado'),
       medioCobro:
         meta?.medioCobro || (tieneDigital ? 'Mixto (Efectivo / Digital)' : 'Efectivo'),
+      ...(mpIds.length > 0 ? { mpPaymentId: mpIds[0], mpPaymentIds: mpIds } : {}),
       items:
         Array.isArray(meta?.items) && meta.items.length > 0
           ? meta.items
@@ -438,6 +478,10 @@ export default function VentasTab({
             movimientos={movimientosCuaderno}
             subTabInicial={cajaSubTab}
             esModoAutomatico={modalidadFacturacion.esAutomatico}
+            sesionPin={sesionPin}
+            mpRefreshNonce={mpRefreshNonce}
+            onFacturarCobroMp={handleFacturarCobroMp}
+            onPasarCobroMpACaja={handlePasarCobroMpACaja}
             onAgregarMovimiento={onAgregarMovimientoCuaderno}
             onAgregarAjusteEfectivo={onAgregarAjusteEfectivoCuaderno}
             onEditarMovimiento={onEditarMovimientoCuaderno}
@@ -516,6 +560,30 @@ export default function VentasTab({
                     }
                   });
                 }
+              }
+
+              const mpIds = Array.isArray(info?.mpPaymentIds) && info.mpPaymentIds.length > 0
+                ? info.mpPaymentIds
+                : info?.mpPaymentId
+                  ? [info.mpPaymentId]
+                  : [];
+              if (mpIds.length > 0 && cliente?.CUIT) {
+                Promise.all(
+                  mpIds.map((pid) =>
+                    updateMpPaymentState({
+                      cuit: cliente.CUIT,
+                      pin: sesionPin,
+                      paymentId: pid,
+                      state: 'FACTURADO',
+                      cae: info?.cae || '',
+                      cbteNro: info?.numeroComprobante || '',
+                      requestId: info?.solicitudRef || '',
+                      isDemo
+                    }).catch(() => null)
+                  )
+                ).finally(() => {
+                  setMpRefreshNonce((n) => n + 1);
+                });
               }
             }}
             onAprobarPresupuestoComoVenta={handleAprobarPresupuestoComoVenta}

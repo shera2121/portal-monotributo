@@ -29,9 +29,16 @@ import {
   DEFAULT_FAST_ANALYZE_URL,
   RECEPTOR_ARCA_URL,
   DEFAULT_RECEPTOR_ARCA_URL,
+  MP_API_BASE_URL,
+  DEFAULT_MP_API_BASE_URL,
   USE_MOCK_DATA,
   DEMO_CREDENTIALS
 } from '../config.js';
+import {
+  MP_DEMO_STATE_KEY,
+  crearCobrosDemoMercadoPago,
+  normalizarCobroMpFrontend
+} from '../utils/mercadoPagoBridge.js';
 import { crearDatosDemoIniciales } from '../data/mockData.js';
 import {
   esGastoComputableArt20IncK,
@@ -3548,4 +3555,295 @@ export async function consultarAsistenteGR({
   } finally {
     if (timerId) clearTimeout(timerId);
   }
+}
+
+/**
+ * ============================================================================
+ * MERCADO PAGO OAUTH (OPCIÓN 2: CUENTA DEL CLIENTE) Y BANDEJA DE COBROS
+ * ============================================================================
+ * Los tokens OAuth viven únicamente cifrados en el servidor (Upstash Redis).
+ * En Modo Demo nunca realiza peticiones HTTP externas.
+ */
+export function obtenerMpApiBaseUrl() {
+  const metaEnv = (typeof import.meta !== 'undefined' && import.meta.env) || {};
+  const envUrl = String(metaEnv.VITE_MP_API_BASE_URL || '').trim();
+  return (
+    envUrl ||
+    MP_API_BASE_URL ||
+    DEFAULT_MP_API_BASE_URL ||
+    'https://centro-contro-lgr.vercel.app/api/mp'
+  ).replace(/\/+$/, '');
+}
+
+function leerEstadoMpDemo() {
+  try {
+    const raw =
+      typeof window !== 'undefined' && window.sessionStorage
+        ? window.sessionStorage.getItem(MP_DEMO_STATE_KEY)
+        : null;
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') return parsed;
+    }
+  } catch {
+    // ignorar error de storage
+  }
+  return {
+    connected: false,
+    sandbox: true,
+    payments: crearCobrosDemoMercadoPago()
+  };
+}
+
+function guardarEstadoMpDemo(state) {
+  try {
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      window.sessionStorage.setItem(MP_DEMO_STATE_KEY, JSON.stringify(state));
+    }
+  } catch {
+    // ignorar error de storage
+  }
+}
+
+function resumirCobrosMpLocal(payments = []) {
+  const list = Array.isArray(payments) ? payments.map(normalizarCobroMpFrontend) : [];
+  let pendientes = 0;
+  let facturados = 0;
+  let descartados = 0;
+  let mercadoLibrePendientes = 0;
+  for (const p of list) {
+    if (p.estado === 'FACTURADO') facturados += 1;
+    else if (p.estado === 'DESCARTADO') descartados += 1;
+    else {
+      pendientes += 1;
+      if (p.origenMercadoLibre) mercadoLibrePendientes += 1;
+    }
+  }
+  return { pendientes, facturados, descartados, mercadoLibrePendientes };
+}
+
+export async function getMpStatus({ cuit = '', pin = '', isDemo = false } = {}) {
+  if (estaEnModoDemo() || isDemo === true) {
+    const demo = leerEstadoMpDemo();
+    return {
+      ok: true,
+      demo: true,
+      connected: Boolean(demo.connected),
+      sandbox: true,
+      liveMode: false,
+      status: demo.connected ? 'CONNECTED' : 'DISCONNECTED',
+      mpUserId: demo.connected ? 'DEMO-USER-901' : null,
+      connectedAt: demo.connected ? demo.connectedAt || new Date().toISOString() : null
+    };
+  }
+
+  const res = await fetch(`${obtenerMpApiBaseUrl()}/status`, {
+    method: 'GET',
+    headers: {
+      Accept: 'application/json',
+      'X-Portal-Cuit': cleanCUIT(cuit),
+      'X-Portal-Pin': String(pin || '').trim()
+    }
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || !json.ok) {
+    return {
+      ok: false,
+      connected: false,
+      error: json?.error || `HTTP ${res.status}`,
+      errorCode: json?.errorCode || 'MP_STATUS_ERROR'
+    };
+  }
+  return json;
+}
+
+export async function startMpOAuth({ cuit = '', pin = '', unidadId = '', isDemo = false } = {}) {
+  if (estaEnModoDemo() || isDemo === true) {
+    const demo = leerEstadoMpDemo();
+    const next = {
+      ...demo,
+      connected: true,
+      sandbox: true,
+      connectedAt: new Date().toISOString(),
+      payments:
+        Array.isArray(demo.payments) && demo.payments.length > 0
+          ? demo.payments
+          : crearCobrosDemoMercadoPago()
+    };
+    guardarEstadoMpDemo(next);
+    return {
+      ok: true,
+      demo: true,
+      simulated: true,
+      sandbox: true,
+      mensaje: DEMO_SIMULATED_ACTION_MESSAGE
+    };
+  }
+
+  const res = await fetch(`${obtenerMpApiBaseUrl()}/oauth/start`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      cuit: cleanCUIT(cuit),
+      pin: String(pin || '').trim(),
+      unidadId: unidadId || undefined
+    })
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || !json.ok) {
+    return {
+      ok: false,
+      error: json?.error || `No se pudo iniciar la conexión (HTTP ${res.status}).`,
+      errorCode: json?.errorCode || 'MP_OAUTH_START_ERROR'
+    };
+  }
+  return json;
+}
+
+export async function disconnectMp({ cuit = '', pin = '', isDemo = false } = {}) {
+  if (estaEnModoDemo() || isDemo === true) {
+    const demo = leerEstadoMpDemo();
+    guardarEstadoMpDemo({ ...demo, connected: false });
+    return { ok: true, demo: true, disconnected: true, mensaje: DEMO_SIMULATED_ACTION_MESSAGE };
+  }
+
+  const res = await fetch(`${obtenerMpApiBaseUrl()}/disconnect`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      cuit: cleanCUIT(cuit),
+      pin: String(pin || '').trim()
+    })
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || !json.ok) {
+    return {
+      ok: false,
+      error: json?.error || `No se pudo desconectar Mercado Pago (HTTP ${res.status}).`
+    };
+  }
+  return json;
+}
+
+export async function fetchMpPayments({
+  cuit = '',
+  pin = '',
+  refresh = false,
+  days = 7,
+  isDemo = false
+} = {}) {
+  if (estaEnModoDemo() || isDemo === true) {
+    const demo = leerEstadoMpDemo();
+    if (!demo.connected) {
+      return { ok: true, demo: true, connected: false, payments: [], summary: resumirCobrosMpLocal([]) };
+    }
+    const payments = (Array.isArray(demo.payments) ? demo.payments : crearCobrosDemoMercadoPago()).map(
+      normalizarCobroMpFrontend
+    );
+    return {
+      ok: true,
+      demo: true,
+      connected: true,
+      sandbox: true,
+      payments,
+      summary: resumirCobrosMpLocal(payments)
+    };
+  }
+
+  const params = new URLSearchParams();
+  if (refresh) params.set('refresh', '1');
+  if (days) params.set('days', String(days));
+
+  const res = await fetch(`${obtenerMpApiBaseUrl()}/payments?${params.toString()}`, {
+    method: 'GET',
+    headers: {
+      Accept: 'application/json',
+      'X-Portal-Cuit': cleanCUIT(cuit),
+      'X-Portal-Pin': String(pin || '').trim()
+    }
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || !json.ok) {
+    return {
+      ok: false,
+      payments: [],
+      error: json?.error || `No se pudieron leer los cobros (HTTP ${res.status}).`,
+      errorCode: json?.errorCode || 'MP_PAYMENTS_ERROR'
+    };
+  }
+  return {
+    ...json,
+    payments: (Array.isArray(json.payments) ? json.payments : []).map(normalizarCobroMpFrontend)
+  };
+}
+
+export async function updateMpPaymentState({
+  cuit = '',
+  pin = '',
+  paymentId = '',
+  state = 'PENDIENTE',
+  cae = '',
+  cbteNro = '',
+  requestId = '',
+  motivo = '',
+  isDemo = false
+} = {}) {
+  if (estaEnModoDemo() || isDemo === true) {
+    const demo = leerEstadoMpDemo();
+    const list = Array.isArray(demo.payments) ? demo.payments : crearCobrosDemoMercadoPago();
+    const targetId = String(paymentId || '').trim();
+    const existing = list.find((p) => String(p.id) === targetId);
+    if (existing?.estado === 'FACTURADO' && state !== 'FACTURADO') {
+      return {
+        ok: false,
+        demo: true,
+        alreadyInvoiced: true,
+        error: 'Este cobro de Mercado Pago ya fue facturado anteriormente.'
+      };
+    }
+    const updated = list.map((p) =>
+      String(p.id) === targetId
+        ? {
+            ...p,
+            estado: state,
+            cae: cae || p.cae || '',
+            cbteNro: cbteNro || p.cbteNro || '',
+            requestId: requestId || p.requestId || '',
+            motivoDescarte: motivo || p.motivoDescarte || ''
+          }
+        : p
+    );
+    guardarEstadoMpDemo({ ...demo, payments: updated });
+    return {
+      ok: true,
+      demo: true,
+      mensaje: DEMO_SIMULATED_ACTION_MESSAGE,
+      paymentState: { paymentId: targetId, state, cae, cbteNro, requestId }
+    };
+  }
+
+  const res = await fetch(`${obtenerMpApiBaseUrl()}/payments/state`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      cuit: cleanCUIT(cuit),
+      pin: String(pin || '').trim(),
+      paymentId: String(paymentId || '').trim(),
+      state,
+      cae: cae || undefined,
+      cbteNro: cbteNro || undefined,
+      requestId: requestId || undefined,
+      motivo: motivo || undefined
+    })
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || !json.ok) {
+    return {
+      ok: false,
+      alreadyInvoiced: Boolean(json?.alreadyInvoiced || res.status === 409),
+      error: json?.error || `No se pudo actualizar el estado del cobro (HTTP ${res.status}).`,
+      errorCode: json?.errorCode || 'MP_PAYMENT_STATE_ERROR'
+    };
+  }
+  return json;
 }

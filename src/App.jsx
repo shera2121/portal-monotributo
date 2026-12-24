@@ -189,6 +189,8 @@ function ClientPortalApp() {
       const sigParam = (params.get('sig') || '').trim();
       const seccionParam = (params.get('seccion') || '').trim().toLowerCase();
       const sharedParam = (params.get('shared') || '').trim().toLowerCase();
+      const mpParam = (params.get('mp') || '').trim().toLowerCase();
+      const mpReasonParam = (params.get('mp_reason') || '').trim();
       const kParam = params.get('k') || '';
       let scriptDecodificado = '';
       if (kParam) {
@@ -208,6 +210,8 @@ function ClientPortalApp() {
         sigParam,
         seccionParam,
         sharedParam,
+        mpParam,
+        mpReasonParam,
         scriptDecodificado
       };
     } catch {
@@ -218,6 +222,8 @@ function ClientPortalApp() {
         sigParam: '',
         seccionParam: '',
         sharedParam: '',
+        mpParam: '',
+        mpReasonParam: '',
         scriptDecodificado: ''
       };
     }
@@ -468,6 +474,36 @@ function ClientPortalApp() {
       setMotivoSinBiometria(motivo || '');
     });
   }, []);
+
+  const mpCallbackConsumidoRef = useRef(false);
+  useEffect(() => {
+    if (mpCallbackConsumidoRef.current) return;
+    if (!parametrosUrl.mpParam) return;
+    mpCallbackConsumidoRef.current = true;
+    setTabActiva('ventas');
+    setVentasSubTabExterna('caja');
+    setVentasSubTabNonce((n) => n + 1);
+    if (parametrosUrl.mpParam === 'connected') {
+      mostrarToast('Mercado Pago conectado. Ya podés traer tus cobros para revisar.', 'exito');
+    } else if (parametrosUrl.mpParam === 'error') {
+      mostrarToast(
+        parametrosUrl.mpReasonParam
+          ? `No se pudo conectar Mercado Pago (${parametrosUrl.mpReasonParam}).`
+          : 'No se pudo completar la conexión con Mercado Pago.',
+        'error'
+      );
+    }
+    try {
+      const cleanUrl = new URL(window.location.href);
+      cleanUrl.searchParams.delete('mp');
+      cleanUrl.searchParams.delete('mp_reason');
+      cleanUrl.searchParams.delete('mp_sandbox');
+      window.history.replaceState({}, '', `${cleanUrl.pathname}${cleanUrl.search}${cleanUrl.hash}`);
+    } catch {
+      // ignorar si history no está disponible
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [parametrosUrl.mpParam, parametrosUrl.mpReasonParam]);
 
   const registrarConsentimientoPrivacidad = (aceptado) => {
     setPrivacidadAceptada(aceptado);

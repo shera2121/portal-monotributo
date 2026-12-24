@@ -68,6 +68,7 @@ import {
   PRECIO_UNITARIO_MAXIMO_BIENES,
   validarPrecioUnitarioComercio
 } from '../utils/unidadesExplotacion.js';
+import MercadoPagoCajaCard from './MercadoPagoCajaCard.jsx';
 
 const ICONOS_MEDIO = {
   Efectivo: Banknote,
@@ -87,6 +88,10 @@ export default function CajaRapidaPanel({
   movimientos = [],
   subTabInicial = 'caja',
   esModoAutomatico = false,
+  sesionPin = '',
+  mpRefreshNonce = 0,
+  onFacturarCobroMp = null,
+  onPasarCobroMpACaja = null,
   onAgregarMovimiento,
   onAgregarAjusteEfectivo,
   onEditarMovimiento,
@@ -743,6 +748,25 @@ export default function CajaRapidaPanel({
           </button>
         </div>
       </section>
+
+      {/* MERCADO PAGO OAUTH — BANDEJA DE COBROS POR REVISAR (SOLO LECTURA) */}
+      <ErrorBoundary
+        compacto
+        nombreModulo="Mercado Pago"
+        resetKey={`mp-${cliente?.CUIT || 'cli'}-${mpRefreshNonce}`}
+      >
+        <MercadoPagoCajaCard
+          cliente={cliente}
+          sesionPin={sesionPin}
+          unidadActiva={unidadActiva}
+          movimientos={movimientos}
+          refreshNonce={mpRefreshNonce}
+          isDemo={isDemo}
+          onFacturarCobroMp={onFacturarCobroMp}
+          onPasarCobroMpACaja={onPasarCobroMpACaja}
+          onToast={onToast}
+        />
+      </ErrorBoundary>
 
       {/* SUB-PESTAÑAS CAJA DEL DÍA | PENDIENTES (FIADOS) */}
       <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 rounded-2xl">

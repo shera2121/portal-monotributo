@@ -281,6 +281,7 @@ export default function FacturarTab({
   const [receptorTipo, setReceptorTipo] = useState('Consumidor Final');
   const [receptorDocumento, setReceptorDocumento] = useState('');
   const [movimientosVinculadosIds, setMovimientosVinculadosIds] = useState([]);
+  const [mpPaymentIdsOrigen, setMpPaymentIdsOrigen] = useState([]);
   const [prefillMedioCobro, setPrefillMedioCobro] = useState('');
   const [receptorNombre, setReceptorNombre] = useState('');
   const [receptorDomicilio, setReceptorDomicilio] = useState('');
@@ -616,6 +617,12 @@ export default function FacturarTab({
         ? prefillVenta.movimientosIds
         : [];
     setMovimientosVinculadosIds(idsOrigen);
+    const mpIdsPrefill = Array.isArray(prefillVenta.mpPaymentIds) && prefillVenta.mpPaymentIds.length > 0
+      ? prefillVenta.mpPaymentIds.map((x) => String(x || '').trim()).filter(Boolean)
+      : prefillVenta.mpPaymentId
+        ? [String(prefillVenta.mpPaymentId).trim()]
+        : [];
+    setMpPaymentIdsOrigen(mpIdsPrefill);
     setPrefillMedioCobro(String(prefillVenta.medioCobro || ''));
     setErrorForm('');
     setEstadoErrorEnvio(null);
@@ -1086,6 +1093,7 @@ export default function FacturarTab({
     setPresupuestoOrigen(null);
     setMostrarDniOpcionalCF(false);
     setMovimientosVinculadosIds([]);
+    setMpPaymentIdsOrigen([]);
     setPrefillMedioCobro('');
     setPideFacturaConCuit(false);
     setAvisoPresupuestoConvertido('');
@@ -1324,9 +1332,14 @@ export default function FacturarTab({
           String(res?.modo || res?.arcaModo || '').toUpperCase() === 'COLA_ESTUDIO' ||
           /pendiente/i.test(String(res?.estado || '')));
 
-      if (onFacturaEmitida && (movimientosVinculadosIds.length > 0 || presupuestoOrigen?.id)) {
+      if (
+        onFacturaEmitida &&
+        (movimientosVinculadosIds.length > 0 || presupuestoOrigen?.id || mpPaymentIdsOrigen.length > 0)
+      ) {
         onFacturaEmitida({
           movimientosIds: movimientosVinculadosIds,
+          mpPaymentId: mpPaymentIdsOrigen[0] || '',
+          mpPaymentIds: mpPaymentIdsOrigen,
           presupuestoOrigenId: presupuestoOrigen?.id || '',
           esPendienteEstudio: esEnvioColaEstudio,
           fila: res?.fila || null,
@@ -1518,9 +1531,14 @@ export default function FacturarTab({
       });
       if (!res) return;
 
-      if (onFacturaEmitida && (movimientosVinculadosIds.length > 0 || presupuestoOrigen?.id)) {
+      if (
+        onFacturaEmitida &&
+        (movimientosVinculadosIds.length > 0 || presupuestoOrigen?.id || mpPaymentIdsOrigen.length > 0)
+      ) {
         onFacturaEmitida({
           movimientosIds: movimientosVinculadosIds,
+          mpPaymentId: mpPaymentIdsOrigen[0] || '',
+          mpPaymentIds: mpPaymentIdsOrigen,
           presupuestoOrigenId: presupuestoOrigen?.id || '',
           esPendienteEstudio: true,
           fila: res?.fila || null,

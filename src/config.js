@@ -71,6 +71,16 @@ export const RECEPTOR_ARCA_URL = String(
 ).trim();
 
 /**
+ * 2F. URL BASE DE MERCADO PAGO OAUTH Y BANDEJA DE COBROS (Centro de Control Vercel)
+ * Los tokens OAuth se guardan exclusivamente cifrados en el servidor (Upstash Redis).
+ */
+export const DEFAULT_MP_API_BASE_URL =
+  'https://centro-contro-lgr.vercel.app/api/mp';
+export const MP_API_BASE_URL = String(
+  metaEnv.VITE_MP_API_BASE_URL || DEFAULT_MP_API_BASE_URL
+).replace(/\/+$/, '');
+
+/**
  * 3. MODO DE FACTURACIÓN DIRECTA CON ARCA (SEGURIDAD)
  * MANTENER EN false: Por seguridad contable, todas las solicitudes de
  * Facturas C y Notas de Crédito C ingresan con estado "Solicitada"
