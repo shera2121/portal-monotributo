@@ -86,12 +86,15 @@ export default function CajaRapidaPanel({
   planInfo = null,
   unidadActiva = null,
   movimientos = [],
+  ventas = [],
+  permiteDisenoFactura = false,
   subTabInicial = 'caja',
   esModoAutomatico = false,
   sesionPin = '',
   mpRefreshNonce = 0,
   onFacturarCobroMp = null,
   onPasarCobroMpACaja = null,
+  onAnularFacturaMp = null,
   onAgregarMovimiento,
   onAgregarAjusteEfectivo,
   onEditarMovimiento,
@@ -760,10 +763,13 @@ export default function CajaRapidaPanel({
           sesionPin={sesionPin}
           unidadActiva={unidadActiva}
           movimientos={movimientos}
+          ventas={ventas}
+          permiteDisenoFactura={permiteDisenoFactura}
           refreshNonce={mpRefreshNonce}
           isDemo={isDemo}
           onFacturarCobroMp={onFacturarCobroMp}
           onPasarCobroMpACaja={onPasarCobroMpACaja}
+          onAnularFacturaMp={onAnularFacturaMp}
           onToast={onToast}
         />
       </ErrorBoundary>

@@ -39,6 +39,7 @@ export default function AnularFacturaModal({
   sesionPin = '',
   unidadActiva = null,
   esModoAutomatico = false,
+  isDemo = false,
   permiteDisenoFactura = false,
   onSolicitarFactura,
   onAnulacionCompletada,
@@ -87,27 +88,29 @@ export default function AnularFacturaModal({
     let credentialId = '';
 
     try {
-      setVerificandoBio(true);
-      const bio = await verificarBiometriaParaEmision({
-        cuit: cliente?.CUIT || '',
-        pin: sesionPin || '',
-        nombre: cliente?.Cliente || ''
-      });
-      setVerificandoBio(false);
-      if (!bio || bio.ok !== true || bio.verified !== true || !bio.credentialId) {
-        setErrorEstado({
-          tipo: 'ERROR_CONFIRMADO_SIN_EMISION',
-          titulo: 'Verificación cancelada',
-          mensajeUsuario:
-            bio?.error ||
-            'No se pudo verificar tu huella dactilar. La anulación fue bloqueada por seguridad.',
-          permitirReintentoDirecto: true,
-          permitirDerivarEstudio: false
+      if (!isDemo) {
+        setVerificandoBio(true);
+        const bio = await verificarBiometriaParaEmision({
+          cuit: cliente?.CUIT || '',
+          pin: sesionPin || '',
+          nombre: cliente?.Cliente || ''
         });
-        return;
+        setVerificandoBio(false);
+        if (!bio || bio.ok !== true || bio.verified !== true || !bio.credentialId) {
+          setErrorEstado({
+            tipo: 'ERROR_CONFIRMADO_SIN_EMISION',
+            titulo: 'Verificación cancelada',
+            mensajeUsuario:
+              bio?.error ||
+              'No se pudo verificar tu huella dactilar. La anulación fue bloqueada por seguridad.',
+            permitirReintentoDirecto: true,
+            permitirDerivarEstudio: false
+          });
+          return;
+        }
+        verificadoBio = true;
+        credentialId = String(bio.credentialId);
       }
-      verificadoBio = true;
-      credentialId = String(bio.credentialId);
 
       setEnviando(true);
       const payload = construirPayloadNotaCredito(factura, {
@@ -121,7 +124,7 @@ export default function AnularFacturaModal({
         biometricCredentialId: credentialId
       });
 
-      const res = await onSolicitarFactura?.(payload);
+      const res = await onSolicitarFactura?.(isDemo ? { ...payload, isDemo: true } : payload);
       const caeEmitido = String(res?.cae || res?.item?.cae || '').trim();
       const ncNumero = String(
         res?.ncFormateada ||
@@ -510,7 +513,7 @@ export default function AnularFacturaModal({
                   {errorEstado?.tipo === 'INCERTIDUMBRE_RED' ? 'Cerrar' : 'Cancelar'}
                 </button>
                 {errorEstado?.tipo !== 'INCERTIDUMBRE_RED' && (
-                  esModoAutomatico ? (
+                  esModoAutomatico || isDemo ? (
                     <button
                       type="button"
                       disabled={enviando || verificandoBio || derivandoEstudio}
@@ -519,17 +522,21 @@ export default function AnularFacturaModal({
                     >
                       {enviando || verificandoBio ? (
                         <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-                      ) : (
+                      ) : !isDemo ? (
                         <Fingerprint className="w-4 h-4 shrink-0" />
-                      )}
+                      ) : null}
                       <span>
                         {verificandoBio
                           ? 'Validando huella...'
                           : enviando
-                            ? 'Anulando en ARCA...'
+                            ? isDemo
+                              ? 'Simulando NC C...'
+                              : 'Anulando en ARCA...'
                             : errorEstado?.permitirReintentoDirecto
                               ? 'Reintentar'
-                              : 'Confirmar y anular'}
+                              : isDemo
+                                ? 'Confirmar y anular (Demo)'
+                                : 'Confirmar y anular'}
                       </span>
                     </button>
                   ) : (

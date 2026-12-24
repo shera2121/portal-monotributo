@@ -161,6 +161,7 @@ export default function VentasTab({
     const cuitCli = cliente?.CUIT || '';
     const nroFac = String(info.numeroFactura || '').trim();
     if (!nroFac) return;
+    const mpPayIdVinculado = String(facturaAAnular?._mpPaymentId || '').trim();
     if (info.tipo === 'EMITIDA') {
       const nuevoMapa = registrarAnulacionEmitidaLocal(cuitCli, info);
       setAnulacionesMapa(nuevoMapa);
@@ -196,6 +197,37 @@ export default function VentasTab({
         }
       });
     }
+
+    if (mpPayIdVinculado && cuitCli) {
+      const ncNroFmt = String(info.ncNumero || '').trim();
+      const pvNc = Number((ncNroFmt.match(/^(\d{1,5})-/) || [])[1]) || Number(facturaAAnular?.puntoVenta) || 1;
+      updateMpPaymentState({
+        cuit: cuitCli,
+        pin: sesionPin,
+        paymentId: mpPayIdVinculado,
+        action: 'REGISTER_CREDIT_NOTE',
+        creditNote: {
+          cbteTipo: 13,
+          tipoComprobante: 'Nota de Crédito C',
+          ptoVta: pvNc,
+          cbteNro: ncNroFmt,
+          cae: info.ncCae || '',
+          caeVto: info.ncVtoCae || '',
+          fecha: new Date().toISOString().slice(0, 10),
+          importe: Number(facturaAAnular?.importe) || 0,
+          motivo: info.motivo || '',
+          requestId: info.requestId || '',
+          estado: info.tipo === 'EMITIDA' ? 'EMITIDA' : 'PEDIDA',
+          facturaAsociada: nroFac
+        },
+        isDemo
+      })
+        .catch(() => null)
+        .finally(() => {
+          setMpRefreshNonce((n) => n + 1);
+        });
+    }
+
     onRefrescar?.();
   };
 
@@ -476,12 +508,17 @@ export default function VentasTab({
             planInfo={planInfo}
             unidadActiva={unidadActiva}
             movimientos={movimientosCuaderno}
+            ventas={ventas}
+            permiteDisenoFactura={permiteDisenoFactura}
             subTabInicial={cajaSubTab}
             esModoAutomatico={modalidadFacturacion.esAutomatico}
             sesionPin={sesionPin}
             mpRefreshNonce={mpRefreshNonce}
             onFacturarCobroMp={handleFacturarCobroMp}
             onPasarCobroMpACaja={handlePasarCobroMpACaja}
+            onAnularFacturaMp={(factura, cobro) =>
+              setFacturaAAnular({ ...factura, _mpPaymentId: cobro?.id || factura?._mpPaymentId || '' })
+            }
             onAgregarMovimiento={onAgregarMovimientoCuaderno}
             onAgregarAjusteEfectivo={onAgregarAjusteEfectivoCuaderno}
             onEditarMovimiento={onEditarMovimientoCuaderno}
@@ -568,6 +605,33 @@ export default function VentasTab({
                   ? [info.mpPaymentId]
                   : [];
               if (mpIds.length > 0 && cliente?.CUIT) {
+                const invoiceMeta = {
+                  cbteTipo: Number(info?.cbteTipo) || 11,
+                  tipoComprobante: info?.tipoComprobante || 'Factura C',
+                  ptoVta: Number(info?.puntoVenta) || undefined,
+                  cbteNro: info?.numeroComprobante || '',
+                  cae: info?.cae || '',
+                  caeVto: info?.vtoCaeIso || info?.vtoCae || '',
+                  fecha: info?.fecha || new Date().toISOString().slice(0, 10),
+                  importe: Number(info?.importe) || 0,
+                  receptorNombre: info?.receptorNombre || 'Consumidor Final',
+                  receptorDocumento: info?.receptorDocumento || '',
+                  receptorDomicilio: info?.receptorDomicilio || '',
+                  docTipo: info?.docTipo,
+                  docNro: info?.docNro,
+                  condicionIvaReceptorId: info?.condicionIvaReceptorId,
+                  condicionIvaDescripcion: info?.condicionIvaDescripcion || '',
+                  concepto: info?.concepto || 'Servicios',
+                  conceptoCodigo: info?.conceptoCodigo,
+                  condicionVenta: info?.condicionVenta || 'Transferencia / Mercado Pago',
+                  descripcion: info?.descripcion || '',
+                  unidadId: info?.unidadId || '',
+                  unidadExplotacion: info?.unidadExplotacion || '',
+                  tipoUnidad: info?.tipoUnidad || '',
+                  ventaId: info?.ventaId || '',
+                  requestId: info?.solicitudRef || '',
+                  esPendienteEstudio: esPedidoEstudio
+                };
                 Promise.all(
                   mpIds.map((pid) =>
                     updateMpPaymentState({
@@ -578,6 +642,7 @@ export default function VentasTab({
                       cae: info?.cae || '',
                       cbteNro: info?.numeroComprobante || '',
                       requestId: info?.solicitudRef || '',
+                      invoice: invoiceMeta,
                       isDemo
                     }).catch(() => null)
                   )
@@ -721,6 +786,7 @@ export default function VentasTab({
             sesionPin={sesionPin}
             unidadActiva={unidadActiva}
             esModoAutomatico={modalidadFacturacion.esAutomatico}
+            isDemo={isDemo}
             permiteDisenoFactura={permiteDisenoFactura}
             onSolicitarFactura={onSolicitarFactura}
             onAnulacionCompletada={handleAnulacionCompletada}

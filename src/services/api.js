@@ -3782,22 +3782,121 @@ export async function updateMpPaymentState({
   pin = '',
   paymentId = '',
   state = 'PENDIENTE',
+  action = 'SET_STATE',
   cae = '',
   cbteNro = '',
   requestId = '',
   motivo = '',
+  invoice = null,
+  creditNote = null,
   isDemo = false
 } = {}) {
+  const actionUp = String(action || 'SET_STATE').trim().toUpperCase();
+
   if (estaEnModoDemo() || isDemo === true) {
     const demo = leerEstadoMpDemo();
     const list = Array.isArray(demo.payments) ? demo.payments : crearCobrosDemoMercadoPago();
     const targetId = String(paymentId || '').trim();
     const existing = list.find((p) => String(p.id) === targetId);
+
+    if (actionUp === 'REGISTER_CREDIT_NOTE') {
+      if (!existing || existing.estado !== 'FACTURADO') {
+        return {
+          ok: false,
+          demo: true,
+          errorCode: 'NOT_INVOICED',
+          error: 'El cobro no tiene una Factura C activa.'
+        };
+      }
+      if (existing.creditNote?.estado === 'EMITIDA') {
+        const sameNc =
+          (creditNote?.cae && existing.creditNote.cae === creditNote.cae) ||
+          (creditNote?.cbteNro && existing.creditNote.cbteNro === creditNote.cbteNro);
+        if (sameNc) {
+          return { ok: true, demo: true, idempotent: true, paymentState: existing };
+        }
+        return {
+          ok: false,
+          demo: true,
+          alreadyAnnulled: true,
+          errorCode: 'ALREADY_ANNULLED',
+          error: 'Esta factura ya fue anulada con una Nota de Crédito C.'
+        };
+      }
+      const ncObj = {
+        cbteTipo: 13,
+        tipoComprobante: 'Nota de Crédito C',
+        ...(creditNote || {}),
+        estado: creditNote?.estado === 'PEDIDA' ? 'PEDIDA' : 'EMITIDA',
+        facturaAsociada:
+          creditNote?.facturaAsociada || existing.invoice?.cbteNro || existing.cbteNro || '',
+        emitidaEn: new Date().toISOString()
+      };
+      const updated = list.map((p) =>
+        String(p.id) === targetId ? { ...p, creditNote: ncObj } : p
+      );
+      guardarEstadoMpDemo({ ...demo, payments: updated });
+      return {
+        ok: true,
+        demo: true,
+        mensaje: DEMO_SIMULATED_ACTION_MESSAGE,
+        paymentState: { paymentId: targetId, state: 'FACTURADO', creditNote: ncObj }
+      };
+    }
+
+    if (actionUp === 'REOPEN_TO_PENDING') {
+      if (
+        !existing ||
+        existing.estado !== 'FACTURADO' ||
+        existing.creditNote?.estado !== 'EMITIDA'
+      ) {
+        return {
+          ok: false,
+          demo: true,
+          errorCode: 'REOPEN_REQUIRES_CREDIT_NOTE',
+          error:
+            'Solo se puede devolver a pendientes un cobro cuya Factura C ya fue anulada con Nota de Crédito C.'
+        };
+      }
+      const historyEntry = {
+        invoice: existing.invoice || {
+          cbteTipo: 11,
+          cbteNro: existing.cbteNro || '',
+          cae: existing.cae || ''
+        },
+        creditNote: existing.creditNote,
+        reopenedAt: new Date().toISOString()
+      };
+      const previousInvoices = [...(existing.previousInvoices || []), historyEntry];
+      const updated = list.map((p) =>
+        String(p.id) === targetId
+          ? {
+              ...p,
+              estado: 'PENDIENTE',
+              cae: '',
+              cbteNro: '',
+              requestId: '',
+              invoice: null,
+              creditNote: null,
+              previousInvoices
+            }
+          : p
+      );
+      guardarEstadoMpDemo({ ...demo, payments: updated });
+      return {
+        ok: true,
+        demo: true,
+        mensaje: DEMO_SIMULATED_ACTION_MESSAGE,
+        paymentState: { paymentId: targetId, state: 'PENDIENTE', previousInvoices }
+      };
+    }
+
     if (existing?.estado === 'FACTURADO' && state !== 'FACTURADO') {
       return {
         ok: false,
         demo: true,
         alreadyInvoiced: true,
+        errorCode: 'ALREADY_INVOICED',
         error: 'Este cobro de Mercado Pago ya fue facturado anteriormente.'
       };
     }
@@ -3806,10 +3905,14 @@ export async function updateMpPaymentState({
         ? {
             ...p,
             estado: state,
-            cae: cae || p.cae || '',
-            cbteNro: cbteNro || p.cbteNro || '',
-            requestId: requestId || p.requestId || '',
-            motivoDescarte: motivo || p.motivoDescarte || ''
+            cae: state === 'FACTURADO' ? cae || invoice?.cae || p.cae || '' : '',
+            cbteNro: state === 'FACTURADO' ? cbteNro || invoice?.cbteNro || p.cbteNro || '' : '',
+            requestId:
+              state === 'FACTURADO' ? requestId || invoice?.requestId || p.requestId || '' : '',
+            motivoDescarte: motivo || p.motivoDescarte || '',
+            invoice: state === 'FACTURADO' ? invoice || p.invoice || null : null,
+            creditNote: state === 'FACTURADO' ? null : p.creditNote || null,
+            previousInvoices: Array.isArray(p.previousInvoices) ? p.previousInvoices : []
           }
         : p
     );
@@ -3818,7 +3921,7 @@ export async function updateMpPaymentState({
       ok: true,
       demo: true,
       mensaje: DEMO_SIMULATED_ACTION_MESSAGE,
-      paymentState: { paymentId: targetId, state, cae, cbteNro, requestId }
+      paymentState: { paymentId: targetId, state, cae, cbteNro, requestId, invoice }
     };
   }
 
@@ -3829,18 +3932,22 @@ export async function updateMpPaymentState({
       cuit: cleanCUIT(cuit),
       pin: String(pin || '').trim(),
       paymentId: String(paymentId || '').trim(),
-      state,
+      action: actionUp,
+      ...(actionUp === 'SET_STATE' ? { state } : {}),
       cae: cae || undefined,
       cbteNro: cbteNro || undefined,
       requestId: requestId || undefined,
-      motivo: motivo || undefined
+      motivo: motivo || undefined,
+      invoice: invoice || undefined,
+      creditNote: creditNote || undefined
     })
   });
   const json = await res.json().catch(() => ({}));
   if (!res.ok || !json.ok) {
     return {
       ok: false,
-      alreadyInvoiced: Boolean(json?.alreadyInvoiced || res.status === 409),
+      alreadyInvoiced: Boolean(json?.alreadyInvoiced || json?.errorCode === 'ALREADY_INVOICED'),
+      alreadyAnnulled: Boolean(json?.alreadyAnnulled || json?.errorCode === 'ALREADY_ANNULLED'),
       error: json?.error || `No se pudo actualizar el estado del cobro (HTTP ${res.status}).`,
       errorCode: json?.errorCode || 'MP_PAYMENT_STATE_ERROR'
     };

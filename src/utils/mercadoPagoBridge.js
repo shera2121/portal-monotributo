@@ -5,7 +5,8 @@
  * - Deduplica por mpPaymentId al pasar a Caja Rápida sin tocar cuadernoVentas.js.
  */
 
-import { cleanCUIT, parseMontoSeguro } from './fiscalCalculations.js';
+import { cleanCUIT, getHoyISO, parseMontoSeguro } from './fiscalCalculations.js';
+import { leerMetaFacturaLocal } from './marcaDiseno.js';
 import { guardarJsonSeguro, leerJsonSeguro } from './storage.js';
 
 function leerJsonSessionSeguro(clave, fallback = null) {
@@ -39,6 +40,9 @@ export function crearCobrosDemoMercadoPago(fechaRef = new Date()) {
   const ahora = fechaRef instanceof Date ? fechaRef : new Date();
   const hace25Min = new Date(ahora.getTime() - 25 * 60 * 1000).toISOString();
   const hace2Horas = new Date(ahora.getTime() - 120 * 60 * 1000).toISOString();
+  const hace4Horas = new Date(ahora.getTime() - 240 * 60 * 1000).toISOString();
+  const hoyIso = ahora.toISOString().slice(0, 10);
+  const vtoCaeIso = new Date(ahora.getTime() + 10 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
 
   return [
     {
@@ -78,6 +82,55 @@ export function crearCobrosDemoMercadoPago(fechaRef = new Date()) {
       etiquetaOrigen: MP_ML_WARNING_LABEL,
       excluirPorDefectoFacturacion: true,
       estado: 'PENDIENTE'
+    },
+    {
+      id: 'demo-mp-1003',
+      dateCreated: hace4Horas,
+      dateApproved: hace4Horas,
+      status: 'approved',
+      montoFacturable: 29500,
+      montoNetoAcreditado: 29264,
+      comisionesMp: 236,
+      moneda: 'ARS',
+      descripcion: 'Servicio técnico — QR',
+      metodoLegible: 'QR',
+      paymentTypeId: 'account_money',
+      paymentMethodId: 'account_money',
+      pointOfInteractionType: 'INSTORE',
+      origenMercadoLibre: false,
+      etiquetaOrigen: '',
+      excluirPorDefectoFacturacion: false,
+      estado: 'FACTURADO',
+      cae: '76251224001842',
+      cbteNro: '00002-00000018',
+      requestId: 'DEMO-REQ-1003',
+      invoice: {
+        cbteTipo: 11,
+        tipoComprobante: 'Factura C',
+        ptoVta: 2,
+        cbteNro: '00002-00000018',
+        cae: '76251224001842',
+        caeVto: vtoCaeIso,
+        fecha: hoyIso,
+        importe: 29500,
+        receptorNombre: 'Consumidor Final',
+        receptorDocumento: '',
+        docTipo: 99,
+        docNro: 0,
+        condicionIvaReceptorId: 5,
+        condicionIvaDescripcion: 'Consumidor Final',
+        concepto: 'Servicios',
+        conceptoCodigo: 2,
+        condicionVenta: 'Transferencia / Mercado Pago',
+        descripcion: 'Servicio técnico — QR',
+        unidadId: 'U-1',
+        unidadExplotacion: 'Servicios / Taller',
+        tipoUnidad: 'SERVICIOS',
+        requestId: 'DEMO-REQ-1003',
+        esPendienteEstudio: false
+      },
+      creditNote: null,
+      previousInvoices: []
     }
   ];
 }
@@ -146,7 +199,157 @@ export function normalizarCobroMpFrontend(raw = {}) {
     cae: raw?.cae ? String(raw.cae) : '',
     cbteNro: raw?.cbteNro ? String(raw.cbteNro) : '',
     requestId: raw?.requestId ? String(raw.requestId) : '',
-    motivoDescarte: raw?.motivoDescarte ? String(raw.motivoDescarte) : ''
+    motivoDescarte: raw?.motivoDescarte ? String(raw.motivoDescarte) : '',
+    invoice: raw?.invoice && typeof raw.invoice === 'object' ? raw.invoice : null,
+    creditNote: raw?.creditNote && typeof raw.creditNote === 'object' ? raw.creditNote : null,
+    previousInvoices: Array.isArray(raw?.previousInvoices) ? raw.previousInvoices : []
+  };
+}
+
+function parsearPtoVtaDesdeNumero(nro = '') {
+  const m = String(nro || '').trim().match(/^(\d{1,5})-(\d{1,8})$/);
+  return m ? Number(m[1]) || 0 : 0;
+}
+
+/**
+ * Resuelve los metadatos completos de la Factura C (y eventual Nota de Crédito C)
+ * vinculada a un cobro de Mercado Pago:
+ * 1) Prioriza cobro.invoice (persistido en Redis / Demo).
+ * 2) Hace fallback al historial de ventas del cliente (por CAE o PV+número) y meta local.
+ * 3) Calcula disponibilidad segura de cada acción del menú contextual.
+ */
+export function resolverFacturaDeCobroMp(cobroRaw = null, ventas = [], cuit = '') {
+  const cobro = normalizarCobroMpFrontend(cobroRaw || {});
+  const inv = cobro.invoice || null;
+  const caeRef = String(inv?.cae || cobro.cae || '').trim();
+  const nroRef = String(inv?.cbteNro || cobro.cbteNro || '').trim();
+  const pvRef = Number(inv?.ptoVta) || parsearPtoVtaDesdeNumero(nroRef);
+
+  const listaVentas = Array.isArray(ventas) ? ventas : [];
+  const matchVenta =
+    listaVentas.find((v) => {
+      if (!v || typeof v !== 'object') return false;
+      if (caeRef && String(v.cae || '').trim() === caeRef) return true;
+      const vNro = String(v.numeroComprobante || '').trim();
+      if (nroRef && nroRef !== 'Solicitada' && vNro === nroRef) return true;
+      if (pvRef > 0 && nroRef && Number(v.puntoVenta) === pvRef && vNro.endsWith(nroRef.split('-').pop())) {
+        return true;
+      }
+      return false;
+    }) || null;
+
+  const metaLocal =
+    cuit && (caeRef || nroRef)
+      ? leerMetaFacturaLocal(cuit, {
+          cae: caeRef,
+          numeroComprobante: nroRef,
+          id: matchVenta?.id
+        })
+      : null;
+
+  const esSolicitadaSinEmitir =
+    !caeRef &&
+    !matchVenta?.cae &&
+    (inv?.esPendienteEstudio === true ||
+      /^solicitada|pendiente/i.test(nroRef) ||
+      (!nroRef && !matchVenta));
+
+  const nroFinal = String(inv?.cbteNro || matchVenta?.numeroComprobante || cobro.cbteNro || '').trim();
+  const caeFinal = String(inv?.cae || matchVenta?.cae || metaLocal?.cae || cobro.cae || '').trim();
+  const pvFinal =
+    Number(inv?.ptoVta || matchVenta?.puntoVenta) || parsearPtoVtaDesdeNumero(nroFinal) || 1;
+  const fechaFinal = String(
+    inv?.fecha || matchVenta?.fecha || cobro.dateApproved?.slice(0, 10) || getHoyISO()
+  ).trim();
+  const importeFinal =
+    Number(inv?.importe) || Number(matchVenta?.importe) || Number(cobro.montoFacturable) || 0;
+
+  const factura =
+    inv || matchVenta || caeFinal || (nroFinal && nroFinal !== 'Solicitada')
+      ? {
+          id: inv?.ventaId || matchVenta?.id || `MP-FAC-${cobro.id}`,
+          tipoComprobante: inv?.tipoComprobante || matchVenta?.tipoComprobante || 'Factura C',
+          cbteTipo: Number(inv?.cbteTipo || matchVenta?.cbteTipo || metaLocal?.cbteTipo || 11),
+          puntoVenta: pvFinal,
+          ptoVta: pvFinal,
+          numeroComprobante: nroFinal || 'Solicitada',
+          cbteNro: nroFinal || 'Solicitada',
+          cae: caeFinal,
+          vtoCae: String(inv?.caeVto || matchVenta?.vtoCae || metaLocal?.vtoCae || '').trim(),
+          caeVto: String(inv?.caeVto || matchVenta?.vtoCae || metaLocal?.vtoCae || '').trim(),
+          fecha: fechaFinal,
+          importe: importeFinal,
+          receptorNombre: String(
+            inv?.receptorNombre || matchVenta?.receptorNombre || metaLocal?.receptorNombre || 'Consumidor Final'
+          ).trim(),
+          receptorDocumento: String(
+            inv?.receptorDocumento || matchVenta?.receptorDocumento || metaLocal?.receptorDocumento || ''
+          ).trim(),
+          receptorDomicilio: String(
+            inv?.receptorDomicilio || matchVenta?.receptorDomicilio || metaLocal?.receptorDomicilio || ''
+          ).trim(),
+          docTipo: Number(inv?.docTipo ?? matchVenta?.docTipo ?? metaLocal?.docTipo ?? 99),
+          docNro: Number(inv?.docNro ?? matchVenta?.docNro ?? metaLocal?.docNro ?? 0),
+          condicionIvaReceptorId:
+            inv?.condicionIvaReceptorId ??
+            matchVenta?.condicionIvaReceptorId ??
+            metaLocal?.condicionIvaReceptorId ??
+            5,
+          condicionIvaDescripcion: String(
+            inv?.condicionIvaDescripcion ||
+              matchVenta?.condicionIva ||
+              metaLocal?.condicionIvaDescripcion ||
+              'Consumidor Final'
+          ).trim(),
+          concepto: String(inv?.concepto || matchVenta?.concepto || metaLocal?.concepto || 'Servicios').trim(),
+          conceptoCodigo: Number(inv?.conceptoCodigo || matchVenta?.conceptoCodigo || metaLocal?.conceptoCodigo || 2),
+          condicionVenta: String(
+            inv?.condicionVenta || matchVenta?.condicionVenta || metaLocal?.condicionVenta || 'Transferencia / Mercado Pago'
+          ).trim(),
+          descripcion: String(inv?.descripcion || matchVenta?.descripcion || cobro.descripcion || '').trim(),
+          unidadId: String(inv?.unidadId || '').trim(),
+          unidadExplotacion: String(inv?.unidadExplotacion || matchVenta?.unidadExplotacion || '').trim(),
+          tipoUnidad: String(inv?.tipoUnidad || matchVenta?.tipoUnidad || '').trim(),
+          _mpPaymentId: cobro.id
+        }
+      : null;
+
+  const notaCredito = cobro.creditNote || null;
+  const yaAnulada = notaCredito?.estado === 'EMITIDA';
+  const anulacionPedida = notaCredito?.estado === 'PEDIDA';
+  const tieneDatosMinimosFactura = Boolean(
+    factura && !esSolicitadaSinEmitir && nroFinal && nroFinal !== 'Solicitada' && pvFinal > 0
+  );
+  const tieneCaeEmitido = Boolean(factura && caeFinal);
+
+  let motivoNoAnular = '';
+  if (yaAnulada) {
+    motivoNoAnular = `Ya anulada (NC C ${notaCredito.cbteNro || 'Emitida'})`;
+  } else if (anulacionPedida) {
+    motivoNoAnular = 'Anulación ya solicitada al estudio';
+  } else if (esSolicitadaSinEmitir) {
+    motivoNoAnular = 'Factura pendiente de emisión en ARCA';
+  } else if (!tieneDatosMinimosFactura) {
+    motivoNoAnular = 'Faltan PV o número en el historial';
+  }
+
+  const prevList = Array.isArray(cobro.previousInvoices) ? cobro.previousInvoices : [];
+  const ultimaAnulacionPrevia = prevList.length > 0 ? prevList[prevList.length - 1] : null;
+
+  return {
+    factura,
+    notaCredito,
+    esSolicitadaSinEmitir,
+    yaAnulada,
+    anulacionPedida,
+    puedeVer: Boolean(factura),
+    puedeDescargarPdf: Boolean(tieneDatosMinimosFactura && (tieneCaeEmitido || matchVenta)),
+    puedeCompartir: Boolean(factura),
+    puedeAnular: Boolean(tieneDatosMinimosFactura && !yaAnulada && !anulacionPedida),
+    motivoNoAnular,
+    puedeDevolverAPendientes: Boolean(cobro.estado === 'FACTURADO' && yaAnulada),
+    previousInvoices: prevList,
+    ultimaAnulacionPrevia
   };
 }
 

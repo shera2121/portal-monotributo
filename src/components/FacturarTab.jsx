@@ -1345,8 +1345,29 @@ export default function FacturarTab({
           fila: res?.fila || null,
           solicitudRef: requestIdIntento,
           numeroComprobante: nroEmitido || res?.item?.numeroComprobante || 'Solicitada',
+          puntoVenta: ptoVtaEmitido,
+          cbteTipo: preVal.cbteTipo,
+          tipoComprobante: preVal.tipoComprobante,
+          fecha,
+          importe: importeNum,
+          receptorNombre: receptorNombreFinal,
+          receptorDocumento: docLimpioEnvio,
+          receptorDomicilio: receptorDomicilioFinal,
+          docTipo: preVal.docTipo,
+          docNro: preVal.docNro,
+          condicionIvaReceptorId: preVal.condicionIvaReceptorId,
+          condicionIvaDescripcion: preVal.condicionIvaDescripcion,
+          concepto: conceptoFinal,
+          conceptoCodigo: conceptoCodigoFinal,
+          condicionVenta: condicionVentaFinal,
+          descripcion: descripcion.trim(),
+          unidadId: unidadActiva?.id || '',
+          unidadExplotacion: unidadActiva?.nombreComercial || '',
+          tipoUnidad: unidadActiva?.tipo || (conceptoCodigoFinal === 1 ? 'COMERCIO' : 'SERVICIOS'),
+          ventaId: res?.item?.id || '',
           cae: caeEmitido,
-          vtoCae: vtoCaeEmitido ? formatFechaAR(vtoCaeEmitido) : ''
+          vtoCae: vtoCaeEmitido ? formatFechaAR(vtoCaeEmitido) : '',
+          vtoCaeIso: vtoCaeEmitido || ''
         });
       }
 
@@ -1544,8 +1565,29 @@ export default function FacturarTab({
           fila: res?.fila || null,
           solicitudRef: requestIdDeriv,
           numeroComprobante: 'Solicitada',
+          puntoVenta: base.puntoVenta || puntoVentaActivo,
+          cbteTipo: base.cbteTipo || 11,
+          tipoComprobante: base.tipoComprobante || 'Factura C',
+          fecha: base.fecha || fecha,
+          importe: Number(base.importe) || importeNum,
+          receptorNombre: base.receptorNombre || '',
+          receptorDocumento: base.receptorDocumento || '',
+          receptorDomicilio: base.receptorDomicilio || '',
+          docTipo: base.docTipo,
+          docNro: base.docNro,
+          condicionIvaReceptorId: base.condicionIvaReceptorId,
+          condicionIvaDescripcion: base.condicionIvaDescripcion || '',
+          concepto: base.concepto || concepto,
+          conceptoCodigo: base.conceptoCodigo,
+          condicionVenta: base.condicionVenta || condicionVenta,
+          descripcion: base.descripcion || '',
+          unidadId: base.unidadId || unidadActiva?.id || '',
+          unidadExplotacion: base.unidadExplotacion || unidadActiva?.nombreComercial || '',
+          tipoUnidad: base.tipoUnidad || unidadActiva?.tipo || '',
+          ventaId: res?.item?.id || '',
           cae: '',
-          vtoCae: ''
+          vtoCae: '',
+          vtoCaeIso: ''
         });
       }
 

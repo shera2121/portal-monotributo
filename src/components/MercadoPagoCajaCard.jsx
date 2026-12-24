@@ -6,6 +6,7 @@ import {
   Link2,
   Receipt,
   RefreshCw,
+  RotateCcw,
   ShieldCheck,
   Unlink,
   XCircle
@@ -17,22 +18,32 @@ import {
   startMpOAuth,
   updateMpPaymentState
 } from '../services/api.js';
+import {
+  compartirComprobantePorWhatsApp,
+  descargarPdfComprobanteDesdeVenta
+} from '../utils/facturaPdfActions.js';
 import { formatARS } from '../utils/fiscalCalculations.js';
 import {
   MP_ML_WARNING_LABEL,
   formatearFechaHoraMp,
+  resolverFacturaDeCobroMp,
   yaExisteCobroMpEnMovimientos
 } from '../utils/mercadoPagoBridge.js';
+import MercadoPagoFacturaMenu from './MercadoPagoFacturaMenu.jsx';
+import MercadoPagoFacturaModal from './MercadoPagoFacturaModal.jsx';
 
 export default function MercadoPagoCajaCard({
   cliente = null,
   sesionPin = '',
   unidadActiva = null,
   movimientos = [],
+  ventas = [],
+  permiteDisenoFactura = false,
   refreshNonce = 0,
   isDemo = false,
   onFacturarCobroMp,
   onPasarCobroMpACaja,
+  onAnularFacturaMp = null,
   onToast
 }) {
   const [statusLoading, setStatusLoading] = useState(true);
@@ -45,6 +56,7 @@ export default function MercadoPagoCajaCard({
   const [filtroEstado, setFiltroEstado] = useState('PENDIENTE');
   const [procesandoId, setProcesandoId] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const [visorModal, setVisorModal] = useState(null); // { comprobante, notaCredito, resuelto }
 
   const cuit = cliente?.CUIT || '';
 
@@ -122,7 +134,7 @@ export default function MercadoPagoCajaCard({
         return;
       }
       if (res.demo || res.simulated) {
-        onToast?.('Modo Demo: Mercado Pago conectado con 2 cobros de ejemplo.', 'exito');
+        onToast?.('Modo Demo: Mercado Pago conectado con cobros de ejemplo.', 'exito');
         await cargarEstado();
         return;
       }
@@ -181,6 +193,130 @@ export default function MercadoPagoCajaCard({
     } finally {
       setProcesandoId('');
     }
+  };
+
+  const handleDevolverAPendientes = async (cobro, resuelto) => {
+    if (!cobro?.id || !resuelto?.puedeDevolverAPendientes || procesandoId) return;
+    setProcesandoId(cobro.id);
+    setErrorMsg('');
+    try {
+      const res = await updateMpPaymentState({
+        cuit,
+        pin: sesionPin,
+        paymentId: cobro.id,
+        action: 'REOPEN_TO_PENDING',
+        isDemo
+      });
+      if (!res.ok) {
+        setErrorMsg(res.error || 'No se pudo devolver el cobro a pendientes.');
+        return;
+      }
+      const nextHistory = Array.isArray(res.paymentState?.previousInvoices)
+        ? res.paymentState.previousInvoices
+        : [
+            ...(resuelto.previousInvoices || []),
+            {
+              invoice: resuelto.factura || {},
+              creditNote: resuelto.notaCredito,
+              reopenedAt: new Date().toISOString()
+            }
+          ];
+      setPayments((prev) =>
+        prev.map((p) =>
+          p.id === cobro.id
+            ? {
+                ...p,
+                estado: 'PENDIENTE',
+                cae: '',
+                cbteNro: '',
+                requestId: '',
+                invoice: null,
+                creditNote: null,
+                previousInvoices: nextHistory
+              }
+            : p
+        )
+      );
+      onToast?.('Cobro devuelto a Pendientes. Ya podés volver a facturarlo.', 'exito');
+    } finally {
+      setProcesandoId('');
+    }
+  };
+
+  const handleDescargarComprobante = async (cobroId, item) => {
+    if (!item) return;
+    setProcesandoId(cobroId);
+    setErrorMsg('');
+    try {
+      const { filename } = await descargarPdfComprobanteDesdeVenta({
+        item,
+        cliente,
+        permiteDisenoFactura
+      });
+      onToast?.(`PDF descargado: ${filename}`);
+    } catch (err) {
+      const msg = err?.message || 'No se pudo generar el PDF del comprobante.';
+      setErrorMsg(msg);
+      onToast?.(msg, 'error');
+    } finally {
+      setProcesandoId('');
+    }
+  };
+
+  const handleCompartirComprobante = async (cobroId, item) => {
+    if (!item) return;
+    setProcesandoId(cobroId);
+    setErrorMsg('');
+    try {
+      const res = await compartirComprobantePorWhatsApp({
+        item,
+        cliente,
+        permiteDisenoFactura
+      });
+      if (res?.shared) {
+        onToast?.(
+          res.method === 'whatsapp-url'
+            ? 'Abriendo WhatsApp con el resumen del comprobante.'
+            : 'Comprobante listo para compartir.'
+        );
+      }
+    } catch (err) {
+      const msg = err?.message || 'No se pudo compartir el comprobante.';
+      setErrorMsg(msg);
+      onToast?.(msg, 'error');
+    } finally {
+      setProcesandoId('');
+    }
+  };
+
+  const construirObjetoNcDesdeResuelto = (resuelto, cobro) => {
+    const nc = resuelto?.notaCredito;
+    if (!nc) return null;
+    const fac = resuelto?.factura;
+    return {
+      id: `MP-NC-${cobro.id}`,
+      tipoComprobante: 'Nota de Crédito C',
+      cbteTipo: 13,
+      puntoVenta: nc.ptoVta || fac?.puntoVenta || 1,
+      ptoVta: nc.ptoVta || fac?.puntoVenta || 1,
+      numeroComprobante: nc.cbteNro || 'Emitida',
+      cbteNro: nc.cbteNro || 'Emitida',
+      facturaAsociada: nc.facturaAsociada || fac?.numeroComprobante || '',
+      cae: nc.cae || '',
+      vtoCae: nc.caeVto || '',
+      caeVto: nc.caeVto || '',
+      fecha: nc.fecha || fac?.fecha || '',
+      importe: Number(nc.importe) || Number(fac?.importe) || Number(cobro.montoFacturable) || 0,
+      receptorNombre: fac?.receptorNombre || 'Consumidor Final',
+      receptorDocumento: fac?.receptorDocumento || '',
+      docTipo: fac?.docTipo ?? 99,
+      docNro: fac?.docNro ?? 0,
+      unidadExplotacion: fac?.unidadExplotacion || '',
+      descripcion: nc.motivo
+        ? `Anula Factura C ${nc.facturaAsociada || fac?.numeroComprobante || ''} - ${nc.motivo}`
+        : `Anula Factura C ${nc.facturaAsociada || fac?.numeroComprobante || ''}`,
+      motivo: nc.motivo || ''
+    };
   };
 
   const contadores = useMemo(() => {
@@ -250,7 +386,9 @@ export default function MercadoPagoCajaCard({
               onClick={() => cargarCobros({ refresh: true })}
               className="py-2 px-3 rounded-xl bg-petroleo hover:bg-petroleo-dark disabled:opacity-60 text-white font-extrabold text-[11px] inline-flex items-center gap-1.5 transition"
             >
-              <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${loadingPayments ? 'animate-spin' : ''}`} />
+              <RefreshCw
+                className={`w-3.5 h-3.5 shrink-0 ${loadingPayments ? 'animate-spin' : ''}`}
+              />
               <span>{loadingPayments ? 'Actualizando...' : 'Traer cobros'}</span>
             </button>
 
@@ -341,6 +479,8 @@ export default function MercadoPagoCajaCard({
                   isDemo
                 });
                 const ocupado = procesandoId === cobro.id;
+                const resuelto = resolverFacturaDeCobroMp(cobro, ventas, cuit);
+                const ncObj = construirObjetoNcDesdeResuelto(resuelto, cobro);
 
                 return (
                   <div
@@ -349,7 +489,9 @@ export default function MercadoPagoCajaCard({
                       cobro.origenMercadoLibre
                         ? 'bg-amber-50/70 border-amber-300'
                         : cobro.estado === 'FACTURADO'
-                          ? 'bg-emerald-50/50 border-emerald-200'
+                          ? resuelto.yaAnulada
+                            ? 'bg-red-50/40 border-red-200'
+                            : 'bg-emerald-50/50 border-emerald-200'
                           : 'bg-[#F8FAFC] border-slate-200'
                     }`}
                   >
@@ -391,13 +533,102 @@ export default function MercadoPagoCajaCard({
                     )}
 
                     {cobro.estado === 'FACTURADO' && (
-                      <p className="text-[10px] font-extrabold text-emerald-800 flex items-center gap-1">
-                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                        <span>
-                          Facturado{cobro.cbteNro ? ` · ${cobro.cbteNro}` : ''}
-                          {cobro.cae ? ` · CAE ${cobro.cae}` : ''}
-                        </span>
-                      </p>
+                      <div className="space-y-2 pt-0.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span
+                            className={`inline-flex items-center gap-1 text-[10px] font-extrabold px-2 py-0.5 rounded-full border ${
+                              resuelto.yaAnulada
+                                ? 'bg-red-100 text-red-800 border-red-200'
+                                : resuelto.anulacionPedida
+                                  ? 'bg-amber-100 text-amber-900 border-amber-300'
+                                  : 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                            }`}
+                          >
+                            {resuelto.yaAnulada ? (
+                              <>
+                                <AlertTriangle className="w-3 h-3 shrink-0" />
+                                <span>
+                                  Anulada · NC C {resuelto.notaCredito?.cbteNro || 'Emitida'}
+                                </span>
+                              </>
+                            ) : resuelto.anulacionPedida ? (
+                              <>
+                                <AlertTriangle className="w-3 h-3 shrink-0" />
+                                <span>Anulación pedida (en proceso)</span>
+                              </>
+                            ) : (
+                              <>
+                                <CheckCircle2 className="w-3 h-3 shrink-0" />
+                                <span>
+                                  Facturado
+                                  {resuelto.factura?.numeroComprobante
+                                    ? ` · ${resuelto.factura.numeroComprobante}`
+                                    : cobro.cbteNro
+                                      ? ` · ${cobro.cbteNro}`
+                                      : ''}
+                                </span>
+                              </>
+                            )}
+                          </span>
+                          {!resuelto.yaAnulada && (resuelto.factura?.cae || cobro.cae) && (
+                            <span className="text-[10px] font-mono text-emerald-800 font-semibold">
+                              CAE {resuelto.factura?.cae || cobro.cae}
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <MercadoPagoFacturaMenu
+                            resuelto={resuelto}
+                            ocupado={ocupado}
+                            onVerFactura={() =>
+                              setVisorModal({
+                                cobroId: cobro.id,
+                                comprobante: resuelto.factura,
+                                notaCredito: resuelto.notaCredito,
+                                resuelto
+                              })
+                            }
+                            onDescargarPdf={() =>
+                              handleDescargarComprobante(cobro.id, resuelto.factura)
+                            }
+                            onCompartirWhatsApp={() =>
+                              handleCompartirComprobante(cobro.id, resuelto.factura)
+                            }
+                            onAnularFactura={() =>
+                              resuelto.factura && onAnularFacturaMp?.(resuelto.factura, cobro)
+                            }
+                            onVerNc={
+                              ncObj
+                                ? () =>
+                                    setVisorModal({
+                                      cobroId: cobro.id,
+                                      comprobante: ncObj,
+                                      notaCredito: resuelto.notaCredito,
+                                      resuelto
+                                    })
+                                : undefined
+                            }
+                            onDescargarNc={
+                              ncObj
+                                ? () => handleDescargarComprobante(cobro.id, ncObj)
+                                : undefined
+                            }
+                          />
+
+                          {resuelto.puedeDevolverAPendientes && (
+                            <button
+                              type="button"
+                              disabled={ocupado}
+                              onClick={() => handleDevolverAPendientes(cobro, resuelto)}
+                              className="py-1.5 px-3 rounded-xl bg-hueso hover:bg-amber-200/70 disabled:opacity-60 border border-ladrillo/40 text-petroleo font-extrabold text-[11px] inline-flex items-center gap-1.5 transition"
+                            >
+                              <RotateCcw className="w-3.5 h-3.5 text-ladrillo shrink-0" />
+                              <span>{ocupado ? 'Moviendo...' : 'Devolver a pendientes'}</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
                     )}
 
                     {cobro.estado === 'DESCARTADO' && (
@@ -407,45 +638,56 @@ export default function MercadoPagoCajaCard({
                     )}
 
                     {cobro.estado === 'PENDIENTE' && (
-                      <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                        <button
-                          type="button"
-                          onClick={() => onFacturarCobroMp?.(cobro)}
-                          className={`py-1.5 px-3 rounded-xl font-extrabold text-[11px] inline-flex items-center gap-1 shadow-sm transition ${
-                            cobro.origenMercadoLibre
-                              ? 'bg-amber-600 hover:bg-amber-700 text-white'
-                              : 'bg-ladrillo hover:bg-ladrillo-dark text-white'
-                          }`}
-                        >
-                          <Receipt className="w-3.5 h-3.5 shrink-0" />
-                          <span>Facturar</span>
-                        </button>
-
-                        {!yaEnCaja ? (
+                      <div className="space-y-1.5 pt-1">
+                        {resuelto.ultimaAnulacionPrevia && (
+                          <p className="inline-flex items-center gap-1 text-[10px] font-bold bg-hueso/80 text-petroleo border border-hueso-border px-2.5 py-1 rounded-xl">
+                            <RotateCcw className="w-3 h-3 text-ladrillo shrink-0" />
+                            <span>
+                              Factura anterior anulada · NC C{' '}
+                              {resuelto.ultimaAnulacionPrevia.creditNote?.cbteNro || 'Emitida'}
+                            </span>
+                          </p>
+                        )}
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <button
                             type="button"
-                            onClick={() => onPasarCobroMpACaja?.(cobro)}
-                            className="py-1.5 px-2.5 rounded-xl bg-petroleo-50 hover:bg-petroleo/15 border border-petroleo/25 text-petroleo font-extrabold text-[11px] inline-flex items-center gap-1 transition"
+                            onClick={() => onFacturarCobroMp?.(cobro)}
+                            className={`py-1.5 px-3 rounded-xl font-extrabold text-[11px] inline-flex items-center gap-1 shadow-sm transition ${
+                              cobro.origenMercadoLibre
+                                ? 'bg-amber-600 hover:bg-amber-700 text-white'
+                                : 'bg-ladrillo hover:bg-ladrillo-dark text-white'
+                            }`}
                           >
-                            <BookOpen className="w-3.5 h-3.5 shrink-0" />
-                            <span>Pasar a Caja</span>
+                            <Receipt className="w-3.5 h-3.5 shrink-0" />
+                            <span>Facturar</span>
                           </button>
-                        ) : (
-                          <span className="py-1.5 px-2.5 rounded-xl bg-slate-100 border border-slate-200 text-slate-500 font-bold text-[10px] inline-flex items-center gap-1">
-                            <CheckCircle2 className="w-3 h-3 text-emerald-600 shrink-0" />
-                            <span>Ya en Caja</span>
-                          </span>
-                        )}
 
-                        <button
-                          type="button"
-                          disabled={ocupado}
-                          onClick={() => handleDescartar(cobro)}
-                          className="py-1.5 px-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-slate-600 font-bold text-[11px] inline-flex items-center gap-1 ml-auto transition"
-                        >
-                          <XCircle className="w-3.5 h-3.5 shrink-0" />
-                          <span>No es venta</span>
-                        </button>
+                          {!yaEnCaja ? (
+                            <button
+                              type="button"
+                              onClick={() => onPasarCobroMpACaja?.(cobro)}
+                              className="py-1.5 px-2.5 rounded-xl bg-petroleo-50 hover:bg-petroleo/15 border border-petroleo/25 text-petroleo font-extrabold text-[11px] inline-flex items-center gap-1 transition"
+                            >
+                              <BookOpen className="w-3.5 h-3.5 shrink-0" />
+                              <span>Pasar a Caja</span>
+                            </button>
+                          ) : (
+                            <span className="py-1.5 px-2.5 rounded-xl bg-slate-100 border border-slate-200 text-slate-500 font-bold text-[10px] inline-flex items-center gap-1">
+                              <CheckCircle2 className="w-3 h-3 text-emerald-600 shrink-0" />
+                              <span>Ya en Caja</span>
+                            </span>
+                          )}
+
+                          <button
+                            type="button"
+                            disabled={ocupado}
+                            onClick={() => handleDescartar(cobro)}
+                            className="py-1.5 px-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-slate-600 font-bold text-[11px] inline-flex items-center gap-1 ml-auto transition"
+                          >
+                            <XCircle className="w-3.5 h-3.5 shrink-0" />
+                            <span>No es venta</span>
+                          </button>
+                        </div>
                       </div>
                     )}
                   </div>
@@ -455,6 +697,32 @@ export default function MercadoPagoCajaCard({
           )}
         </div>
       )}
+
+      <MercadoPagoFacturaModal
+        abierto={Boolean(visorModal)}
+        comprobante={visorModal?.comprobante || null}
+        notaCredito={visorModal?.notaCredito || null}
+        ocupado={Boolean(visorModal?.cobroId && procesandoId === visorModal.cobroId)}
+        onDescargarPdf={() =>
+          visorModal && handleDescargarComprobante(visorModal.cobroId, visorModal.comprobante)
+        }
+        onCompartirWhatsApp={() =>
+          visorModal && handleCompartirComprobante(visorModal.cobroId, visorModal.comprobante)
+        }
+        onAnular={
+          visorModal?.resuelto?.puedeAnular &&
+          Number(visorModal?.comprobante?.cbteTipo) !== 13 &&
+          onAnularFacturaMp
+            ? () => {
+                const fac = visorModal.resuelto.factura;
+                const targetCobro = payments.find((p) => p.id === visorModal.cobroId);
+                setVisorModal(null);
+                if (fac && targetCobro) onAnularFacturaMp(fac, targetCobro);
+              }
+            : null
+        }
+        onCerrar={() => setVisorModal(null)}
+      />
     </section>
   );
 }
