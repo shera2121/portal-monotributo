@@ -95,6 +95,8 @@ export function desactivarSesionDemoSessionStorage(): void {
     st.removeItem(DEMO_SESSION_STORAGE_KEY);
     st.removeItem(DEMO_DB_SESSION_KEY);
     st.removeItem(`gr_cuaderno_ventas_v1_${DEMO_RESERVED_CREDENTIALS.cuit}`);
+    st.removeItem('gr_portal_demo_mp_v1');
+    st.removeItem(`gr_mp_mov_links_v1_${DEMO_RESERVED_CREDENTIALS.cuit}`);
   } catch {
     // Ignorar
   }

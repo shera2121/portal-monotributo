@@ -21,7 +21,7 @@ import {
   Wrench,
   X
 } from 'lucide-react';
-import { ESTUDIO_INFO } from './config.js';
+import { ESTUDIO_INFO, USE_MOCK_DATA } from './config.js';
 import {
   DEMO_RESERVED_CREDENTIALS,
   DEMO_SIMULATED_ACTION_MESSAGE,
@@ -531,6 +531,8 @@ function ClientPortalApp() {
     peticionPortalEnCursoRef.current = null;
     peticionCuitEnCursoRef.current = '';
     verificacionInicialPromesa = null;
+    desactivarSesionDemoSessionStorage();
+    limpiarCacheDemoResidual();
     limpiarSnapshotPortal(cuitIntentado || sesion?.cuit);
     eliminarStorageSeguro(SESSION_KEY);
     setSesion(null);
@@ -557,6 +559,8 @@ function ClientPortalApp() {
     peticionPortalEnCursoRef.current = null;
     peticionCuitEnCursoRef.current = '';
     verificacionInicialPromesa = null;
+    desactivarSesionDemoSessionStorage();
+    limpiarCacheDemoResidual();
     limpiarSnapshotPortal(cuitIntentado || sesion?.cuit);
     eliminarStorageSeguro(SESSION_KEY);
     setSesion(null);
@@ -605,6 +609,14 @@ function ClientPortalApp() {
     const pinNormalizado = String(
       esLinkFirmado ? credenciales.urlParams.chatIdParam || credenciales.pin : credenciales.pin
     ).trim();
+
+    const intentoEsDemo = Boolean(
+      credenciales?.isDemo || esCredencialDemoReservada(cuitNormalizado, pinNormalizado)
+    );
+    if (!intentoEsDemo && !USE_MOCK_DATA) {
+      desactivarSesionDemoSessionStorage();
+      limpiarCacheDemoResidual();
+    }
 
     // Solo reutilizar una promesa en curso si corresponde exactamente al MISMO CUIT
     if (
@@ -679,7 +691,7 @@ function ClientPortalApp() {
         credenciales?.isDemo ||
           data?.isDemo ||
           esCredencialDemoReservada(cuitRespuesta, pinRespuesta) ||
-          modoDemo
+          USE_MOCK_DATA
       );
 
       // Doble verificación de seguridad en modo real (isDemo === false)
@@ -780,6 +792,10 @@ function ClientPortalApp() {
 
     const cuitLimpio = cleanCUIT(res.cuit);
     const pinLimpio = String(res.pin || '').trim();
+    if (!esCredencialDemoReservada(cuitLimpio, pinLimpio) && !USE_MOCK_DATA) {
+      desactivarSesionDemoSessionStorage();
+      limpiarCacheDemoResidual();
+    }
     const snapshot = leerSnapshotPortal(cuitLimpio);
 
     // Patrón stale-while-revalidate: ingreso instantáneo (< 300ms) con snapshot sanitizado en caché
@@ -857,6 +873,11 @@ function ClientPortalApp() {
       }
 
       const tieneBiometriaActiva = Boolean(obtenerPerfilBiometrico());
+      if (tieneBiometriaActiva && sesion?.isDemo && !portalData && !USE_MOCK_DATA) {
+        desactivarSesionDemoSessionStorage();
+        limpiarCacheDemoResidual();
+        if (!cancelado) setSesion(null);
+      }
       if (!tieneBiometriaActiva && tieneCredencialesValidas(sesion) && !portalData) {
         verificacionInicialPromesa = cargarDatosCliente(sesion, { esVerificacionInicial: true });
         const estadoLogin = await verificacionInicialPromesa;
@@ -2083,7 +2104,7 @@ function ClientPortalApp() {
             setVerificandoSesionInicial(false);
             setErrorLogin('');
           }}
-          modoDemo={modoDemo}
+          modoDemo={Boolean(USE_MOCK_DATA && modoDemo)}
           onAbrirModoEstudio={() => setModalEstudio(true)}
           privacidadAceptada={privacidadAceptada}
           onTogglePrivacidad={registrarConsentimientoPrivacidad}

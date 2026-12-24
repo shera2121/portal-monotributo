@@ -13,7 +13,8 @@ import {
   Trash2,
   UserCheck
 } from 'lucide-react';
-import { DEMO_CREDENTIALS, ESTUDIO_INFO } from '../config.js';
+import { ESTUDIO_INFO } from '../config.js';
+import { DEMO_RESERVED_CREDENTIALS } from '../lib/demoMockData.ts';
 import { cleanCUIT, formatCUIT } from '../utils/fiscalCalculations.js';
 import { debeMostrarOverlayVerificacion } from '../utils/loginAccessState.js';
 import InstallPwaBanner from './InstallPwaBanner.jsx';
@@ -100,9 +101,13 @@ export default function LoginScreen({
       return;
     }
     if (!validarConsentimiento()) return;
-    setCuitVisual(DEMO_CREDENTIALS.cuitFormateado);
-    setPin(DEMO_CREDENTIALS.pin);
-    await onLogin({ cuit: DEMO_CREDENTIALS.cuit, pin: DEMO_CREDENTIALS.pin, isDemo: true });
+    setCuitVisual(DEMO_RESERVED_CREDENTIALS.cuitFormateado);
+    setPin(DEMO_RESERVED_CREDENTIALS.pin);
+    await onLogin({
+      cuit: DEMO_RESERVED_CREDENTIALS.cuit,
+      pin: DEMO_RESERVED_CREDENTIALS.pin,
+      isDemo: true
+    });
   };
 
   const handleClickBiometria = async () => {
@@ -396,10 +401,10 @@ export default function LoginScreen({
                 <div className="flex items-start gap-2.5">
                   <Sparkles className="w-4 h-4 text-ladrillo shrink-0 mt-0.5" />
                   <div className="text-xs text-slate-800 space-y-0.5">
-                    <p className="font-extrabold text-petroleo">Modo Demostración Activo (Salta — Servicios)</p>
+                    <p className="font-extrabold text-petroleo">Modo Demostración Activo</p>
                     <p>
-                      CUIT: <strong className="font-mono">{DEMO_CREDENTIALS.cuitFormateado}</strong> • PIN:{' '}
-                      <strong className="font-mono">{DEMO_CREDENTIALS.pin}</strong>
+                      CUIT: <strong className="font-mono">{DEMO_RESERVED_CREDENTIALS.cuitFormateado}</strong> • PIN:{' '}
+                      <strong className="font-mono">{DEMO_RESERVED_CREDENTIALS.pin}</strong>
                     </p>
                   </div>
                 </div>

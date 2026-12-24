@@ -161,7 +161,9 @@ export default function VentasTab({
     const cuitCli = cliente?.CUIT || '';
     const nroFac = String(info.numeroFactura || '').trim();
     if (!nroFac) return;
-    const mpPayIdVinculado = String(facturaAAnular?._mpPaymentId || '').trim();
+    const mpPayIdVinculado = String(
+      info?.mpPaymentId || facturaAAnular?._mpPaymentId || ''
+    ).trim();
     if (info.tipo === 'EMITIDA') {
       const nuevoMapa = registrarAnulacionEmitidaLocal(cuitCli, info);
       setAnulacionesMapa(nuevoMapa);
@@ -222,7 +224,14 @@ export default function VentasTab({
         },
         isDemo
       })
-        .catch(() => null)
+        .then((resMp) => {
+          if (resMp && resMp.ok === false) {
+            onToast?.(resMp.error || 'No se pudo vincular la Nota de Crédito al cobro de Mercado Pago.', 'error');
+          }
+        })
+        .catch(() => {
+          onToast?.('No se pudo vincular la Nota de Crédito al cobro de Mercado Pago.', 'error');
+        })
         .finally(() => {
           setMpRefreshNonce((n) => n + 1);
         });
@@ -333,7 +342,7 @@ export default function VentasTab({
   const handleFacturarCobroMp = (cobro) => {
     if (!cobro) return;
     const prefill = construirPrefillFacturaDesdeCobroMp(cobro);
-    setPrefillVenta(prefill);
+    setPrefillVenta({ ...prefill, _prefillNonce: Date.now() });
     setVista('factura');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -644,7 +653,21 @@ export default function VentasTab({
                       requestId: info?.solicitudRef || '',
                       invoice: invoiceMeta,
                       isDemo
-                    }).catch(() => null)
+                    })
+                      .then((resMp) => {
+                        if (resMp && resMp.ok === false) {
+                          onToast?.(
+                            resMp.error || 'No se pudo actualizar el cobro de Mercado Pago a Facturado.',
+                            'error'
+                          );
+                        }
+                      })
+                      .catch(() => {
+                        onToast?.(
+                          'No se pudo actualizar el cobro de Mercado Pago a Facturado.',
+                          'error'
+                        );
+                      })
                   )
                 ).finally(() => {
                   setMpRefreshNonce((n) => n + 1);

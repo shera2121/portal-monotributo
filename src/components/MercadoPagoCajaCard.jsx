@@ -237,6 +237,7 @@ export default function MercadoPagoCajaCard({
             : p
         )
       );
+      setFiltroEstado('PENDIENTE');
       onToast?.('Cobro devuelto a Pendientes. Ya podés volver a facturarlo.', 'exito');
     } finally {
       setProcesandoId('');

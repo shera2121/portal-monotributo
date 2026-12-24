@@ -20,6 +20,7 @@ import {
   disconnectMp,
   fetchMpPayments,
   getMpStatus,
+  requestInvoice,
   startMpOAuth,
   updateMpPaymentState
 } from '../src/services/api.js';
@@ -143,13 +144,23 @@ test('Modo Demo Mercado Pago realiza 0 fetches HTTP y simula el ciclo completo c
   const originalFetch = globalThis.fetch;
   const originalWindow = globalThis.window;
   const mem = new Map();
+  const localMem = new Map();
   globalThis.window = {
     sessionStorage: {
       getItem: (k) => (mem.has(k) ? mem.get(k) : null),
       setItem: (k, v) => mem.set(k, String(v)),
       removeItem: (k) => mem.delete(k)
+    },
+    localStorage: {
+      getItem: (k) => (localMem.has(k) ? localMem.get(k) : null),
+      setItem: (k, v) => localMem.set(k, String(v)),
+      removeItem: (k) => localMem.delete(k)
     }
   };
+  mem.set(
+    'gr_portal_demo_session_v1',
+    JSON.stringify({ isDemo: true, cuit: '20000000000', pin: '0000', startedAt: new Date().toISOString() })
+  );
   let fetchCalls = 0;
   globalThis.fetch = async () => {
     fetchCalls += 1;
@@ -240,6 +251,126 @@ test('Modo Demo Mercado Pago realiza 0 fetches HTTP y simula el ciclo completo c
     assert.equal(refac.estado, 'FACTURADO');
     assert.equal(refac.invoice.cbteNro, '00002-00000021');
     assert.equal(refac.previousInvoices.length, 1);
+
+    // Regresión: requestInvoice en Demo con mpPaymentId emite Factura C con CAE aunque arcaDirectMode sea false
+    const demoPayId = 'demo-mp-1001';
+    const inv1 = await requestInvoice({
+      cuit: '20000000000',
+      pin: '0000',
+      payload: {
+        tipoComprobante: 'Factura C',
+        cbteTipo: 11,
+        puntoVenta: 2,
+        concepto: 'Productos',
+        receptorTipo: 'Consumidor Final',
+        importe: 18500,
+        descripcion: 'Venta mostrador QR',
+        arcaDirectMode: false,
+        mpPaymentId: demoPayId
+      }
+    });
+    assert.equal(inv1.ok, true);
+    assert.ok(inv1.cae, 'Debe generar CAE simulado al facturar cobro MP en Demo');
+    assert.ok(inv1.nroFormateado, 'Debe generar número formateado al facturar cobro MP en Demo');
+
+    await updateMpPaymentState({
+      cuit: '20000000000',
+      pin: '0000',
+      paymentId: demoPayId,
+      state: 'FACTURADO',
+      cae: inv1.cae,
+      cbteNro: inv1.nroFormateado,
+      invoice: {
+        cbteTipo: 11,
+        ptoVta: 2,
+        cbteNro: inv1.nroFormateado,
+        cae: inv1.cae,
+        importe: 18500
+      },
+      isDemo: true
+    });
+
+    const nc1 = await requestInvoice({
+      cuit: '20000000000',
+      pin: '0000',
+      payload: {
+        tipoComprobante: 'Nota de Crédito C',
+        cbteTipo: 13,
+        puntoVenta: 2,
+        facturaAsociada: inv1.nroFormateado,
+        importe: 18500,
+        arcaDirectMode: true
+      }
+    });
+    assert.ok(nc1.cae);
+    await updateMpPaymentState({
+      cuit: '20000000000',
+      pin: '0000',
+      paymentId: demoPayId,
+      action: 'REGISTER_CREDIT_NOTE',
+      creditNote: {
+        cbteTipo: 13,
+        ptoVta: 2,
+        cbteNro: nc1.ncFormateada,
+        cae: nc1.cae,
+        estado: 'EMITIDA',
+        facturaAsociada: inv1.nroFormateado
+      },
+      isDemo: true
+    });
+    await updateMpPaymentState({
+      cuit: '20000000000',
+      pin: '0000',
+      paymentId: demoPayId,
+      action: 'REOPEN_TO_PENDING',
+      isDemo: true
+    });
+
+    const inv2 = await requestInvoice({
+      cuit: '20000000000',
+      pin: '0000',
+      payload: {
+        tipoComprobante: 'Factura C',
+        cbteTipo: 11,
+        puntoVenta: 2,
+        concepto: 'Productos',
+        receptorTipo: 'Consumidor Final',
+        importe: 18500,
+        descripcion: 'Refacturación QR',
+        arcaDirectMode: false,
+        mpPaymentId: demoPayId
+      }
+    });
+    assert.ok(inv2.cae);
+    assert.notEqual(inv2.nroFormateado, inv1.nroFormateado);
+    const setRe = await updateMpPaymentState({
+      cuit: '20000000000',
+      pin: '0000',
+      paymentId: demoPayId,
+      state: 'FACTURADO',
+      cae: inv2.cae,
+      cbteNro: inv2.nroFormateado,
+      invoice: {
+        cbteTipo: 11,
+        ptoVta: 2,
+        cbteNro: inv2.nroFormateado,
+        cae: inv2.cae,
+        importe: 18500
+      },
+      isDemo: true
+    });
+    assert.equal(setRe.ok, true);
+
+    const listFinal = await fetchMpPayments({ cuit: '20000000000', pin: '0000', isDemo: true });
+    const payFinal = listFinal.payments.find((p) => p.id === demoPayId);
+    assert.equal(payFinal.estado, 'FACTURADO');
+    assert.equal(payFinal.invoice.cbteNro, inv2.nroFormateado);
+    assert.equal(payFinal.previousInvoices.length, 1);
+    const resFinal = resolverFacturaDeCobroMp(payFinal, [], '20000000000');
+    assert.equal(resFinal.puedeVer, true);
+    assert.equal(resFinal.puedeDescargarPdf, true);
+    assert.equal(resFinal.puedeCompartir, true);
+    assert.equal(resFinal.puedeAnular, true);
 
     const discRes = await disconnectMp({ cuit: '20000000000', pin: '0000', isDemo: true });
     assert.equal(discRes.ok, true);

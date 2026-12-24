@@ -109,3 +109,67 @@ test('Modo Demo: getPortalData y escrituras simulan localmente con 0 peticiones 
     globalThis.fetch = prevFetch;
   }
 });
+
+test('Regresión: salir de Modo Demo (incluso con gr_portal_demo_session_v1 residual) permite iniciar sesión real', async () => {
+  const prevWindow = globalThis.window;
+  const prevFetch = globalThis.fetch;
+  let fetchCalls = 0;
+  let lastUrl = '';
+
+  const sessionStore = createMemoryStorage();
+  const localStore = createMemoryStorage();
+  globalThis.window = {
+    sessionStorage: sessionStore,
+    localStorage: localStore
+  };
+  globalThis.fetch = async (url) => {
+    fetchCalls += 1;
+    lastUrl = String(url);
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        ok: true,
+        cliente: {
+          CUIT: '20900000015',
+          Cliente: 'PRUEBA SISTEMA SALTA',
+          Categoria_Actual: 'C',
+          Estado: 'Activo',
+          Plan_Portal: 'ELITE',
+          planInfo: { codigo: 'ELITE', nombre: 'Plan Elite', estadoCuenta: 'ACTIVO' }
+        },
+        ventas: [],
+        comprasGastos: [],
+        alertasArca: [],
+        consentimiento: { estado: 'ACEPTADO', versionTerminos: '2.1', versionPrivacidad: '2.1' }
+      })
+    };
+  };
+
+  try {
+    // 1. Entrar a Modo Demo y dejar residuales de Demo en sessionStorage (como recarga con biometría)
+    const demoData = await getPortalData({
+      cuit: DEMO_RESERVED_CREDENTIALS.cuit,
+      pin: DEMO_RESERVED_CREDENTIALS.pin
+    });
+    assert.equal(demoData.isDemo, true);
+    sessionStore.setItem('gr_portal_demo_mp_v1', JSON.stringify({ connected: true }));
+    assert.equal(fetchCalls, 0);
+
+    // 2. Intentar iniciar sesión con cuenta real (simulando huella o CUIT+PIN)
+    const realData = await getPortalData({
+      cuit: '20900000015',
+      pin: '4829'
+    });
+    assert.equal(fetchCalls, 1, 'Debe consultar al backend real en vez de quedar atrapado en Demo');
+    assert.match(lastUrl, /cuit=20900000015/);
+    assert.equal(realData.cliente.CUIT, '20900000015');
+    assert.equal(Boolean(realData.isDemo), false);
+    assert.equal(sessionStore.getItem('gr_portal_demo_session_v1'), null);
+    assert.equal(sessionStore.getItem('gr_portal_demo_mp_v1'), null);
+  } finally {
+    desactivarSesionDemoSessionStorage();
+    globalThis.window = prevWindow;
+    globalThis.fetch = prevFetch;
+  }
+});

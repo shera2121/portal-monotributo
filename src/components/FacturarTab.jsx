@@ -624,6 +624,9 @@ export default function FacturarTab({
         : [];
     setMpPaymentIdsOrigen(mpIdsPrefill);
     setPrefillMedioCobro(String(prefillVenta.medioCobro || ''));
+    setUltimaFacturaEmitida(null);
+    setSolicitudEstudioExito(null);
+    setErrorModal('');
     setErrorForm('');
     setEstadoErrorEnvio(null);
     controlEnvioRef.current?.reiniciar();
@@ -1276,6 +1279,9 @@ export default function FacturarTab({
         estadoFiscal: esModoAutomatico ? 'FACTURADO_ARCA' : 'FACTURA_PEDIDA',
         movimientosAgrupados:
           movimientosVinculadosIds.length > 0 ? movimientosVinculadosIds : undefined,
+        ...(mpPaymentIdsOrigen.length > 0
+          ? { mpPaymentId: mpPaymentIdsOrigen[0], mpPaymentIds: mpPaymentIdsOrigen }
+          : {}),
         presupuestoOrigenId: presupuestoOrigen?.id || '',
         presupuestoOrigenNumero: presupuestoOrigen?.numero || '',
         descripcion: descripcion.trim(),

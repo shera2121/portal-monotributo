@@ -1099,9 +1099,19 @@ export async function getPortalData({ cuit, pin, urlParams = null, urlManual = n
   }
 
   const esCredDemoReservada = !esLinkFirmado && esCredencialDemoReservada(cuitLimpio, pinLimpio);
+  const forzarRealRuntime =
+    leerStorageSeguro('gr_force_real_mode', '') === 'true' &&
+    obtenerAppsScriptUrl().startsWith('https://script.google.com/');
+  const mockGlobalActivo = Boolean(USE_MOCK_DATA && !forzarRealRuntime);
+
+  // Nunca permitir que un flag residual de Modo Demo en sessionStorage intercepte un login real.
+  if (!esCredDemoReservada && !mockGlobalActivo) {
+    desactivarSesionDemoSessionStorage();
+    limpiarCacheDemoResidual();
+  }
 
   // MODO DEMO (por usuario demo reservado 20000000000/0000 en sessionStorage o USE_MOCK_DATA)
-  if (esCredDemoReservada || estaEnModoDemo()) {
+  if (esCredDemoReservada || mockGlobalActivo) {
     await esperar(240);
     if (esCredDemoReservada) {
       activarSesionDemoSessionStorage();
@@ -1110,7 +1120,7 @@ export async function getPortalData({ cuit, pin, urlParams = null, urlManual = n
 
     const esDemoValido =
       esCredDemoReservada ||
-      (cuitLimpio === DEMO_CREDENTIALS.cuit && pinLimpio === DEMO_CREDENTIALS.pin);
+      (cuitLimpio === DEMO_RESERVED_CREDENTIALS.cuit && pinLimpio === DEMO_RESERVED_CREDENTIALS.pin);
 
     if (!esDemoValido) {
       throw new Error(
@@ -2043,7 +2053,7 @@ export async function consultarReceptorArca(cuitRaw, { signal } = {}) {
  * 2. Solicitar emisión de Factura C o Nota de Crédito C
  */
 export async function requestInvoice({ cuit, pin, payload }) {
-  if (estaEnModoDemo()) {
+  if (estaEnModoDemo() || payload?.isDemo === true || esCredencialDemoReservada(cuit, pin)) {
     await esperar(380);
     const db = obtenerDbDemo();
     const cbteTipoDemo =
@@ -2051,12 +2061,21 @@ export async function requestInvoice({ cuit, pin, payload }) {
       (String(payload.tipoComprobante || '').toLowerCase().includes('crédito') ? 13 : 11);
     const esNcDemo = cbteTipoDemo === 13;
     const forzarManualDemo = Boolean(payload?.forzarColaManual || payload?.forzarColaEstudio);
-    const emitirAutoDemo = Boolean(payload?.arcaDirectMode && !forzarManualDemo);
+    const tieneVinculoMpDemo = Boolean(
+      payload?.mpPaymentId ||
+        (Array.isArray(payload?.mpPaymentIds) && payload.mpPaymentIds.length > 0)
+    );
+    const emitirAutoDemo = Boolean(
+      !forzarManualDemo &&
+        (payload?.arcaDirectMode || tieneVinculoMpDemo || payload?.emitirDemoConCae)
+    );
     const pvDemo = Number(payload.puntoVenta) || db.cliente?.Punto_Venta || 1;
     const nroSeqDemo = String((db.ventas?.length || 0) + 1).padStart(8, '0');
     const nroDemoFmt = `${String(pvDemo).padStart(5, '0')}-${nroSeqDemo}`;
     const caeDemo = emitirAutoDemo ? `76${String(Date.now()).slice(-12)}` : '';
-    const vtoCaeDemo = emitirAutoDemo ? getHoyISO() : '';
+    const vtoCaeDemo = emitirAutoDemo
+      ? new Date(Date.now() + 10 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+      : '';
 
     const nueva = {
       id: `V-${Date.now()}`,
@@ -3891,6 +3910,10 @@ export async function updateMpPaymentState({
       };
     }
 
+    let carriedPrevDemo = Array.isArray(existing?.previousInvoices)
+      ? [...existing.previousInvoices]
+      : [];
+
     if (existing?.estado === 'FACTURADO' && state !== 'FACTURADO') {
       return {
         ok: false,
@@ -3900,6 +3923,36 @@ export async function updateMpPaymentState({
         error: 'Este cobro de Mercado Pago ya fue facturado anteriormente.'
       };
     }
+
+    if (existing?.estado === 'FACTURADO' && state === 'FACTURADO') {
+      const sameInvDemo =
+        (cae && existing.cae && cae === existing.cae) ||
+        (requestId && existing.requestId && requestId === existing.requestId) ||
+        (!cae && !requestId);
+      if (!sameInvDemo && existing.creditNote?.estado === 'EMITIDA') {
+        carriedPrevDemo = [
+          ...carriedPrevDemo,
+          {
+            invoice: existing.invoice || {
+              cbteTipo: 11,
+              cbteNro: existing.cbteNro || '',
+              cae: existing.cae || ''
+            },
+            creditNote: existing.creditNote,
+            reopenedAt: new Date().toISOString()
+          }
+        ];
+      } else if (!sameInvDemo) {
+        return {
+          ok: false,
+          demo: true,
+          alreadyInvoiced: true,
+          errorCode: 'ALREADY_INVOICED',
+          error: 'Este cobro de Mercado Pago ya fue facturado anteriormente.'
+        };
+      }
+    }
+
     const updated = list.map((p) =>
       String(p.id) === targetId
         ? {
@@ -3912,7 +3965,7 @@ export async function updateMpPaymentState({
             motivoDescarte: motivo || p.motivoDescarte || '',
             invoice: state === 'FACTURADO' ? invoice || p.invoice || null : null,
             creditNote: state === 'FACTURADO' ? null : p.creditNote || null,
-            previousInvoices: Array.isArray(p.previousInvoices) ? p.previousInvoices : []
+            previousInvoices: carriedPrevDemo
           }
         : p
     );
@@ -3921,7 +3974,15 @@ export async function updateMpPaymentState({
       ok: true,
       demo: true,
       mensaje: DEMO_SIMULATED_ACTION_MESSAGE,
-      paymentState: { paymentId: targetId, state, cae, cbteNro, requestId, invoice }
+      paymentState: {
+        paymentId: targetId,
+        state,
+        cae,
+        cbteNro,
+        requestId,
+        invoice,
+        previousInvoices: carriedPrevDemo
+      }
     };
   }
 

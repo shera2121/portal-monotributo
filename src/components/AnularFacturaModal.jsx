@@ -192,6 +192,7 @@ export default function AnularFacturaModal({
         });
         onAnulacionCompletada?.({
           tipo: 'EMITIDA',
+          mpPaymentId: factura?._mpPaymentId || '',
           numeroFactura: payload.facturaAsociada,
           caeFactura: factura.cae || '',
           ncNumero,
@@ -206,6 +207,7 @@ export default function AnularFacturaModal({
       // Si respondió sin CAE (cola manual o pendiente), reflejar como pedida
       onAnulacionCompletada?.({
         tipo: 'PEDIDA',
+        mpPaymentId: factura?._mpPaymentId || '',
         numeroFactura: payload.facturaAsociada,
         caeFactura: factura.cae || '',
         requestId: inicio.requestId,
@@ -242,6 +244,7 @@ export default function AnularFacturaModal({
       await onSolicitarFactura?.(payload);
       onAnulacionCompletada?.({
         tipo: 'PEDIDA',
+        mpPaymentId: factura?._mpPaymentId || '',
         numeroFactura: payload.facturaAsociada,
         caeFactura: factura.cae || '',
         requestId: inicio.requestId,
