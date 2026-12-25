@@ -39,6 +39,7 @@ import {
   limpiarCacheDemoResidual,
   notificarAlertaEstudio,
   obtenerAppsScriptUrl,
+  obtenerHistorialArcaFacturas,
   obtenerPendientesCliente,
   registrarConsentimiento,
   registrarMovimientoCuaderno,
@@ -93,6 +94,10 @@ import {
   marcarGastoFijoPagadoMes
 } from './utils/gastosFijos.js';
 import { calcularResumenFinancieroInicio } from './utils/resumenFinancieroInicio.js';
+import {
+  calcularResumen12MesesUnificado,
+  fusionarVentasConHistorialArca
+} from './utils/historialArca.js';
 import { construirContextoAsistenteApp } from './utils/contextoAsistenteApp.js';
 import {
   findMinPlanForFeature,
@@ -130,6 +135,7 @@ import LegalPrivacidadCard from './components/LegalPrivacidadCard.jsx';
 import LoadingOverlay from './components/LoadingOverlay.jsx';
 import LoginScreen from './components/LoginScreen.jsx';
 import MiMonotributoTab from './components/MiMonotributoTab.jsx';
+import ImportarHistorialArcaModal from './components/ImportarHistorialArcaModal.jsx';
 import UpgradePlanModal from './components/UpgradePlanModal.jsx';
 import VentasTab from './components/VentasTab.jsx';
 import { normalizarTelefonoWhatsAppAR } from './utils/agendaClientes.js';
@@ -306,6 +312,8 @@ function ClientPortalApp() {
   const alertaRadarEnviadaRef = useRef('');
   const [cantidadPendientes, setCantidadPendientes] = useState(0);
   const [totalACobrarBackend, setTotalACobrarBackend] = useState(null);
+  const [historialArcaImportado, setHistorialArcaImportado] = useState([]);
+  const [modalImportarArcaAbierto, setModalImportarArcaAbierto] = useState(false);
   const [sharedFileNonce, setSharedFileNonce] = useState(() =>
     parametrosUrl.sharedParam === '1' ? 1 : 0
   );
@@ -1129,6 +1137,7 @@ function ClientPortalApp() {
       setPrestamosActivos([]);
       setGastosFijos([]);
       setGastoFijoPrecargado(null);
+      setHistorialArcaImportado([]);
       return;
     }
     const listaU = leerUnidadesCliente(clienteActual, { isDemo: esSesionDemo });
@@ -1154,21 +1163,84 @@ function ClientPortalApp() {
     [unidades, unidadActivaId]
   );
 
+  const cargarHistorialArca = async (cuitOverride = '', pinOverride = '', demoOverride = null) => {
+    const cuitObj = cleanCUIT(cuitOverride || sesion?.cuit || clienteActual?.CUIT || '');
+    if (!cuitObj) {
+      setHistorialArcaImportado([]);
+      return;
+    }
+    const isDemoEff = demoOverride === null ? esSesionDemo : Boolean(demoOverride);
+    const res = await obtenerHistorialArcaFacturas({
+      cuit: cuitObj,
+      pin: pinOverride || sesion?.pin || '',
+      isDemo: isDemoEff
+    });
+    if (res?.ok) {
+      setHistorialArcaImportado(Array.isArray(res.comprobantes) ? res.comprobantes : []);
+    }
+  };
+
+  useEffect(() => {
+    if (!clienteActual?.CUIT) {
+      setHistorialArcaImportado([]);
+      return undefined;
+    }
+    let cancelado = false;
+    obtenerHistorialArcaFacturas({
+      cuit: clienteActual.CUIT,
+      pin: sesion?.pin || '',
+      isDemo: esSesionDemo
+    })
+      .then((res) => {
+        if (!cancelado && res?.ok) {
+          setHistorialArcaImportado(Array.isArray(res.comprobantes) ? res.comprobantes : []);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelado = true;
+    };
+  }, [clienteActual?.CUIT, sesion?.pin, esSesionDemo]);
+
+  const ventasUnificadas = useMemo(
+    () =>
+      fusionarVentasConHistorialArca(
+        portalData?.ventas || [],
+        historialArcaImportado,
+        clienteActual?.CUIT || ''
+      ),
+    [portalData?.ventas, historialArcaImportado, clienteActual?.CUIT]
+  );
+
+  const clienteConHistorial12m = useMemo(() => {
+    if (!clienteActual) return null;
+    if (!Array.isArray(historialArcaImportado) || historialArcaImportado.length === 0) {
+      return clienteActual;
+    }
+    const resumen12m = calcularResumen12MesesUnificado(ventasUnificadas);
+    const baseSheet = Number(clienteActual.Total_Ventas_Facturadas) || 0;
+    const totalAjustado = Math.max(baseSheet, resumen12m.total12Meses);
+    return {
+      ...clienteActual,
+      Total_Ventas_Facturadas: totalAjustado
+    };
+  }, [clienteActual, historialArcaImportado, ventasUnificadas]);
+
   // Cálculos 100% REALES (nunca reciben ni mezclan montos del Simulador)
   const calculosReales = useMemo(() => {
-    return calcularEstadoMonotributo(clienteActual, 0, 0);
-  }, [clienteActual]);
+    return calcularEstadoMonotributo(clienteConHistorial12m, 0, 0);
+  }, [clienteConHistorial12m]);
 
   const reglasMixtas = useMemo(() => {
-    if (!clienteActual) return null;
+    if (!clienteConHistorial12m) return null;
     return calcularReglasCruzadasMixtas({
-      cliente: clienteActual,
+      cliente: clienteConHistorial12m,
       unidades,
-      ventas: portalData?.ventas || [],
+      ventas: ventasUnificadas,
       comprasGastos: portalData?.comprasGastos || [],
       movimientosCuaderno
     });
-  }, [clienteActual, unidades, portalData?.ventas, portalData?.comprasGastos, movimientosCuaderno]);
+  }, [clienteConHistorial12m, unidades, ventasUnificadas, portalData?.comprasGastos, movimientosCuaderno]);
 
   const tableroDiaGlobal = useMemo(
     () => calcularTableroDia(movimientosCuaderno),
@@ -1176,10 +1248,10 @@ function ClientPortalApp() {
   );
 
   const resumenFinancieroActual = useMemo(() => {
-    if (!clienteActual) return null;
+    if (!clienteConHistorial12m) return null;
     return calcularResumenFinancieroInicio({
-      cliente: clienteActual,
-      ventas: portalData?.ventas || [],
+      cliente: clienteConHistorial12m,
+      ventas: ventasUnificadas,
       comprasGastos: portalData?.comprasGastos || [],
       movimientosCuaderno,
       prestamosActivos,
@@ -1188,8 +1260,8 @@ function ClientPortalApp() {
       hasComercio: unidades.some((u) => u.tipo === 'COMERCIO')
     });
   }, [
-    clienteActual,
-    portalData?.ventas,
+    clienteConHistorial12m,
+    ventasUnificadas,
     portalData?.comprasGastos,
     movimientosCuaderno,
     prestamosActivos,
@@ -1363,6 +1435,8 @@ function ClientPortalApp() {
     eliminarStorageSeguro(SESSION_KEY);
     setSesion(null);
     setPortalData(null);
+    setHistorialArcaImportado([]);
+    setModalImportarArcaAbierto(false);
     setSuspensionInfo(null);
     setPlanBloqueadoInfo(null);
     setCargando(false);
@@ -2636,7 +2710,7 @@ function ClientPortalApp() {
                 key={clienteActual.CUIT}
                 cliente={clienteActual}
                 planInfo={clienteActual?.planInfo || null}
-                ventas={portalData?.ventas || []}
+                ventas={ventasUnificadas}
                 comprasGastos={portalData?.comprasGastos || []}
                 solicitudesDocumentos={portalData?.solicitudesTramites || []}
                 sesionPin={sesion?.pin || ''}
@@ -2681,6 +2755,7 @@ function ClientPortalApp() {
                 onRefrescar={handleRefrescar}
                 actualizando={cargando}
                 onAbrirUpgradePlan={abrirUpgradePlan}
+                onAbrirImportarHistorialArca={() => setModalImportarArcaAbierto(true)}
                 onToast={mostrarToast}
               />
               </ErrorBoundary>
@@ -2696,7 +2771,7 @@ function ClientPortalApp() {
                 key={clienteActual.CUIT}
                 cliente={clienteActual}
                 planInfo={clienteActual?.planInfo || null}
-                ventas={portalData?.ventas || []}
+                ventas={ventasUnificadas}
                 comprasGastos={portalData?.comprasGastos || []}
                 solicitudesDocumentos={portalData?.solicitudesTramites || []}
                 unidades={unidades}
@@ -2750,7 +2825,7 @@ function ClientPortalApp() {
                 unidades={unidades}
                 alertasArca={portalData?.alertasArca || []}
                 solicitudesDocumentos={portalData?.solicitudesTramites || []}
-                ventas={portalData?.ventas || []}
+                ventas={ventasUnificadas}
                 comprasGastos={portalData?.comprasGastos || []}
                 cantidadDocumentos={(portalData?.solicitudesTramites || []).length}
                 subTabExterna={monotributoSubTabExterna}
@@ -2774,6 +2849,7 @@ function ClientPortalApp() {
                 ultimaConstanciaPago={portalData?.ultimaConstanciaPago || clienteActual?.ultimaConstanciaPago || null}
                 onSubirComprobante={handleSubirComprobante}
                 onAbrirUpgradePlan={abrirUpgradePlan}
+                onAbrirImportarHistorialArca={() => setModalImportarArcaAbierto(true)}
                 onToast={mostrarToast}
               />
               </ErrorBoundary>
@@ -2925,6 +3001,27 @@ function ClientPortalApp() {
           />
           )}
         </div>
+      )}
+
+      {/* MODAL IMPORTAR HISTORIAL ARCA (12 MESES, SIN CLAVE FISCAL) */}
+      {modalImportarArcaAbierto && clienteActual && (
+        <ImportarHistorialArcaModal
+          abierto={modalImportarArcaAbierto}
+          cuit={sesion?.cuit || clienteActual.CUIT}
+          pin={sesion?.pin || ''}
+          puntoVenta={clienteActual?.Punto_Venta || clienteActual?.puntoVentaWs || null}
+          ventasApp={portalData?.ventas || []}
+          isDemo={esSesionDemo}
+          onImportComplete={async () => {
+            await cargarHistorialArca(
+              sesion?.cuit || clienteActual.CUIT,
+              sesion?.pin || '',
+              esSesionDemo
+            );
+            mostrarToast('Historial ARCA actualizado en tus 12 meses.');
+          }}
+          onCerrar={() => setModalImportarArcaAbierto(false)}
+        />
       )}
 
       {/* MODAL AVISOS Y PREFERENCIAS PUSH EN ESTE CELULAR */}

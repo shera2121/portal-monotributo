@@ -151,6 +151,13 @@ export default function ComprobantePreviewModal({
             </div>
           )}
 
+          {comprobante.esImportadoArca && comprobante.badgeOrigen && (
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#0F4C5C]/10 border border-[#0F4C5C]/20 text-[#0F4C5C] text-[10px] font-extrabold">
+              <FileText className="w-3 h-3 shrink-0" />
+              <span>Origen: {comprobante.badgeOrigen}</span>
+            </div>
+          )}
+
           {!estaAnulada && !esNc && comprobante.cae && (
             <div className="p-2.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900 flex items-center gap-2 font-bold">
               <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />

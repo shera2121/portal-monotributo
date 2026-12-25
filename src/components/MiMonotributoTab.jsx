@@ -15,6 +15,7 @@ import {
   Download,
   FileBadge2,
   FileDown,
+  History,
   Lock,
   MessageCircle,
   Receipt,
@@ -99,6 +100,7 @@ export default function MiMonotributoTab({
   ultimaConstanciaPago = null,
   onSubirComprobante,
   onAbrirUpgradePlan,
+  onAbrirImportarHistorialArca = null,
   onToast
 }) {
   const [subVista, setSubVista] = useState('cuota'); // 'cuota' | 'cuanto' | 'actividad'
@@ -1357,7 +1359,7 @@ export default function MiMonotributoTab({
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 lg:gap-6 items-stretch">
             {/* FACTURACIÓN ÚLTIMOS 12 MESES */}
             <section className="bg-white rounded-3xl shadow-sm border border-slate-200/80 p-4 space-y-3">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="text-sm font-black text-petroleo">
                     Facturación últimos 12 meses
@@ -1378,6 +1380,18 @@ export default function MiMonotributoTab({
                   {rm.pctTopeCategoria.toFixed(1)}% usado
                 </span>
               </div>
+              {onAbrirImportarHistorialArca && (
+                <div>
+                  <button
+                    type="button"
+                    onClick={onAbrirImportarHistorialArca}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[#0F4C5C]/10 hover:bg-[#0F4C5C]/20 border border-[#0F4C5C]/20 text-[#0F4C5C] text-[11px] font-extrabold transition"
+                  >
+                    <History className="w-3.5 h-3.5 shrink-0" />
+                    <span>Importar historial ARCA</span>
+                  </button>
+                </div>
+              )}
 
               <div className="space-y-2 text-xs">
                 <div className="flex justify-between font-bold">

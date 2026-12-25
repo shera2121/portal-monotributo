@@ -44,6 +44,11 @@ import {
   leerColaArcaDemo
 } from '../utils/borradoresColaFacturas.js';
 import {
+  leerHistorialArcaDemo,
+  limpiarHistorialArcaDemo,
+  simularImportacionArcaDemo
+} from '../utils/historialArca.js';
+import {
   MP_DEMO_STATE_KEY,
   crearCobrosDemoMercadoPago,
   normalizarCobroMpFrontend
@@ -4472,6 +4477,153 @@ export async function cancelarFacturaColaArca({ cuit, pin, clientRequestId, isDe
   const json = await res.json().catch(() => ({}));
   if (!res.ok || !json.ok) {
     throw new Error(json?.error || `No se pudo cancelar de la cola (HTTP ${res.status}).`);
+  }
+  return json;
+}
+
+// ---------------------------------------------------------------------------
+// Importación y consulta de Historial ARCA (últimos 12 meses, sin Clave Fiscal)
+// ---------------------------------------------------------------------------
+
+export async function obtenerHistorialArcaFacturas({ cuit, pin, isDemo = false }) {
+  if (esModoDemoFacturas(cuit, pin, isDemo)) {
+    const demo = leerHistorialArcaDemo();
+    return {
+      ok: true,
+      demo: true,
+      comprobantes: demo.comprobantes,
+      ultimaImportacion: demo.meta,
+      resumen12Meses: null
+    };
+  }
+
+  try {
+    const res = await fetch(`${obtenerFacturasApiBaseUrl()}/history`, {
+      method: 'GET',
+      headers: headersPortalFacturas(cuit, pin),
+      cache: 'no-store'
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || !json.ok) {
+      return {
+        ok: false,
+        comprobantes: [],
+        ultimaImportacion: null,
+        error: json?.error || `HTTP ${res.status}`
+      };
+    }
+    return {
+      ok: true,
+      comprobantes: Array.isArray(json.comprobantes) ? json.comprobantes : [],
+      resumen12Meses: json.resumen12Meses || null,
+      ultimaImportacion: json.ultimaImportacion || null
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      comprobantes: [],
+      ultimaImportacion: null,
+      error: err?.message || 'Error de red leyendo historial ARCA.'
+    };
+  }
+}
+
+export async function sincronizarHistorialArcaWsfe({
+  cuit,
+  pin,
+  ptoVta = null,
+  cbteTipos = [11, 12, 13],
+  cursor = null,
+  maxPorLote = 15,
+  isDemo = false,
+  ventasApp = []
+}) {
+  if (esModoDemoFacturas(cuit, pin, isDemo)) {
+    await esperar(450);
+    return simularImportacionArcaDemo({
+      modo: 'WSFE_SYNC',
+      ventasApp,
+      cuit
+    });
+  }
+
+  const res = await fetch(`${obtenerFacturasApiBaseUrl()}/import/wsfe`, {
+    method: 'POST',
+    headers: headersPortalFacturas(cuit, pin),
+    body: JSON.stringify({
+      cuit: cleanCUIT(cuit),
+      pin: String(pin || '').trim(),
+      ...(ptoVta ? { ptoVta: Number(ptoVta) } : {}),
+      cbteTipos,
+      cursor,
+      maxPorLote
+    })
+  });
+  const json = await res.json().catch(() => ({}));
+  return {
+    ...json,
+    httpStatus: res.status
+  };
+}
+
+export async function importarArchivoHistorialArca({
+  cuit,
+  pin,
+  file = null,
+  isDemo = false,
+  ventasApp = []
+}) {
+  if (esModoDemoFacturas(cuit, pin, isDemo)) {
+    await esperar(400);
+    return simularImportacionArcaDemo({
+      modo: 'ARCA_CSV',
+      ventasApp,
+      cuit
+    });
+  }
+
+  if (!file) {
+    return { ok: false, error: 'Seleccioná un archivo CSV o XLSX de ARCA.' };
+  }
+
+  const fd = new FormData();
+  fd.append('file', file);
+  fd.append('cuit', cleanCUIT(cuit));
+  fd.append('pin', String(pin || '').trim());
+
+  const res = await fetch(`${obtenerFacturasApiBaseUrl()}/import/file`, {
+    method: 'POST',
+    headers: {
+      'X-Portal-Cuit': cleanCUIT(cuit),
+      'X-Portal-Pin': String(pin || '').trim()
+    },
+    body: fd
+  });
+  const json = await res.json().catch(() => ({}));
+  return {
+    ...json,
+    httpStatus: res.status
+  };
+}
+
+export async function limpiarHistorialArcaImportado({ cuit, pin, origen = '', isDemo = false }) {
+  if (esModoDemoFacturas(cuit, pin, isDemo)) {
+    limpiarHistorialArcaDemo();
+    return { ok: true, demo: true, comprobantes: [], eliminados: 0 };
+  }
+
+  const res = await fetch(`${obtenerFacturasApiBaseUrl()}/history`, {
+    method: 'DELETE',
+    headers: headersPortalFacturas(cuit, pin),
+    body: JSON.stringify({
+      cuit: cleanCUIT(cuit),
+      pin: String(pin || '').trim(),
+      ...(origen ? { origen } : {})
+    })
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || !json.ok) {
+    throw new Error(json?.error || `No se pudo limpiar el historial (HTTP ${res.status}).`);
   }
   return json;
 }

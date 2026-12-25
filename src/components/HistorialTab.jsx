@@ -7,6 +7,7 @@ import {
   Eye,
   FileDown,
   FileText,
+  History,
   Search,
   Share2,
   X,
@@ -110,6 +111,7 @@ export default function HistorialTab({
   onDuplicarFactura = null,
   onAnularFactura = null,
   onDestrabarAnulacion = null,
+  onAbrirImportarHistorialArca = null,
   onToast
 }) {
   const [solapaEstado, setSolapaEstado] = useState(soloSolapa || solapaInicial); // 'ventas' | 'compras' | 'documentos'
@@ -351,7 +353,14 @@ export default function HistorialTab({
         condicionIvaReceptorId: condIvaIdRec
       },
       items: itemsFinal,
-      observaciones: item.observacion || '',
+      observaciones: item.esImportadoArca
+        ? [
+            item.observacion || '',
+            `Comprobante importado desde ${item.badgeOrigen || 'ARCA'} (constancia visual de referencia).`
+          ]
+            .filter(Boolean)
+            .join(' · ')
+        : item.observacion || '',
       arcaData: {
         tipoComprobante: item.tipoComprobante || 'Factura C',
         cbteTipo: item.cbteTipo || metaGuardada?.cbteTipo || null,
@@ -640,25 +649,37 @@ export default function HistorialTab({
 
       {/* Cabecera + Solapas Internas */}
       <section className="bg-white rounded-3xl shadow-sm border border-slate-200/80 p-4 space-y-3.5">
-        <div>
-          <h2 className="text-lg font-black text-petroleo leading-tight">
-            {soloSolapa === 'ventas'
-              ? 'Mis Facturas / Ventas'
-              : soloSolapa === 'compras'
-                ? 'Mis Gastos'
-                : soloSolapa === 'documentos'
-                  ? 'Documentos del Estudio'
-                  : 'Historial y Documentos'}
-          </h2>
-          <p className="text-xs text-slate-500">
-            {soloSolapa === 'ventas'
-              ? 'Consultá tus Facturas C, Notas de Crédito y descargá los PDFs.'
-              : soloSolapa === 'compras'
-                ? 'Consultá todos los tickets, facturas y extractos enviados al estudio.'
-                : soloSolapa === 'documentos'
-                  ? 'VEPs, Constancias y comprobantes enviados por el estudio.'
-                  : 'Consultá tus ventas, compras y todos los PDFs enviados por el estudio.'}
-          </p>
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h2 className="text-lg font-black text-petroleo leading-tight">
+              {soloSolapa === 'ventas'
+                ? 'Mis Facturas / Ventas'
+                : soloSolapa === 'compras'
+                  ? 'Mis Gastos'
+                  : soloSolapa === 'documentos'
+                    ? 'Documentos del Estudio'
+                    : 'Historial y Documentos'}
+            </h2>
+            <p className="text-xs text-slate-500">
+              {soloSolapa === 'ventas'
+                ? 'Consultá tus Facturas C, Notas de Crédito y descargá los PDFs.'
+                : soloSolapa === 'compras'
+                  ? 'Consultá todos los tickets, facturas y extractos enviados al estudio.'
+                  : soloSolapa === 'documentos'
+                    ? 'VEPs, Constancias y comprobantes enviados por el estudio.'
+                    : 'Consultá tus ventas, compras y todos los PDFs enviados por el estudio.'}
+            </p>
+          </div>
+          {solapa === 'ventas' && onAbrirImportarHistorialArca && (
+            <button
+              type="button"
+              onClick={onAbrirImportarHistorialArca}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#0F4C5C]/10 hover:bg-[#0F4C5C]/20 border border-[#0F4C5C]/25 text-[#0F4C5C] text-[11px] font-extrabold shrink-0 transition"
+            >
+              <History className="w-3.5 h-3.5 shrink-0" />
+              <span>Importar historial ARCA</span>
+            </button>
+          )}
         </div>
 
         {/* 1. Tres solapas internas (ocultas si se muestra una sección fija) */}
@@ -1007,6 +1028,11 @@ export default function HistorialTab({
                       <span className="text-[11px] font-extrabold text-petroleo">
                         {solapa === 'ventas' ? item.tipoComprobante : item.clasificacion}
                       </span>
+                      {solapa === 'ventas' && item.esImportadoArca && item.badgeOrigen && (
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[9px] font-extrabold bg-[#0F4C5C]/10 text-[#0F4C5C] border border-[#0F4C5C]/20">
+                          {item.badgeOrigen}
+                        </span>
+                      )}
                       {solapa === 'compras' && esGastoPersonalArt20IncE(item) && (
                         <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[9px] font-black uppercase bg-violet-100 text-violet-900 border border-violet-200">
                           Personal

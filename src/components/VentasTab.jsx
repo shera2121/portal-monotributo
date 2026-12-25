@@ -103,6 +103,7 @@ export default function VentasTab({
   onRefrescar,
   actualizando = false,
   onAbrirUpgradePlan,
+  onAbrirImportarHistorialArca = null,
   onToast
 }) {
   const defaultVistaPorUnidad = (unidad) =>
@@ -994,6 +995,7 @@ export default function VentasTab({
             onDuplicarFactura={handleDuplicarFactura}
             onAnularFactura={(v) => setFacturaAAnular(v)}
             onDestrabarAnulacion={handleDestrabarAnulacion}
+            onAbrirImportarHistorialArca={onAbrirImportarHistorialArca}
             onToast={onToast}
           />
         </ErrorBoundary>
