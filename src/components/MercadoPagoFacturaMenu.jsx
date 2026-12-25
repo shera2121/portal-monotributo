@@ -12,6 +12,7 @@ export default function MercadoPagoFacturaMenu({
   onVerFactura,
   onDescargarPdf,
   onCompartirWhatsApp,
+  onDuplicar,
   onAnularFactura,
   onVerNc,
   onDescargarNc
@@ -34,6 +35,7 @@ export default function MercadoPagoFacturaMenu({
       onVer={onVerFactura}
       onDescargarPdf={onDescargarPdf}
       onCompartirWhatsApp={onCompartirWhatsApp}
+      onDuplicar={onDuplicar}
       onAnular={onAnularFactura}
       onVerNc={onVerNc}
       onDescargarNcPdf={onDescargarNc}

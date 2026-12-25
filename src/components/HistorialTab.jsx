@@ -107,6 +107,7 @@ export default function HistorialTab({
   actualizando = false,
   anulacionesMapa = {},
   permiteDisenoFactura = false,
+  onDuplicarFactura = null,
   onAnularFactura = null,
   onDestrabarAnulacion = null,
   onToast
@@ -1101,6 +1102,11 @@ export default function HistorialTab({
                       onVer={() => setVisorFactura({ comprobante: item, estadoAnul })}
                       onDescargarPdf={() => handleDescargarPdf({ ...item, _solapa: 'ventas' })}
                       onCompartirWhatsApp={() => handleCompartirVentaWhatsApp(item)}
+                      onDuplicar={
+                        !esNotaCredito && onDuplicarFactura
+                          ? () => onDuplicarFactura(item)
+                          : undefined
+                      }
                       onAnular={() => onAnularFactura?.(item)}
                     />
                   </div>
@@ -1242,6 +1248,17 @@ export default function HistorialTab({
         onCompartirWhatsApp={() =>
           visorFactura?.comprobante &&
           handleCompartirVentaWhatsApp(visorFactura.comprobante)
+        }
+        onDuplicar={
+          visorFactura?.comprobante &&
+          !esNotaDeCreditoComprobante(visorFactura.comprobante) &&
+          onDuplicarFactura
+            ? () => {
+                const target = visorFactura.comprobante;
+                setVisorFactura(null);
+                onDuplicarFactura(target);
+              }
+            : null
         }
         onAnular={
           visorFactura?.comprobante &&

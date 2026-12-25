@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import {
   Ban,
   ChevronDown,
+  Copy,
   Download,
   Eye,
   FileText,
@@ -40,6 +41,7 @@ export default function ComprobanteActionMenu({
   onVer,
   onDescargarPdf,
   onCompartirWhatsApp,
+  onDuplicar,
   onAnular,
   onVerNc,
   onDescargarNcPdf
@@ -78,7 +80,13 @@ export default function ComprobanteActionMenu({
     }
     const rect = triggerRef.current.getBoundingClientRect();
     const menuWidth = 248;
-    const estHeight = esNc ? 168 : tieneNcEmitida && (onVerNc || onDescargarNcPdf) ? 304 : 236;
+    const estHeight = esNc
+      ? 168
+      : tieneNcEmitida && (onVerNc || onDescargarNcPdf)
+        ? 344
+        : onDuplicar
+          ? 276
+          : 236;
     let top = rect.bottom + 6;
     if (top + estHeight > window.innerHeight - 12 && rect.top - estHeight - 6 > 12) {
       top = rect.top - estHeight - 6;
@@ -188,6 +196,18 @@ export default function ComprobanteActionMenu({
         <MessageCircle className="w-4 h-4 text-emerald-600 shrink-0" />
         <span>Compartir</span>
       </button>
+
+      {!esNc && Boolean(onDuplicar) && (
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => ejecutar(onDuplicar)}
+          className="w-full px-3.5 py-2.5 text-left font-bold text-[#0F4C5C] hover:bg-petroleo-50 flex items-center gap-2.5 transition"
+        >
+          <Copy className="w-4 h-4 text-[#0F4C5C] shrink-0" />
+          <span>Duplicar</span>
+        </button>
+      )}
 
       {!esNc && (
         <>

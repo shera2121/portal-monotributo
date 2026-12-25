@@ -94,6 +94,7 @@ export default function CajaRapidaPanel({
   mpRefreshNonce = 0,
   onFacturarCobroMp = null,
   onPasarCobroMpACaja = null,
+  onDuplicarFactura = null,
   onAnularFacturaMp = null,
   onAgregarMovimiento,
   onAgregarAjusteEfectivo,
@@ -769,6 +770,7 @@ export default function CajaRapidaPanel({
           isDemo={isDemo}
           onFacturarCobroMp={onFacturarCobroMp}
           onPasarCobroMpACaja={onPasarCobroMpACaja}
+          onDuplicarFactura={onDuplicarFactura}
           onAnularFacturaMp={onAnularFacturaMp}
           onToast={onToast}
         />

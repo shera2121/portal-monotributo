@@ -43,8 +43,21 @@ import {
   vincularMovimientoCuadernoAMp,
   yaExisteCobroMpEnMovimientos
 } from '../utils/mercadoPagoBridge.js';
-import { updateMpPaymentState } from '../services/api.js';
+import {
+  cancelarFacturaColaArca,
+  eliminarBorradorFactura,
+  encolarFacturaArca,
+  guardarBorradorFactura,
+  listarBorradoresYColaFacturas,
+  reintentarFacturaColaArca,
+  updateMpPaymentState
+} from '../services/api.js';
+import {
+  MSG_EN_COLA_ARCA,
+  construirPrefillDesdeFacturaDuplicada
+} from '../utils/borradoresColaFacturas.js';
 import AnularFacturaModal from './AnularFacturaModal.jsx';
+import BorradoresColaFacturasPanel from './BorradoresColaFacturasPanel.jsx';
 import CajaRapidaPanel from './CajaRapidaPanel.jsx';
 import ClientesTab from './ClientesTab.jsx';
 import ErrorBoundary from './ErrorBoundary.jsx';
@@ -105,6 +118,162 @@ export default function VentasTab({
     leerAnulacionesLocales(cliente?.CUIT)
   );
   const [mpRefreshNonce, setMpRefreshNonce] = useState(0);
+  const [draftsFacturas, setDraftsFacturas] = useState([]);
+  const [colaArcaItems, setColaArcaItems] = useState([]);
+  const [procesandoBorradorColaId, setProcesandoBorradorColaId] = useState('');
+
+  const cargarBorradoresYCola = async () => {
+    const cuitCli = cliente?.CUIT || '';
+    if (!cuitCli) {
+      setDraftsFacturas([]);
+      setColaArcaItems([]);
+      return;
+    }
+    const res = await listarBorradoresYColaFacturas({
+      cuit: cuitCli,
+      pin: sesionPin,
+      isDemo
+    });
+    if (res?.ok) {
+      setDraftsFacturas(Array.isArray(res.drafts) ? res.drafts : []);
+      setColaArcaItems(Array.isArray(res.queue) ? res.queue : []);
+    }
+  };
+
+  useEffect(() => {
+    void cargarBorradoresYCola();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cliente?.CUIT, sesionPin, isDemo]);
+
+  const handleDuplicarFactura = (factura) => {
+    if (!factura) return;
+    const prefill = construirPrefillDesdeFacturaDuplicada(factura);
+    setPrefillVenta(prefill);
+    setVista('factura');
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
+  const handleGuardarBorrador = async ({ id, payload }) => {
+    const res = await guardarBorradorFactura({
+      cuit: cliente?.CUIT || '',
+      pin: sesionPin,
+      id,
+      payload,
+      isDemo
+    });
+    await cargarBorradoresYCola();
+    return res?.draft || null;
+  };
+
+  const handleEliminarBorrador = async ({ id, silencioso = false }) => {
+    if (!id) return;
+    setProcesandoBorradorColaId(id);
+    try {
+      await eliminarBorradorFactura({
+        cuit: cliente?.CUIT || '',
+        pin: sesionPin,
+        id,
+        isDemo
+      });
+      setDraftsFacturas((prev) => prev.filter((d) => d.id !== id));
+      if (!silencioso) onToast?.('Borrador eliminado.');
+    } catch (err) {
+      if (!silencioso) onToast?.(err?.message || 'No se pudo eliminar el borrador.', 'error');
+    } finally {
+      setProcesandoBorradorColaId('');
+    }
+  };
+
+  const handleEditarBorrador = (draft) => {
+    if (!draft?.payload) return;
+    setPrefillVenta({
+      ...draft.payload,
+      borradorId: draft.id,
+      origenTipo: 'BORRADOR'
+    });
+    setVista('factura');
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
+  const handleEncolarFacturaArca = async ({ clientRequestId, payload, lastError }) => {
+    const res = await encolarFacturaArca({
+      cuit: cliente?.CUIT || '',
+      pin: sesionPin,
+      clientRequestId,
+      payload,
+      lastError,
+      isDemo
+    });
+    await cargarBorradoresYCola();
+    onToast?.(MSG_EN_COLA_ARCA, 'info');
+    return res?.queueItem || null;
+  };
+
+  const handleReintentarCola = async (item) => {
+    if (!item?.clientRequestId) return;
+    setProcesandoBorradorColaId(item.clientRequestId);
+    try {
+      const res = await reintentarFacturaColaArca({
+        cuit: cliente?.CUIT || '',
+        pin: sesionPin,
+        clientRequestId: item.clientRequestId,
+        isDemo
+      });
+      if (res?.status === 'EMITIDA') {
+        onToast?.(
+          res.message ||
+            `Factura C ${res.nroFormateado || ''} emitida (CAE: ${res.cae || ''}).`,
+          'success'
+        );
+        setMpRefreshNonce((n) => n + 1);
+        onRefrescar?.();
+      } else {
+        onToast?.(res?.message || MSG_EN_COLA_ARCA, 'error');
+      }
+      await cargarBorradoresYCola();
+    } catch (err) {
+      onToast?.(err?.message || 'No se pudo reintentar la factura.', 'error');
+    } finally {
+      setProcesandoBorradorColaId('');
+    }
+  };
+
+  const handleCancelarCola = async (item) => {
+    if (!item?.clientRequestId) return;
+    setProcesandoBorradorColaId(item.clientRequestId);
+    try {
+      await cancelarFacturaColaArca({
+        cuit: cliente?.CUIT || '',
+        pin: sesionPin,
+        clientRequestId: item.clientRequestId,
+        isDemo
+      });
+      setColaArcaItems((prev) =>
+        prev.filter((it) => it.clientRequestId !== item.clientRequestId)
+      );
+      onToast?.('Factura quitada de la cola.');
+    } catch (err) {
+      onToast?.(err?.message || 'No se pudo cancelar de la cola.', 'error');
+    } finally {
+      setProcesandoBorradorColaId('');
+    }
+  };
+
+  const handleEditarColaRevision = (item) => {
+    if (!item?.payload) return;
+    setPrefillVenta({
+      ...item.payload,
+      origenTipo: 'REVISION_COLA'
+    });
+    setVista('factura');
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
 
   const esComercio = unidadActiva?.tipo === 'COMERCIO';
   const modalidadFacturacion = resolverModalidadFacturacion(cliente, {
@@ -503,6 +672,17 @@ export default function VentasTab({
         </button>
       </div>
 
+      <BorradoresColaFacturasPanel
+        drafts={draftsFacturas}
+        queueItems={colaArcaItems}
+        procesandoId={procesandoBorradorColaId}
+        onEditarBorrador={handleEditarBorrador}
+        onEliminarBorrador={(d) => handleEliminarBorrador({ id: d.id })}
+        onReintentarCola={handleReintentarCola}
+        onCancelarCola={handleCancelarCola}
+        onEditarColaRevision={handleEditarColaRevision}
+      />
+
       {permiteCuadernoCaja && vistaEfectiva === 'caja' && (
         <ErrorBoundary
           compacto
@@ -525,6 +705,7 @@ export default function VentasTab({
             mpRefreshNonce={mpRefreshNonce}
             onFacturarCobroMp={handleFacturarCobroMp}
             onPasarCobroMpACaja={handlePasarCobroMpACaja}
+            onDuplicarFactura={handleDuplicarFactura}
             onAnularFacturaMp={(factura, cobro) =>
               setFacturaAAnular({ ...factura, _mpPaymentId: cobro?.id || factura?._mpPaymentId || '' })
             }
@@ -686,7 +867,11 @@ export default function VentasTab({
             onGuardarPdfEstilizado={onGuardarPdfEstilizado}
             onAbrirUpgradePlan={onAbrirUpgradePlan}
             onAbrirDiseno={() => setModalDisenoGlobal(true)}
+            onDuplicarFactura={handleDuplicarFactura}
             onAnularFactura={(v) => setFacturaAAnular(v)}
+            onGuardarBorrador={handleGuardarBorrador}
+            onEliminarBorrador={handleEliminarBorrador}
+            onEncolarFacturaArca={handleEncolarFacturaArca}
             anulacionesMapa={anulacionesMapa}
             permiteDisenoFactura={permiteDisenoFactura}
             minPlanDiseno={minPlanDiseno}
@@ -760,6 +945,7 @@ export default function VentasTab({
             onRefrescar={onRefrescar}
             anulacionesMapa={anulacionesMapa}
             permiteDisenoFactura={permiteDisenoFactura}
+            onDuplicarFactura={handleDuplicarFactura}
             onAnularFactura={(v) => setFacturaAAnular(v)}
             onDestrabarAnulacion={handleDestrabarAnulacion}
             onToast={onToast}

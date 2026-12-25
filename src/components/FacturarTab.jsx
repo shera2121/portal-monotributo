@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   ChevronRight,
   Clock,
+  Copy,
   Download,
   Eye,
   FileCheck2,
@@ -20,6 +21,7 @@ import {
   Receipt,
   RefreshCw,
   Repeat,
+  Save,
   Share2,
   ShieldCheck,
   Users,
@@ -64,6 +66,12 @@ import {
   compartirComprobantePorWhatsApp,
   descargarPdfComprobanteDesdeVenta
 } from '../utils/facturaPdfActions.js';
+import {
+  MSG_EN_COLA_ARCA,
+  esFalloInfraestructuraArca,
+  generarClientRequestId,
+  normalizarConceptoFactura
+} from '../utils/borradoresColaFacturas.js';
 import { verificarBiometriaParaEmision } from '../utils/biometricAuth.js';
 import { compartirDocumento, descargarBlob } from '../utils/documentHelpers.js';
 import {
@@ -139,7 +147,11 @@ export default function FacturarTab({
   onGuardarPdfEstilizado,
   onAbrirUpgradePlan,
   onAbrirDiseno = null,
+  onDuplicarFactura = null,
   onAnularFactura = null,
+  onGuardarBorrador = null,
+  onEliminarBorrador = null,
+  onEncolarFacturaArca = null,
   anulacionesMapa = {},
   permiteDisenoFactura: permiteDisenoProp = null,
   minPlanDiseno: minPlanDisenoProp = null,
@@ -229,6 +241,7 @@ export default function FacturarTab({
   const [fecha, setFecha] = useState(getHoyISO());
   const [fechaDesde, setFechaDesde] = useState(rangoMes.inicio);
   const [fechaHasta, setFechaHasta] = useState(rangoMes.fin);
+  const [fechaVtoPago, setFechaVtoPago] = useState(rangoMes.fin);
   const [editandoFechasServicio, setEditandoFechasServicio] = useState(false);
   const [mostrarCambioDatosAuto, setMostrarCambioDatosAuto] = useState(false);
   const [mostrarSelectorRecientes, setMostrarSelectorRecientes] = useState(false);
@@ -316,6 +329,10 @@ export default function FacturarTab({
   const [importeStr, setImporteStr] = useState('');
   const [itemsFactura, setItemsFactura] = useState([]); // Ítems detallados heredados desde Presupuesto
   const [presupuestoOrigen, setPresupuestoOrigen] = useState(null); // { id, numero, receptorNombre }
+  const [borradorEditandoId, setBorradorEditandoId] = useState('');
+  const [guardandoBorrador, setGuardandoBorrador] = useState(false);
+  const [avisoDuplicada, setAvisoDuplicada] = useState('');
+  const [avisoEnColaArca, setAvisoEnColaArca] = useState('');
   const [visorComprobante, setVisorComprobante] = useState(null); // { comprobante, estadoAnul }
   const [mostrarDniOpcionalCF, setMostrarDniOpcionalCF] = useState(false);
   const [avisoPresupuestoConvertido, setAvisoPresupuestoConvertido] = useState('');
@@ -569,14 +586,28 @@ export default function FacturarTab({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [clientePreseleccionado]);
 
-  // Precargar automáticamente desde Caja Rápida (1-toque, Fiado cobrado o Facturación Agrupada)
+  // Precargar automáticamente desde Caja Rápida, Duplicar factura, Borrador o Error de cola
   useEffect(() => {
     if (!prefillVenta) return;
+    const esDuplicada = prefillVenta.origenTipo === 'DUPLICADA';
+    const conceptoPrefill = prefillVenta.concepto
+      ? normalizarConceptoFactura(prefillVenta.concepto)
+      : unidadEsComercio
+        ? 'Productos'
+        : 'Servicios';
+    const incluyeServiciosPrefill = conceptoPrefill !== 'Productos';
+
     setModoSeccion('factura');
     setTipoComprobante('Factura C');
     setFacturaAsociada('');
-    setFecha(getHoyISO());
-    setConcepto(unidadEsComercio ? 'Productos' : 'Servicios');
+    setFecha(esDuplicada ? getHoyISO() : prefillVenta.fecha || getHoyISO());
+    setConcepto(forzarServiciosArca ? 'Servicios' : conceptoPrefill);
+    if (esDuplicada || incluyeServiciosPrefill) {
+      setFechaDesde(esDuplicada ? rangoMes.inicio : prefillVenta.fechaDesde || rangoMes.inicio);
+      setFechaHasta(esDuplicada ? rangoMes.fin : prefillVenta.fechaHasta || rangoMes.fin);
+      setFechaVtoPago(esDuplicada ? rangoMes.fin : prefillVenta.fechaVtoPago || prefillVenta.fechaHasta || rangoMes.fin);
+    }
+
     const docPrefill = String(prefillVenta.receptorDocumento || '').replace(/\D/g, '');
     if (docPrefill.length === 11) {
       setReceptorTipo('CUIT / DNI específico');
@@ -604,7 +635,7 @@ export default function FacturarTab({
     }
     setMostrarDniOpcionalCF(Boolean(docPrefill.length >= 7 && docPrefill.length <= 8));
     setPresupuestoOrigen(
-      prefillVenta.presupuestoOrigenId || prefillVenta.presupuestoOrigenNumero
+      !esDuplicada && (prefillVenta.presupuestoOrigenId || prefillVenta.presupuestoOrigenNumero)
         ? {
             id: prefillVenta.presupuestoOrigenId || '',
             numero: prefillVenta.presupuestoOrigenNumero || '',
@@ -612,27 +643,46 @@ export default function FacturarTab({
           }
         : null
     );
+    setBorradorEditandoId(!esDuplicada ? String(prefillVenta.borradorId || '') : '');
     setCondicionVenta(prefillVenta.condicionVenta || 'Contado');
-    setEstadoPago('Cobrada');
-    setMontoParcialStr('');
-    setDescripcion(String(prefillVenta.descripcion || 'Ventas varias - Caja diaria'));
+    setEstadoPago(prefillVenta.estadoPago || 'Cobrada');
+    setMontoParcialStr(
+      prefillVenta.estadoPago === 'Pago Parcial' && prefillVenta.montoCancelado > 0
+        ? formatearImporteInputAR(Number(prefillVenta.montoCancelado))
+        : ''
+    );
+    setDescripcion(
+      esDuplicada
+        ? String(prefillVenta.descripcion || '')
+        : String(prefillVenta.descripcion || 'Ventas varias - Caja diaria')
+    );
     setImporteStr(
       prefillVenta.importe ? formatearImporteInputAR(Number(prefillVenta.importe)) : ''
     );
     setItemsFactura(Array.isArray(prefillVenta.items) ? prefillVenta.items : []);
-    const idsOrigen = Array.isArray(prefillVenta.movimientosCajaOrigenIds)
-      ? prefillVenta.movimientosCajaOrigenIds
-      : Array.isArray(prefillVenta.movimientosIds)
-        ? prefillVenta.movimientosIds
-        : [];
+    const idsOrigen = esDuplicada
+      ? []
+      : Array.isArray(prefillVenta.movimientosCajaOrigenIds)
+        ? prefillVenta.movimientosCajaOrigenIds
+        : Array.isArray(prefillVenta.movimientosIds)
+          ? prefillVenta.movimientosIds
+          : [];
     setMovimientosVinculadosIds(idsOrigen);
-    const mpIdsPrefill = Array.isArray(prefillVenta.mpPaymentIds) && prefillVenta.mpPaymentIds.length > 0
-      ? prefillVenta.mpPaymentIds.map((x) => String(x || '').trim()).filter(Boolean)
-      : prefillVenta.mpPaymentId
-        ? [String(prefillVenta.mpPaymentId).trim()]
-        : [];
+    const mpIdsPrefill = esDuplicada
+      ? []
+      : Array.isArray(prefillVenta.mpPaymentIds) && prefillVenta.mpPaymentIds.length > 0
+        ? prefillVenta.mpPaymentIds.map((x) => String(x || '').trim()).filter(Boolean)
+        : prefillVenta.mpPaymentId
+          ? [String(prefillVenta.mpPaymentId).trim()]
+          : [];
     setMpPaymentIdsOrigen(mpIdsPrefill);
-    setPrefillMedioCobro(String(prefillVenta.medioCobro || ''));
+    setPrefillMedioCobro(esDuplicada ? '' : String(prefillVenta.medioCobro || ''));
+    setAvisoDuplicada(
+      esDuplicada
+        ? `Factura duplicada desde ${prefillVenta.facturaDuplicadaNumero || 'anterior'}. Revisá los datos y tocá Emitir.`
+        : ''
+    );
+    setAvisoEnColaArca('');
     setUltimaFacturaEmitida(null);
     setSolicitudEstudioExito(null);
     setErrorModal('');
@@ -1116,6 +1166,8 @@ export default function FacturarTab({
     setFacturaRecienteSel('');
     setItemsFactura([]);
     setPresupuestoOrigen(null);
+    setBorradorEditandoId('');
+    setAvisoDuplicada('');
     setMostrarDniOpcionalCF(false);
     setMovimientosVinculadosIds([]);
     setMpPaymentIdsOrigen([]);
@@ -1228,7 +1280,7 @@ export default function FacturarTab({
       ventaId: movimientosVinculadosIds[0] || ''
     });
     if (!inicioCtrl.permitido) return;
-    const requestIdIntento = inicioCtrl.requestId;
+    const requestIdIntento = generarClientRequestId() || inicioCtrl.requestId;
 
     setErrorPdf('');
     setEnviando(true);
@@ -1255,13 +1307,22 @@ export default function FacturarTab({
             : 'Consumidor Final');
       const receptorDomicilioFinal = receptorDomicilio.trim();
       const conceptoFinal = forzarServiciosArca ? 'Servicios' : concepto;
-      const conceptoCodigoFinal = forzarServiciosArca ? 2 : conceptoFinal === 'Productos' ? 1 : 2;
-      const fechaDesdeFinal =
-        conceptoCodigoFinal === 2 ? fechaDesde || rangoMes.inicio : '';
-      const fechaHastaFinal =
-        conceptoCodigoFinal === 2 ? fechaHasta || rangoMes.fin : '';
+      const conceptoCodigoFinal = forzarServiciosArca
+        ? 2
+        : conceptoFinal === 'Productos y Servicios'
+          ? 3
+          : conceptoFinal === 'Productos'
+            ? 1
+            : 2;
+      const incluyeServiciosArca = conceptoCodigoFinal === 2 || conceptoCodigoFinal === 3;
+      const fechaDesdeFinal = incluyeServiciosArca ? fechaDesde || rangoMes.inicio : '';
+      const fechaHastaFinal = incluyeServiciosArca ? fechaHasta || rangoMes.fin : '';
+      const fechaVtoPagoFinal = incluyeServiciosArca
+        ? fechaVtoPago || fechaHastaFinal || rangoMes.fin
+        : '';
       const fchServDesdeArca = fechaDesdeFinal ? fechaDesdeFinal.replace(/-/g, '') : '';
       const fchServHastaArca = fechaHastaFinal ? fechaHastaFinal.replace(/-/g, '') : '';
+      const fchVtoPagoArca = fechaVtoPagoFinal ? fechaVtoPagoFinal.replace(/-/g, '') : '';
 
       const condicionVentaFinal =
         preVal.cbteTipo !== 13 && estadoPago === 'Pendiente de Cobro'
@@ -1269,6 +1330,7 @@ export default function FacturarTab({
           : condicionVenta;
 
       const payloadEnvio = {
+        clientRequestId: requestIdIntento,
         requestId: requestIdIntento,
         tipoComprobante: preVal.tipoComprobante,
         cbteTipo: preVal.cbteTipo,
@@ -1279,8 +1341,10 @@ export default function FacturarTab({
         fecha,
         fechaDesde: fechaDesdeFinal,
         fechaHasta: fechaHastaFinal,
+        fechaVtoPago: fechaVtoPagoFinal,
         FchServDesde: fchServDesdeArca,
         FchServHasta: fchServHastaArca,
+        FchVtoPago: fchVtoPagoArca,
         receptorTipo,
         receptorDocumento: docLimpioEnvio,
         receptorNombre: receptorNombreFinal,
@@ -1530,6 +1594,9 @@ export default function FacturarTab({
           .then((resAg) => resAg && setAgendaData(resAg))
           .catch(() => {});
       }
+      if (borradorEditandoId && onEliminarBorrador) {
+        void onEliminarBorrador({ id: borradorEditandoId, silencioso: true });
+      }
       resetearFormularioFactura();
     } catch (err) {
       if (
@@ -1546,6 +1613,33 @@ export default function FacturarTab({
         });
         return;
       }
+
+      // Resiliencia anti-caídas ARCA: ante fallo de infraestructura/timeout/5xx, guardar en EN_COLA_ARCA
+      const payloadActual = ultimoPayloadConfirmadoRef.current;
+      if (
+        preVal.cbteTipo === 11 &&
+        payloadActual &&
+        onEncolarFacturaArca &&
+        esFalloInfraestructuraArca(err)
+      ) {
+        try {
+          await onEncolarFacturaArca({
+            clientRequestId: payloadActual.clientRequestId || requestIdIntento,
+            payload: payloadActual,
+            lastError: err?.message || 'ARCA no respondió en este momento.'
+          });
+          if (borradorEditandoId && onEliminarBorrador) {
+            void onEliminarBorrador({ id: borradorEditandoId, silencioso: true });
+          }
+          setModalConfirmacion(false);
+          setAvisoEnColaArca(MSG_EN_COLA_ARCA);
+          resetearFormularioFactura();
+          return;
+        } catch {
+          // Si incluso la cola fallara, caer al mensaje clasificado habitual
+        }
+      }
+
       const clasif = clasificarErrorEmisionArca(err, { esModoAutomatico });
       setEstadoErrorEnvio(clasif);
       setErrorModal(clasif.mensajeUsuario);
@@ -1553,6 +1647,59 @@ export default function FacturarTab({
       controlEnvioRef.current?.finalizar();
       setEnviando(false);
       setOverlayMsg('');
+    }
+  };
+
+  const handleGuardarBorradorClick = async () => {
+    if (!onGuardarBorrador || guardandoBorrador) return;
+    setErrorForm('');
+    const conceptoFinal = forzarServiciosArca ? 'Servicios' : concepto;
+    const conceptoCodigoFinal = forzarServiciosArca
+      ? 2
+      : conceptoFinal === 'Productos y Servicios'
+        ? 3
+        : conceptoFinal === 'Productos'
+          ? 1
+          : 2;
+    const incluyeServiciosArca = conceptoCodigoFinal === 2 || conceptoCodigoFinal === 3;
+    const draftPayload = {
+      tipoComprobante: 'Factura C',
+      cbteTipo: 11,
+      puntoVenta: puntoVentaActivo,
+      concepto: conceptoFinal,
+      conceptoCodigo: conceptoCodigoFinal,
+      fecha: fecha || getHoyISO(),
+      fechaDesde: incluyeServiciosArca ? fechaDesde || rangoMes.inicio : '',
+      fechaHasta: incluyeServiciosArca ? fechaHasta || rangoMes.fin : '',
+      fechaVtoPago: incluyeServiciosArca ? fechaVtoPago || fechaHasta || rangoMes.fin : '',
+      receptorTipo,
+      receptorDocumento: String(receptorDocumento || '').replace(/\D/g, ''),
+      receptorNombre: receptorNombre.trim(),
+      receptorDomicilio: receptorDomicilio.trim(),
+      condicionIvaReceptorId: condicionIvaEfectivaId,
+      condicionIvaDescripcion: condicionIvaEfectivaDesc,
+      condicionVenta,
+      estadoPago,
+      montoCancelado: montoCanceladoFinal,
+      descripcion: descripcion.trim(),
+      items: itemsFactura,
+      importe: importeNum
+    };
+
+    setGuardandoBorrador(true);
+    try {
+      const saved = await onGuardarBorrador({
+        id: borradorEditandoId || undefined,
+        payload: draftPayload
+      });
+      if (saved?.id) {
+        setBorradorEditandoId(saved.id);
+      }
+      onToast?.('Borrador guardado. Podés retomarlo desde "Borradores y en cola".');
+    } catch (err) {
+      setErrorForm(err?.message || 'No se pudo guardar el borrador.');
+    } finally {
+      setGuardandoBorrador(false);
     }
   };
 
@@ -1967,6 +2114,11 @@ export default function FacturarTab({
                             ultimaFacturaEmitida.filename
                           )
                         }
+                        onDuplicar={
+                          !esNcEmit && onDuplicarFactura
+                            ? () => onDuplicarFactura(vEmitida)
+                            : undefined
+                        }
                         onAnular={() => onAnularFactura?.(vEmitida)}
                       />
                       <button
@@ -2135,6 +2287,40 @@ export default function FacturarTab({
                 ))}
               </select>
             )}
+          </div>
+        )}
+
+        {avisoDuplicada && (
+          <div className="p-3 rounded-2xl bg-[#FBF8CC]/80 border border-[#E36414]/40 text-xs font-bold text-[#0F4C5C] flex items-start justify-between gap-2">
+            <div className="flex items-start gap-2">
+              <Copy className="w-4 h-4 text-[#E36414] shrink-0 mt-0.5" />
+              <span>{avisoDuplicada}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setAvisoDuplicada('')}
+              className="text-[#0F4C5C]/70 hover:text-[#0F4C5C] shrink-0"
+              aria-label="Cerrar aviso de factura duplicada"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
+        {avisoEnColaArca && (
+          <div className="p-3 rounded-2xl bg-amber-50 border border-amber-300 text-xs font-bold text-amber-950 flex items-start justify-between gap-2">
+            <div className="flex items-start gap-2">
+              <Clock className="w-4 h-4 text-[#E36414] shrink-0 mt-0.5" />
+              <span>{avisoEnColaArca}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setAvisoEnColaArca('')}
+              className="text-amber-800 hover:text-amber-950 shrink-0"
+              aria-label="Cerrar aviso de cola ARCA"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
         )}
 
@@ -2506,7 +2692,7 @@ export default function FacturarTab({
                 <span className="leading-snug">
                   <strong className="text-petroleo">{concepto}</strong> ·{' '}
                   {fecha === hoyIso ? `Hoy ${formatFechaAR(fecha)}` : formatFechaAR(fecha)}
-                  {concepto === 'Servicios' ? ` · Período ${resumenPeriodoServicio}` : ''}
+                  {concepto !== 'Productos' ? ` · Período ${resumenPeriodoServicio}` : ''}
                 </span>
               </span>
               <button
@@ -2525,19 +2711,19 @@ export default function FacturarTab({
                     <label className="block text-[11px] font-extrabold text-slate-600 mb-1">
                       Tipo de venta
                     </label>
-                    <div className="grid grid-cols-2 gap-2">
-                      {['Productos', 'Servicios'].map((opt) => (
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {['Productos', 'Servicios', 'Productos y Servicios'].map((opt) => (
                         <button
                           key={opt}
                           type="button"
                           onClick={() => setConcepto(opt)}
-                          className={`py-2 px-2 rounded-xl border text-xs font-extrabold transition ${
+                          className={`py-2 px-1.5 rounded-xl border text-[11px] font-extrabold transition leading-tight ${
                             concepto === opt
                               ? 'bg-petroleo text-white border-petroleo'
                               : 'bg-white text-slate-600 border-slate-200'
                           }`}
                         >
-                          {opt}
+                          {opt === 'Productos y Servicios' ? 'Mixto' : opt}
                         </button>
                       ))}
                     </div>
@@ -2556,7 +2742,7 @@ export default function FacturarTab({
                   />
                 </div>
 
-                {concepto === 'Servicios' && (
+                {concepto !== 'Productos' && (
                   <div className="grid grid-cols-2 gap-3">
                     <div>
                       <label className="block text-[11px] font-extrabold text-slate-600 mb-1">
@@ -2579,6 +2765,18 @@ export default function FacturarTab({
                         required
                         value={fechaHasta}
                         onChange={(e) => setFechaHasta(e.target.value)}
+                        className="w-full px-2.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold focus:outline-none focus:border-petroleo"
+                      />
+                    </div>
+                    <div className="col-span-2">
+                      <label className="block text-[11px] font-extrabold text-slate-600 mb-1">
+                        Vencimiento de pago
+                      </label>
+                      <input
+                        type="date"
+                        required
+                        value={fechaVtoPago}
+                        onChange={(e) => setFechaVtoPago(e.target.value)}
                         className="w-full px-2.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold focus:outline-none focus:border-petroleo"
                       />
                     </div>
@@ -2752,6 +2950,17 @@ export default function FacturarTab({
           )}
 
           <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+            {tipoComprobante === 'Factura C' && onGuardarBorrador && (
+              <button
+                type="button"
+                disabled={guardandoBorrador || enviando}
+                onClick={handleGuardarBorradorClick}
+                className="sm:col-span-5 py-3.5 px-3 rounded-2xl bg-white hover:bg-[#FBF8CC]/70 disabled:opacity-50 text-[#0F4C5C] border-2 border-[#0F4C5C]/25 font-extrabold text-xs flex items-center justify-center gap-1.5 transition"
+              >
+                <Save className="w-4 h-4 shrink-0" />
+                <span>{guardandoBorrador ? 'Guardando...' : 'Guardar borrador'}</span>
+              </button>
+            )}
             <button
               type="submit"
               disabled={
@@ -2761,21 +2970,11 @@ export default function FacturarTab({
                 estadoPadron?.origen === 'invalido' ||
                 (receptorTipo === 'CUIT / DNI específico' && !docDigitosActual)
               }
-              className="sm:col-span-5 py-3.5 px-3 rounded-2xl bg-white hover:bg-petroleo-50 disabled:opacity-50 text-petroleo border-2 border-petroleo/25 font-extrabold text-xs flex items-center justify-center gap-1.5 transition"
-            >
-              <Eye className="w-4 h-4 shrink-0" />
-              <span>Ver cómo queda</span>
-            </button>
-            <button
-              type="submit"
-              disabled={
-                consultandoPadron ||
-                !validacionPrecioUnitario.ok ||
-                !condicionIvaEfectivaId ||
-                estadoPadron?.origen === 'invalido' ||
-                (receptorTipo === 'CUIT / DNI específico' && !docDigitosActual)
-              }
-              className="sm:col-span-7 py-4 px-4 rounded-2xl bg-ladrillo hover:bg-ladrillo-dark disabled:opacity-50 text-white font-extrabold text-sm shadow-md transition active:scale-[0.99]"
+              className={`${
+                tipoComprobante === 'Factura C' && onGuardarBorrador
+                  ? 'sm:col-span-7'
+                  : 'sm:col-span-12'
+              } py-4 px-4 rounded-2xl bg-ladrillo hover:bg-ladrillo-dark disabled:opacity-50 text-white font-extrabold text-sm shadow-md transition active:scale-[0.99]`}
             >
               {consultandoPadron
                 ? 'Buscando datos en ARCA...'
@@ -2961,6 +3160,11 @@ export default function FacturarTab({
                         onVer={() => setVisorComprobante({ comprobante: v, estadoAnul })}
                         onDescargarPdf={() => handleVerDescargarPdfVenta(v)}
                         onCompartirWhatsApp={() => handleCompartirPdfVenta(v)}
+                        onDuplicar={
+                          !esNc && onDuplicarFactura
+                            ? () => onDuplicarFactura(v)
+                            : undefined
+                        }
                         onAnular={() => onAnularFactura?.(v)}
                       />
                     </div>
@@ -3316,6 +3520,17 @@ export default function FacturarTab({
         onCompartirWhatsApp={() =>
           visorComprobante?.comprobante &&
           handleCompartirPdfVenta(visorComprobante.comprobante)
+        }
+        onDuplicar={
+          visorComprobante?.comprobante &&
+          !esNotaDeCreditoComprobante(visorComprobante.comprobante) &&
+          onDuplicarFactura
+            ? () => {
+                const target = visorComprobante.comprobante;
+                setVisorComprobante(null);
+                onDuplicarFactura(target);
+              }
+            : null
         }
         onAnular={
           visorComprobante?.comprobante &&

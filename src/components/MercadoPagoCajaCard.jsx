@@ -43,6 +43,7 @@ export default function MercadoPagoCajaCard({
   isDemo = false,
   onFacturarCobroMp,
   onPasarCobroMpACaja,
+  onDuplicarFactura = null,
   onAnularFacturaMp = null,
   onToast
 }) {
@@ -617,6 +618,11 @@ export default function MercadoPagoCajaCard({
                             onCompartirWhatsApp={() =>
                               handleCompartirComprobante(cobro.id, resuelto.factura)
                             }
+                            onDuplicar={
+                              resuelto.factura && onDuplicarFactura
+                                ? () => onDuplicarFactura(resuelto.factura)
+                                : undefined
+                            }
                             onAnular={() =>
                               resuelto.factura && onAnularFacturaMp?.(resuelto.factura, cobro)
                             }
@@ -730,6 +736,17 @@ export default function MercadoPagoCajaCard({
         }
         onCompartirWhatsApp={() =>
           visorModal && handleCompartirComprobante(visorModal.cobroId, visorModal.comprobante)
+        }
+        onDuplicar={
+          visorModal?.comprobante &&
+          Number(visorModal?.comprobante?.cbteTipo) !== 13 &&
+          onDuplicarFactura
+            ? () => {
+                const target = visorModal.comprobante;
+                setVisorModal(null);
+                onDuplicarFactura(target);
+              }
+            : null
         }
         onAnular={
           visorModal?.resuelto?.puedeAnular &&

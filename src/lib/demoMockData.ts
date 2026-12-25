@@ -12,6 +12,8 @@ import { TOPE_CATEGORIA_K_VIGENTE } from '../data/escalasMonotributo.js';
 
 export const DEMO_SESSION_STORAGE_KEY = 'gr_portal_demo_session_v1';
 export const DEMO_DB_SESSION_KEY = 'gr_portal_demo_db_session_v1';
+export const DEMO_FACTURAS_DRAFTS_KEY = 'gr_portal_demo_facturas_drafts_v1';
+export const DEMO_FACTURAS_QUEUE_KEY = 'gr_portal_demo_facturas_queue_v1';
 
 export const DEMO_RESERVED_CREDENTIALS = {
   cuit: '20000000000',
@@ -97,6 +99,8 @@ export function desactivarSesionDemoSessionStorage(): void {
     st.removeItem(`gr_cuaderno_ventas_v1_${DEMO_RESERVED_CREDENTIALS.cuit}`);
     st.removeItem('gr_portal_demo_mp_v1');
     st.removeItem(`gr_mp_mov_links_v1_${DEMO_RESERVED_CREDENTIALS.cuit}`);
+    st.removeItem(DEMO_FACTURAS_DRAFTS_KEY);
+    st.removeItem(DEMO_FACTURAS_QUEUE_KEY);
   } catch {
     // Ignorar
   }

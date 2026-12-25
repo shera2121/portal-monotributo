@@ -31,9 +31,18 @@ import {
   DEFAULT_RECEPTOR_ARCA_URL,
   MP_API_BASE_URL,
   DEFAULT_MP_API_BASE_URL,
+  PORTAL_FACTURAS_API_BASE_URL,
+  DEFAULT_PORTAL_FACTURAS_API_BASE_URL,
   USE_MOCK_DATA,
   DEMO_CREDENTIALS
 } from '../config.js';
+import {
+  generarClientRequestId,
+  guardarBorradoresDemo,
+  guardarColaArcaDemo,
+  leerBorradoresDemo,
+  leerColaArcaDemo
+} from '../utils/borradoresColaFacturas.js';
 import {
   MP_DEMO_STATE_KEY,
   crearCobrosDemoMercadoPago,
@@ -4012,6 +4021,320 @@ export async function updateMpPaymentState({
       error: json?.error || `No se pudo actualizar el estado del cobro (HTTP ${res.status}).`,
       errorCode: json?.errorCode || 'MP_PAYMENT_STATE_ERROR'
     };
+  }
+  return json;
+}
+
+/* ========================================================================== */
+/* BORRADORES Y COLA ANTI-CAÍDAS ARCA (CentroControlGR Redis / Modo Demo)     */
+/* ========================================================================== */
+
+function obtenerFacturasApiBaseUrl() {
+  return String(PORTAL_FACTURAS_API_BASE_URL || DEFAULT_PORTAL_FACTURAS_API_BASE_URL).replace(
+    /\/+$/,
+    ''
+  );
+}
+
+function esModoDemoFacturas(cuit, pin, isDemo) {
+  return Boolean(isDemo || estaEnModoDemo() || esCredencialDemoReservada(cuit, pin));
+}
+
+function headersPortalFacturas(cuit, pin) {
+  return {
+    'Content-Type': 'application/json',
+    'X-Portal-Cuit': cleanCUIT(cuit),
+    'X-Portal-Pin': String(pin || '').trim()
+  };
+}
+
+export async function listarBorradoresYColaFacturas({ cuit, pin, isDemo = false }) {
+  if (esModoDemoFacturas(cuit, pin, isDemo)) {
+    const drafts = leerBorradoresDemo();
+    const queue = leerColaArcaDemo().filter(
+      (it) => it && it.status !== 'EMITIDA' && it.status !== 'CANCELADA'
+    );
+    return { ok: true, demo: true, drafts, queue };
+  }
+
+  try {
+    const res = await fetch(`${obtenerFacturasApiBaseUrl()}/drafts`, {
+      method: 'GET',
+      headers: headersPortalFacturas(cuit, pin)
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || !json.ok) {
+      return {
+        ok: false,
+        drafts: [],
+        queue: [],
+        error: json?.error || `No se pudieron leer borradores/cola (HTTP ${res.status}).`
+      };
+    }
+    return {
+      ok: true,
+      drafts: Array.isArray(json.drafts) ? json.drafts : [],
+      queue: Array.isArray(json.queue) ? json.queue : []
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      drafts: [],
+      queue: [],
+      error: err?.message || 'Error de red consultando borradores y cola.'
+    };
+  }
+}
+
+export async function guardarBorradorFactura({ cuit, pin, id = '', payload = {}, isDemo = false }) {
+  if (esModoDemoFacturas(cuit, pin, isDemo)) {
+    const nowIso = new Date().toISOString();
+    const drafts = leerBorradoresDemo();
+    const idFinal = String(id || '').trim() || `DRF-DEMO-${Date.now()}`;
+    const idx = drafts.findIndex((d) => d.id === idFinal);
+    const record = {
+      id: idFinal,
+      cuit: cleanCUIT(cuit) || DEMO_RESERVED_CREDENTIALS.cuit,
+      payload,
+      createdAt: idx >= 0 ? drafts[idx].createdAt : nowIso,
+      updatedAt: nowIso
+    };
+    const next = idx >= 0 ? drafts.map((d, i) => (i === idx ? record : d)) : [record, ...drafts];
+    guardarBorradoresDemo(next);
+    return { ok: true, demo: true, draft: record, mensaje: DEMO_SIMULATED_ACTION_MESSAGE };
+  }
+
+  const res = await fetch(`${obtenerFacturasApiBaseUrl()}/drafts`, {
+    method: 'POST',
+    headers: headersPortalFacturas(cuit, pin),
+    body: JSON.stringify({
+      cuit: cleanCUIT(cuit),
+      pin: String(pin || '').trim(),
+      id: id || undefined,
+      payload
+    })
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || !json.ok) {
+    throw new Error(json?.error || `No se pudo guardar el borrador (HTTP ${res.status}).`);
+  }
+  return json;
+}
+
+export async function eliminarBorradorFactura({ cuit, pin, id, isDemo = false }) {
+  const targetId = String(id || '').trim();
+  if (!targetId) return { ok: false, error: 'Falta id de borrador.' };
+
+  if (esModoDemoFacturas(cuit, pin, isDemo)) {
+    const next = leerBorradoresDemo().filter((d) => d.id !== targetId);
+    guardarBorradoresDemo(next);
+    return { ok: true, demo: true, deleted: true, id: targetId };
+  }
+
+  const res = await fetch(
+    `${obtenerFacturasApiBaseUrl()}/drafts?id=${encodeURIComponent(targetId)}`,
+    {
+      method: 'DELETE',
+      headers: headersPortalFacturas(cuit, pin),
+      body: JSON.stringify({
+        cuit: cleanCUIT(cuit),
+        pin: String(pin || '').trim(),
+        id: targetId
+      })
+    }
+  );
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || !json.ok) {
+    throw new Error(json?.error || `No se pudo eliminar el borrador (HTTP ${res.status}).`);
+  }
+  return json;
+}
+
+export async function encolarFacturaArca({
+  cuit,
+  pin,
+  clientRequestId = '',
+  payload = {},
+  lastError = '',
+  isDemo = false
+}) {
+  const reqId = String(clientRequestId || '').trim() || generarClientRequestId();
+
+  if (esModoDemoFacturas(cuit, pin, isDemo)) {
+    const nowIso = new Date().toISOString();
+    const queue = leerColaArcaDemo();
+    const existing = queue.find((it) => it.clientRequestId === reqId);
+    const record = {
+      clientRequestId: reqId,
+      cuit: cleanCUIT(cuit) || DEMO_RESERVED_CREDENTIALS.cuit,
+      status: 'EN_COLA_ARCA',
+      payload,
+      attempts: existing ? Number(existing.attempts || 0) + 1 : 1,
+      maxAttempts: 20,
+      createdAt: existing ? existing.createdAt : nowIso,
+      updatedAt: nowIso,
+      lastAttemptAt: nowIso,
+      expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+      lastError:
+        lastError || 'ARCA no respondió en este momento (simulación Demo).',
+      hadAmbiguousTimeout: true,
+      result: null
+    };
+    const next = [record, ...queue.filter((it) => it.clientRequestId !== reqId)];
+    guardarColaArcaDemo(next);
+    return { ok: true, demo: true, queueItem: record };
+  }
+
+  const res = await fetch(`${obtenerFacturasApiBaseUrl()}/queue`, {
+    method: 'POST',
+    headers: headersPortalFacturas(cuit, pin),
+    body: JSON.stringify({
+      cuit: cleanCUIT(cuit),
+      pin: String(pin || '').trim(),
+      action: 'ENQUEUE',
+      clientRequestId: reqId,
+      payload,
+      lastError: lastError || undefined,
+      hadAmbiguousTimeout: true
+    })
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || !json.ok) {
+    throw new Error(json?.error || `No se pudo encolar la factura (HTTP ${res.status}).`);
+  }
+  return json;
+}
+
+export async function reintentarFacturaColaArca({
+  cuit,
+  pin,
+  clientRequestId,
+  isDemo = false
+}) {
+  const reqId = String(clientRequestId || '').trim();
+  if (!reqId) throw new Error('Falta clientRequestId.');
+
+  if (esModoDemoFacturas(cuit, pin, isDemo)) {
+    const queue = leerColaArcaDemo();
+    const item = queue.find((it) => it.clientRequestId === reqId);
+    if (!item) {
+      return { ok: false, demo: true, status: 'VALIDATION_ERROR', message: 'Ítem no encontrado en cola Demo.' };
+    }
+    if (item.status === 'EMITIDA' && item.result) {
+      return {
+        ok: true,
+        demo: true,
+        status: 'EMITIDA',
+        idempotent: true,
+        clientRequestId: reqId,
+        ...item.result,
+        queueItem: item
+      };
+    }
+
+    const resInv = await requestInvoice({
+      cuit: DEMO_RESERVED_CREDENTIALS.cuit,
+      pin: DEMO_RESERVED_CREDENTIALS.pin,
+      payload: {
+        ...(item.payload || {}),
+        isDemo: true,
+        emitirDemoConCae: true,
+        requestId: reqId
+      }
+    });
+
+    const result = {
+      cbteTipo: 11,
+      ptoVta: Number(item.payload?.puntoVenta) || 2,
+      nroComprobante: Number((String(resInv.nroFormateado || '').split('-')[1] || 1)),
+      nroFormateado: resInv.nroFormateado || '00002-00000099',
+      cae: resInv.cae || '',
+      caeVto: resInv.vtoCae || '',
+      emittedAt: new Date().toISOString()
+    };
+
+    const nextQueue = queue.map((it) =>
+      it.clientRequestId === reqId
+        ? {
+            ...it,
+            status: 'EMITIDA',
+            attempts: Number(it.attempts || 0) + 1,
+            lastAttemptAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+            lastError: '',
+            result
+          }
+        : it
+    );
+    guardarColaArcaDemo(nextQueue);
+
+    if (item.payload?.mpPaymentId) {
+      await updateMpPaymentState({
+        cuit: DEMO_RESERVED_CREDENTIALS.cuit,
+        pin: DEMO_RESERVED_CREDENTIALS.pin,
+        paymentId: item.payload.mpPaymentId,
+        state: 'FACTURADO',
+        cae: result.cae,
+        cbteNro: result.nroFormateado,
+        requestId: reqId,
+        isDemo: true
+      }).catch(() => {});
+    }
+
+    return {
+      ok: true,
+      demo: true,
+      status: 'EMITIDA',
+      clientRequestId: reqId,
+      ...result,
+      portalData: resInv.portalData,
+      item: resInv.item,
+      message: `Modo Demo: factura emitida desde cola con CAE simulado ${result.cae}.`
+    };
+  }
+
+  const res = await fetch(`${obtenerFacturasApiBaseUrl()}/queue`, {
+    method: 'POST',
+    headers: headersPortalFacturas(cuit, pin),
+    body: JSON.stringify({
+      cuit: cleanCUIT(cuit),
+      pin: String(pin || '').trim(),
+      action: 'RETRY',
+      clientRequestId: reqId
+    })
+  });
+  const json = await res.json().catch(() => ({}));
+  return json;
+}
+
+export async function cancelarFacturaColaArca({ cuit, pin, clientRequestId, isDemo = false }) {
+  const reqId = String(clientRequestId || '').trim();
+  if (!reqId) throw new Error('Falta clientRequestId.');
+
+  if (esModoDemoFacturas(cuit, pin, isDemo)) {
+    const queue = leerColaArcaDemo();
+    const next = queue.map((it) =>
+      it.clientRequestId === reqId
+        ? { ...it, status: 'CANCELADA', updatedAt: new Date().toISOString() }
+        : it
+    );
+    guardarColaArcaDemo(next);
+    return { ok: true, demo: true, clientRequestId: reqId };
+  }
+
+  const res = await fetch(`${obtenerFacturasApiBaseUrl()}/queue`, {
+    method: 'POST',
+    headers: headersPortalFacturas(cuit, pin),
+    body: JSON.stringify({
+      cuit: cleanCUIT(cuit),
+      pin: String(pin || '').trim(),
+      action: 'CANCEL',
+      clientRequestId: reqId
+    })
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || !json.ok) {
+    throw new Error(json?.error || `No se pudo cancelar de la cola (HTTP ${res.status}).`);
   }
   return json;
 }

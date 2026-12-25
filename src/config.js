@@ -81,6 +81,16 @@ export const MP_API_BASE_URL = String(
 ).replace(/\/+$/, '');
 
 /**
+ * 2G. URL BASE DE BORRADORES Y COLA ANTI-CAÍDAS ARCA (Centro de Control Vercel)
+ * Persistencia aislada por CUIT en Redis (pf:) con protección anti-duplicados.
+ */
+export const DEFAULT_PORTAL_FACTURAS_API_BASE_URL =
+  'https://centro-contro-lgr.vercel.app/api/portal/facturas';
+export const PORTAL_FACTURAS_API_BASE_URL = String(
+  metaEnv.VITE_PORTAL_FACTURAS_API_BASE_URL || DEFAULT_PORTAL_FACTURAS_API_BASE_URL
+).replace(/\/+$/, '');
+
+/**
  * 3. MODO DE FACTURACIÓN DIRECTA CON ARCA (SEGURIDAD)
  * MANTENER EN false: Por seguridad contable, todas las solicitudes de
  * Facturas C y Notas de Crédito C ingresan con estado "Solicitada"

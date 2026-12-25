@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   Ban,
   CheckCircle2,
+  Copy,
   Download,
   FileText,
   MessageCircle,
@@ -33,6 +34,7 @@ export default function ComprobantePreviewModal({
   ocupado = false,
   onDescargarPdf,
   onCompartirWhatsApp,
+  onDuplicar = null,
   onAnular = null,
   onCerrar
 }) {
@@ -276,6 +278,18 @@ export default function ComprobantePreviewModal({
               <span>Compartir</span>
             </button>
           </div>
+
+          {!esNc && onDuplicar && (
+            <button
+              type="button"
+              disabled={ocupado}
+              onClick={onDuplicar}
+              className="w-full py-2.5 rounded-2xl border border-[#0F4C5C]/25 bg-petroleo-50 hover:bg-petroleo/15 text-[#0F4C5C] font-extrabold inline-flex items-center justify-center gap-1.5 transition"
+            >
+              <Copy className="w-4 h-4 shrink-0" />
+              <span>Duplicar</span>
+            </button>
+          )}
 
           {!esNc && !estaAnulada && onAnular && (
             <button
