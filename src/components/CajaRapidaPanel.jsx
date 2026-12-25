@@ -92,7 +92,9 @@ export default function CajaRapidaPanel({
   esModoAutomatico = false,
   sesionPin = '',
   mpRefreshNonce = 0,
+  queuedMpPaymentIds = [],
   onFacturarCobroMp = null,
+  onFacturarCobrosMpAgrupados = null,
   onPasarCobroMpACaja = null,
   onDuplicarFactura = null,
   onAnularFacturaMp = null,
@@ -768,7 +770,9 @@ export default function CajaRapidaPanel({
           permiteDisenoFactura={permiteDisenoFactura}
           refreshNonce={mpRefreshNonce}
           isDemo={isDemo}
+          queuedMpPaymentIds={queuedMpPaymentIds}
           onFacturarCobroMp={onFacturarCobroMp}
+          onFacturarCobrosMpAgrupados={onFacturarCobrosMpAgrupados}
           onPasarCobroMpACaja={onPasarCobroMpACaja}
           onDuplicarFactura={onDuplicarFactura}
           onAnularFacturaMp={onAnularFacturaMp}

@@ -173,7 +173,9 @@ export function normalizarCobroMpFrontend(raw = {}) {
 
   const estadoUp = String(raw?.estado || raw?.state || 'PENDIENTE').trim().toUpperCase();
   const estado =
-    estadoUp === 'FACTURADO' || estadoUp === 'DESCARTADO' ? estadoUp : 'PENDIENTE';
+    estadoUp === 'FACTURADO' || estadoUp === 'YA_FACTURADO' || estadoUp === 'DESCARTADO'
+      ? estadoUp
+      : 'PENDIENTE';
 
   return {
     id,
@@ -200,6 +202,8 @@ export function normalizarCobroMpFrontend(raw = {}) {
     cbteNro: raw?.cbteNro ? String(raw.cbteNro) : '',
     requestId: raw?.requestId ? String(raw.requestId) : '',
     motivoDescarte: raw?.motivoDescarte ? String(raw.motivoDescarte) : '',
+    referenciaComprobante: raw?.referenciaComprobante ? String(raw.referenciaComprobante) : '',
+    marcadoYaFacturadoEn: raw?.marcadoYaFacturadoEn ? String(raw.marcadoYaFacturadoEn) : '',
     invoice: raw?.invoice && typeof raw.invoice === 'object' ? raw.invoice : null,
     creditNote: raw?.creditNote && typeof raw.creditNote === 'object' ? raw.creditNote : null,
     previousInvoices: Array.isArray(raw?.previousInvoices) ? raw.previousInvoices : []
@@ -310,7 +314,13 @@ export function resolverFacturaDeCobroMp(cobroRaw = null, ventas = [], cuit = ''
           unidadId: String(inv?.unidadId || '').trim(),
           unidadExplotacion: String(inv?.unidadExplotacion || matchVenta?.unidadExplotacion || '').trim(),
           tipoUnidad: String(inv?.tipoUnidad || matchVenta?.tipoUnidad || '').trim(),
-          _mpPaymentId: cobro.id
+          _mpPaymentId: cobro.id,
+          _mpPaymentIds:
+            Array.isArray(inv?.mpPaymentIds) && inv.mpPaymentIds.length > 0
+              ? Array.from(new Set(inv.mpPaymentIds.map((x) => String(x || '').trim()).filter(Boolean)))
+              : cobro.id
+                ? [cobro.id]
+                : []
         }
       : null;
 
@@ -347,19 +357,102 @@ export function resolverFacturaDeCobroMp(cobroRaw = null, ventas = [], cuit = ''
     puedeCompartir: Boolean(factura),
     puedeAnular: Boolean(tieneDatosMinimosFactura && !yaAnulada && !anulacionPedida),
     motivoNoAnular,
-    puedeDevolverAPendientes: Boolean(cobro.estado === 'FACTURADO' && yaAnulada),
+    puedeDevolverAPendientes: Boolean(
+      (cobro.estado === 'FACTURADO' && yaAnulada) ||
+        cobro.estado === 'YA_FACTURADO'
+    ),
+    esAgrupada: Boolean(factura?._mpPaymentIds && factura._mpPaymentIds.length > 1),
     previousInvoices: prevList,
     ultimaAnulacionPrevia
   };
 }
 
 /**
- * Devuelve únicamente cobros pendientes directos (excluye Mercado Libre por defecto).
+ * Devuelve únicamente cobros pendientes directos elegibles para facturación en lote:
+ * excluye FACTURADO, YA_FACTURADO, DESCARTADO, Mercado Libre por defecto y cobros en cola ARCA.
  */
-export function filtrarCobrosMpSeleccionablesRapido(cobros = []) {
+export function filtrarCobrosMpSeleccionablesRapido(cobros = [], options = {}) {
+  const queuedSet = new Set(
+    (Array.isArray(options?.queuedPaymentIds) ? options.queuedPaymentIds : [])
+      .map((x) => String(x || '').trim())
+      .filter(Boolean)
+  );
   return (Array.isArray(cobros) ? cobros : [])
     .map(normalizarCobroMpFrontend)
-    .filter((c) => c.id && c.estado === 'PENDIENTE' && !c.origenMercadoLibre);
+    .filter(
+      (c) =>
+        Boolean(c.id) &&
+        c.estado === 'PENDIENTE' &&
+        !c.origenMercadoLibre &&
+        !queuedSet.has(c.id)
+    );
+}
+
+/**
+ * Construye el prefill consolidado para Factura C a partir de 1 o más cobros MP seleccionados.
+ * Usa siempre la suma exacta del importe BRUTO facturable y Consumidor Final por defecto.
+ */
+export function construirPrefillFacturaAgrupadaDesdeCobrosMp(cobros = []) {
+  const lista = (Array.isArray(cobros) ? cobros : [])
+    .map(normalizarCobroMpFrontend)
+    .filter((c) => Boolean(c.id) && c.montoFacturable > 0);
+  if (lista.length === 0) return null;
+
+  const ids = Array.from(new Set(lista.map((c) => c.id)));
+  const totalBruto = Math.round(lista.reduce((acc, c) => acc + c.montoFacturable, 0) * 100) / 100;
+  const totalNeto =
+    Math.round(lista.reduce((acc, c) => acc + c.montoNetoAcreditado, 0) * 100) / 100;
+
+  const fechasUnicas = Array.from(
+    new Set(
+      lista
+        .map((c) => {
+          const f = String(c.dateApproved || c.dateCreated || '').slice(0, 10);
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(f)) return '';
+          const [, m, d] = f.split('-');
+          return `${d}/${m}`;
+        })
+        .filter(Boolean)
+    )
+  ).slice(0, 3);
+
+  const n = ids.length;
+  const descripcion =
+    n === 1
+      ? lista[0].descripcion || `Cobro Mercado Pago (${lista[0].metodoLegible})`
+      : `Ventas cobradas por Mercado Pago (${n} cobros${
+          fechasUnicas.length > 0 ? ` · ${fechasUnicas.join(', ')}` : ''
+        })`;
+
+  return {
+    origenTipo: 'MP_AGRUPADO',
+    tipoComprobante: 'Factura C',
+    receptorTipo: 'Consumidor Final',
+    receptorDocumento: '',
+    receptorNombre: '',
+    receptorDomicilio: '',
+    docTipo: 99,
+    docNro: 0,
+    condicionIvaReceptorId: 5,
+    condicionIvaDescripcion: 'Consumidor Final',
+    importe: totalBruto,
+    mpTotalNeto: totalNeto,
+    mpCantidadCobros: n,
+    descripcion,
+    condicionVenta: 'Transferencia / Mercado Pago',
+    medioCobro: 'Transferencia / QR',
+    mpPaymentId: ids[0],
+    mpPaymentIds: ids,
+    items: lista.map((c) => ({
+      descripcion: c.descripcion || `Cobro ${c.metodoLegible}`,
+      cantidad: 1,
+      precioUnitario: c.montoFacturable
+    })),
+    movimientosIds: [],
+    movimientosCajaOrigenIds: [],
+    presupuestoOrigenId: '',
+    borradorId: ''
+  };
 }
 
 /**

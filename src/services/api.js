@@ -3603,6 +3603,34 @@ export function obtenerMpApiBaseUrl() {
   ).replace(/\/+$/, '');
 }
 
+function crearCobrosInicialesMpDemo() {
+  const base = crearCobrosDemoMercadoPago();
+  const hace50Min = new Date(Date.now() - 50 * 60 * 1000).toISOString();
+  return [
+    base[0],
+    {
+      id: 'demo-mp-1004',
+      dateCreated: hace50Min,
+      dateApproved: hace50Min,
+      status: 'approved',
+      montoFacturable: 14000,
+      montoNetoAcreditado: 13888,
+      comisionesMp: 112,
+      moneda: 'ARS',
+      descripcion: 'Insumos — QR local',
+      metodoLegible: 'QR',
+      paymentTypeId: 'account_money',
+      paymentMethodId: 'account_money',
+      pointOfInteractionType: 'INSTORE',
+      origenMercadoLibre: false,
+      etiquetaOrigen: '',
+      excluirPorDefectoFacturacion: false,
+      estado: 'PENDIENTE'
+    },
+    ...base.slice(1)
+  ];
+}
+
 function leerEstadoMpDemo() {
   try {
     const raw =
@@ -3619,7 +3647,7 @@ function leerEstadoMpDemo() {
   return {
     connected: false,
     sandbox: true,
-    payments: crearCobrosDemoMercadoPago()
+    payments: crearCobrosInicialesMpDemo()
   };
 }
 
@@ -3637,17 +3665,19 @@ function resumirCobrosMpLocal(payments = []) {
   const list = Array.isArray(payments) ? payments.map(normalizarCobroMpFrontend) : [];
   let pendientes = 0;
   let facturados = 0;
+  let yaFacturados = 0;
   let descartados = 0;
   let mercadoLibrePendientes = 0;
   for (const p of list) {
     if (p.estado === 'FACTURADO') facturados += 1;
+    else if (p.estado === 'YA_FACTURADO') yaFacturados += 1;
     else if (p.estado === 'DESCARTADO') descartados += 1;
     else {
       pendientes += 1;
       if (p.origenMercadoLibre) mercadoLibrePendientes += 1;
     }
   }
-  return { pendientes, facturados, descartados, mercadoLibrePendientes };
+  return { pendientes, facturados, yaFacturados, descartados, mercadoLibrePendientes };
 }
 
 export async function getMpStatus({ cuit = '', pin = '', isDemo = false } = {}) {
@@ -3696,7 +3726,7 @@ export async function startMpOAuth({ cuit = '', pin = '', unidadId = '', isDemo 
       payments:
         Array.isArray(demo.payments) && demo.payments.length > 0
           ? demo.payments
-          : crearCobrosDemoMercadoPago()
+          : crearCobrosInicialesMpDemo()
     };
     guardarEstadoMpDemo(next);
     return {
@@ -3809,22 +3839,33 @@ export async function updateMpPaymentState({
   cuit = '',
   pin = '',
   paymentId = '',
+  paymentIds = [],
   state = 'PENDIENTE',
   action = 'SET_STATE',
   cae = '',
   cbteNro = '',
   requestId = '',
   motivo = '',
+  referenciaComprobante = '',
+  reopenOnCreditNote = false,
   invoice = null,
   creditNote = null,
   isDemo = false
 } = {}) {
   const actionUp = String(action || 'SET_STATE').trim().toUpperCase();
+  const normalizedIds = Array.from(
+    new Set(
+      (Array.isArray(paymentIds) && paymentIds.length > 0 ? paymentIds : [paymentId])
+        .map((x) => String(x || '').trim())
+        .filter(Boolean)
+    )
+  );
+  const hasBatch = Array.isArray(paymentIds) && paymentIds.length > 0;
 
   if (estaEnModoDemo() || isDemo === true) {
     const demo = leerEstadoMpDemo();
-    const list = Array.isArray(demo.payments) ? demo.payments : crearCobrosDemoMercadoPago();
-    const targetId = String(paymentId || '').trim();
+    const list = Array.isArray(demo.payments) ? demo.payments : crearCobrosInicialesMpDemo();
+    const targetId = normalizedIds[0] || String(paymentId || '').trim();
     const existing = list.find((p) => String(p.id) === targetId);
 
     if (actionUp === 'REGISTER_CREDIT_NOTE') {
@@ -3836,7 +3877,23 @@ export async function updateMpPaymentState({
           error: 'El cobro no tiene una Factura C activa.'
         };
       }
-      if (existing.creditNote?.estado === 'EMITIDA') {
+      // Expandir hermanos si la factura era agrupada
+      const groupSet = new Set(normalizedIds);
+      for (const idItem of Array.from(groupSet)) {
+        const found = list.find((p) => String(p.id) === idItem);
+        if (Array.isArray(found?.invoice?.mpPaymentIds)) {
+          for (const sib of found.invoice.mpPaymentIds) {
+            const cleanSib = String(sib || '').trim();
+            if (cleanSib) groupSet.add(cleanSib);
+          }
+        }
+      }
+      const groupIds = Array.from(groupSet);
+      const shouldReopen =
+        (reopenOnCreditNote === true || groupIds.length >= 2) &&
+        creditNote?.estado !== 'PEDIDA';
+
+      if (existing.creditNote?.estado === 'EMITIDA' && !shouldReopen) {
         const sameNc =
           (creditNote?.cae && existing.creditNote.cae === creditNote.cae) ||
           (creditNote?.cbteNro && existing.creditNote.cbteNro === creditNote.cbteNro);
@@ -3860,19 +3917,69 @@ export async function updateMpPaymentState({
           creditNote?.facturaAsociada || existing.invoice?.cbteNro || existing.cbteNro || '',
         emitidaEn: new Date().toISOString()
       };
-      const updated = list.map((p) =>
-        String(p.id) === targetId ? { ...p, creditNote: ncObj } : p
-      );
+      const nowIso = new Date().toISOString();
+      const updated = list.map((p) => {
+        if (!groupSet.has(String(p.id))) return p;
+        if (shouldReopen) {
+          const prevEntry = {
+            invoice: p.invoice || {
+              cbteTipo: 11,
+              cbteNro: p.cbteNro || '',
+              cae: p.cae || ''
+            },
+            creditNote: ncObj,
+            reopenedAt: nowIso
+          };
+          return {
+            ...p,
+            estado: 'PENDIENTE',
+            cae: '',
+            cbteNro: '',
+            requestId: '',
+            invoice: null,
+            creditNote: null,
+            previousInvoices: [...(p.previousInvoices || []), prevEntry]
+          };
+        }
+        return { ...p, creditNote: ncObj };
+      });
       guardarEstadoMpDemo({ ...demo, payments: updated });
       return {
         ok: true,
         demo: true,
+        reopened: shouldReopen,
+        count: groupIds.length,
         mensaje: DEMO_SIMULATED_ACTION_MESSAGE,
-        paymentState: { paymentId: targetId, state: 'FACTURADO', creditNote: ncObj }
+        paymentState: {
+          paymentId: targetId,
+          state: shouldReopen ? 'PENDIENTE' : 'FACTURADO',
+          creditNote: shouldReopen ? null : ncObj
+        }
       };
     }
 
     if (actionUp === 'REOPEN_TO_PENDING') {
+      if (existing?.estado === 'YA_FACTURADO' || existing?.estado === 'DESCARTADO') {
+        const updated = list.map((p) =>
+          String(p.id) === targetId
+            ? {
+                ...p,
+                estado: 'PENDIENTE',
+                referenciaComprobante: '',
+                marcadoYaFacturadoEn: '',
+                motivoDescarte: ''
+              }
+            : p
+        );
+        guardarEstadoMpDemo({ ...demo, payments: updated });
+        return {
+          ok: true,
+          demo: true,
+          mensaje: DEMO_SIMULATED_ACTION_MESSAGE,
+          paymentState: { paymentId: targetId, state: 'PENDIENTE' }
+        };
+      }
+
       if (
         !existing ||
         existing.estado !== 'FACTURADO' ||
@@ -3886,72 +3993,53 @@ export async function updateMpPaymentState({
             'Solo se puede devolver a pendientes un cobro cuya Factura C ya fue anulada con Nota de Crédito C.'
         };
       }
-      const historyEntry = {
-        invoice: existing.invoice || {
-          cbteTipo: 11,
-          cbteNro: existing.cbteNro || '',
-          cae: existing.cae || ''
-        },
-        creditNote: existing.creditNote,
-        reopenedAt: new Date().toISOString()
-      };
-      const previousInvoices = [...(existing.previousInvoices || []), historyEntry];
-      const updated = list.map((p) =>
-        String(p.id) === targetId
-          ? {
-              ...p,
-              estado: 'PENDIENTE',
-              cae: '',
-              cbteNro: '',
-              requestId: '',
-              invoice: null,
-              creditNote: null,
-              previousInvoices
-            }
-          : p
-      );
+      const groupSet = new Set(normalizedIds);
+      if (Array.isArray(existing.invoice?.mpPaymentIds)) {
+        for (const sib of existing.invoice.mpPaymentIds) {
+          const cleanSib = String(sib || '').trim();
+          if (cleanSib) groupSet.add(cleanSib);
+        }
+      }
+      const nowIso = new Date().toISOString();
+      let lastPrevious = [];
+      const updated = list.map((p) => {
+        if (!groupSet.has(String(p.id))) return p;
+        const historyEntry = {
+          invoice: p.invoice || {
+            cbteTipo: 11,
+            cbteNro: p.cbteNro || '',
+            cae: p.cae || ''
+          },
+          creditNote: p.creditNote || existing.creditNote,
+          reopenedAt: nowIso
+        };
+        const previousInvoices = [...(p.previousInvoices || []), historyEntry];
+        if (String(p.id) === targetId) lastPrevious = previousInvoices;
+        return {
+          ...p,
+          estado: 'PENDIENTE',
+          cae: '',
+          cbteNro: '',
+          requestId: '',
+          invoice: null,
+          creditNote: null,
+          previousInvoices
+        };
+      });
       guardarEstadoMpDemo({ ...demo, payments: updated });
       return {
         ok: true,
         demo: true,
         mensaje: DEMO_SIMULATED_ACTION_MESSAGE,
-        paymentState: { paymentId: targetId, state: 'PENDIENTE', previousInvoices }
+        paymentState: { paymentId: targetId, state: 'PENDIENTE', previousInvoices: lastPrevious }
       };
     }
 
-    let carriedPrevDemo = Array.isArray(existing?.previousInvoices)
-      ? [...existing.previousInvoices]
-      : [];
-
-    if (existing?.estado === 'FACTURADO' && state !== 'FACTURADO') {
-      return {
-        ok: false,
-        demo: true,
-        alreadyInvoiced: true,
-        errorCode: 'ALREADY_INVOICED',
-        error: 'Este cobro de Mercado Pago ya fue facturado anteriormente.'
-      };
-    }
-
-    if (existing?.estado === 'FACTURADO' && state === 'FACTURADO') {
-      const sameInvDemo =
-        (cae && existing.cae && cae === existing.cae) ||
-        (requestId && existing.requestId && requestId === existing.requestId) ||
-        (!cae && !requestId);
-      if (!sameInvDemo && existing.creditNote?.estado === 'EMITIDA') {
-        carriedPrevDemo = [
-          ...carriedPrevDemo,
-          {
-            invoice: existing.invoice || {
-              cbteTipo: 11,
-              cbteNro: existing.cbteNro || '',
-              cae: existing.cae || ''
-            },
-            creditNote: existing.creditNote,
-            reopenedAt: new Date().toISOString()
-          }
-        ];
-      } else if (!sameInvDemo) {
+    // Validación atómica para todos los IDs del lote antes de mutar
+    const idSet = new Set(normalizedIds);
+    for (const idItem of normalizedIds) {
+      const cur = list.find((p) => String(p.id) === idItem);
+      if (cur?.estado === 'FACTURADO' && state !== 'FACTURADO') {
         return {
           ok: false,
           demo: true,
@@ -3960,28 +4048,73 @@ export async function updateMpPaymentState({
           error: 'Este cobro de Mercado Pago ya fue facturado anteriormente.'
         };
       }
+      if (cur?.estado === 'FACTURADO' && state === 'FACTURADO') {
+        const sameInvDemo =
+          (cae && cur.cae && cae === cur.cae) ||
+          (requestId && cur.requestId && requestId === cur.requestId) ||
+          (!cae && !requestId);
+        if (!sameInvDemo && cur.creditNote?.estado !== 'EMITIDA') {
+          return {
+            ok: false,
+            demo: true,
+            alreadyInvoiced: true,
+            errorCode: 'ALREADY_INVOICED',
+            error: `El cobro ${idItem} de Mercado Pago ya fue facturado anteriormente.`
+          };
+        }
+      }
     }
 
-    const updated = list.map((p) =>
-      String(p.id) === targetId
-        ? {
-            ...p,
-            estado: state,
-            cae: state === 'FACTURADO' ? cae || invoice?.cae || p.cae || '' : '',
-            cbteNro: state === 'FACTURADO' ? cbteNro || invoice?.cbteNro || p.cbteNro || '' : '',
-            requestId:
-              state === 'FACTURADO' ? requestId || invoice?.requestId || p.requestId || '' : '',
-            motivoDescarte: motivo || p.motivoDescarte || '',
-            invoice: state === 'FACTURADO' ? invoice || p.invoice || null : null,
-            creditNote: state === 'FACTURADO' ? null : p.creditNote || null,
-            previousInvoices: carriedPrevDemo
-          }
-        : p
-    );
+    const nowIso = new Date().toISOString();
+    const refClean =
+      state === 'YA_FACTURADO' ? String(referenciaComprobante || '').trim().slice(0, 80) : '';
+    const invoiceGroup =
+      state === 'FACTURADO'
+        ? { ...(invoice || {}), mpPaymentIds: normalizedIds }
+        : null;
+
+    const updated = list.map((p) => {
+      if (!idSet.has(String(p.id))) return p;
+      let carriedPrevDemo = Array.isArray(p.previousInvoices) ? [...p.previousInvoices] : [];
+      if (p.estado === 'FACTURADO' && state === 'FACTURADO' && p.creditNote?.estado === 'EMITIDA') {
+        const sameInv =
+          (cae && p.cae && cae === p.cae) ||
+          (requestId && p.requestId && requestId === p.requestId);
+        if (!sameInv) {
+          carriedPrevDemo = [
+            ...carriedPrevDemo,
+            {
+              invoice: p.invoice || {
+                cbteTipo: 11,
+                cbteNro: p.cbteNro || '',
+                cae: p.cae || ''
+              },
+              creditNote: p.creditNote,
+              reopenedAt: nowIso
+            }
+          ];
+        }
+      }
+      return {
+        ...p,
+        estado: state,
+        cae: state === 'FACTURADO' ? cae || invoice?.cae || p.cae || '' : '',
+        cbteNro: state === 'FACTURADO' ? cbteNro || invoice?.cbteNro || p.cbteNro || '' : '',
+        requestId:
+          state === 'FACTURADO' ? requestId || invoice?.requestId || p.requestId || '' : '',
+        motivoDescarte: state === 'DESCARTADO' ? motivo || p.motivoDescarte || '' : '',
+        referenciaComprobante: refClean,
+        marcadoYaFacturadoEn: state === 'YA_FACTURADO' ? nowIso : '',
+        invoice: state === 'FACTURADO' ? invoiceGroup : null,
+        creditNote: state === 'FACTURADO' ? null : null,
+        previousInvoices: carriedPrevDemo
+      };
+    });
     guardarEstadoMpDemo({ ...demo, payments: updated });
     return {
       ok: true,
       demo: true,
+      count: normalizedIds.length,
       mensaje: DEMO_SIMULATED_ACTION_MESSAGE,
       paymentState: {
         paymentId: targetId,
@@ -3989,8 +4122,9 @@ export async function updateMpPaymentState({
         cae,
         cbteNro,
         requestId,
-        invoice,
-        previousInvoices: carriedPrevDemo
+        referenciaComprobante: refClean,
+        marcadoYaFacturadoEn: state === 'YA_FACTURADO' ? nowIso : '',
+        invoice: invoiceGroup
       }
     };
   }
@@ -4001,13 +4135,16 @@ export async function updateMpPaymentState({
     body: JSON.stringify({
       cuit: cleanCUIT(cuit),
       pin: String(pin || '').trim(),
-      paymentId: String(paymentId || '').trim(),
+      paymentId: targetId || String(paymentId || '').trim(),
+      ...(hasBatch ? { paymentIds: normalizedIds } : {}),
       action: actionUp,
       ...(actionUp === 'SET_STATE' ? { state } : {}),
       cae: cae || undefined,
       cbteNro: cbteNro || undefined,
       requestId: requestId || undefined,
       motivo: motivo || undefined,
+      referenciaComprobante: referenciaComprobante || undefined,
+      reopenOnCreditNote: reopenOnCreditNote || undefined,
       invoice: invoice || undefined,
       creditNote: creditNote || undefined
     })

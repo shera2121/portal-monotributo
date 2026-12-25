@@ -333,6 +333,7 @@ export default function FacturarTab({
   const [guardandoBorrador, setGuardandoBorrador] = useState(false);
   const [avisoDuplicada, setAvisoDuplicada] = useState('');
   const [avisoEnColaArca, setAvisoEnColaArca] = useState('');
+  const [avisoMpAgrupado, setAvisoMpAgrupado] = useState('');
   const [visorComprobante, setVisorComprobante] = useState(null); // { comprobante, estadoAnul }
   const [mostrarDniOpcionalCF, setMostrarDniOpcionalCF] = useState(false);
   const [avisoPresupuestoConvertido, setAvisoPresupuestoConvertido] = useState('');
@@ -680,6 +681,15 @@ export default function FacturarTab({
     setAvisoDuplicada(
       esDuplicada
         ? `Factura duplicada desde ${prefillVenta.facturaDuplicadaNumero || 'anterior'}. Revisá los datos y tocá Emitir.`
+        : ''
+    );
+    setAvisoMpAgrupado(
+      prefillVenta.origenTipo === 'MP_AGRUPADO' && mpIdsPrefill.length > 0
+        ? `Agrupando ${mpIdsPrefill.length} ${
+            mpIdsPrefill.length === 1 ? 'cobro' : 'cobros'
+          } de Mercado Pago por ${formatARS(
+            Number(prefillVenta.importe) || 0
+          )} bruto. Revisá concepto (Productos / Servicios), fechas y datos del receptor antes de confirmar (si corresponde por tope ARCA, identificá al Consumidor Final).`
         : ''
     );
     setAvisoEnColaArca('');
@@ -1168,6 +1178,7 @@ export default function FacturarTab({
     setPresupuestoOrigen(null);
     setBorradorEditandoId('');
     setAvisoDuplicada('');
+    setAvisoMpAgrupado('');
     setMostrarDniOpcionalCF(false);
     setMovimientosVinculadosIds([]);
     setMpPaymentIdsOrigen([]);
@@ -2287,6 +2298,23 @@ export default function FacturarTab({
                 ))}
               </select>
             )}
+          </div>
+        )}
+
+        {avisoMpAgrupado && (
+          <div className="p-3 rounded-2xl bg-[#FBF8CC] border-2 border-[#E36414]/45 text-xs font-bold text-[#0F4C5C] flex items-start justify-between gap-2">
+            <div className="flex items-start gap-2">
+              <Receipt className="w-4 h-4 text-[#E36414] shrink-0 mt-0.5" />
+              <span className="leading-snug">{avisoMpAgrupado}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setAvisoMpAgrupado('')}
+              className="text-[#0F4C5C]/70 hover:text-[#0F4C5C] shrink-0"
+              aria-label="Cerrar aviso de cobros agrupados"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
         )}
 

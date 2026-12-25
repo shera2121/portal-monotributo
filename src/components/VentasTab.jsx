@@ -38,6 +38,7 @@ import {
 } from '../utils/planFeatures.js';
 import {
   construirMovimientoCuadernoDesdeCobroMp,
+  construirPrefillFacturaAgrupadaDesdeCobrosMp,
   construirPrefillFacturaDesdeCobroMp,
   obtenerMpPaymentIdDeMovimiento,
   vincularMovimientoCuadernoAMp,
@@ -144,6 +145,30 @@ export default function VentasTab({
     void cargarBorradoresYCola();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cliente?.CUIT, sesionPin, isDemo]);
+
+  const queuedMpPaymentIds = Array.from(
+    new Set(
+      (Array.isArray(colaArcaItems) ? colaArcaItems : [])
+        .filter((it) => it && it.status === 'EN_COLA_ARCA')
+        .flatMap((it) => {
+          const p = it.payload || {};
+          const arr = Array.isArray(p.mpPaymentIds) ? p.mpPaymentIds : [];
+          return p.mpPaymentId ? [p.mpPaymentId, ...arr] : arr;
+        })
+        .map((x) => String(x || '').trim())
+        .filter(Boolean)
+    )
+  );
+
+  const handleFacturarCobrosMpAgrupados = (cobros = []) => {
+    const prefill = construirPrefillFacturaAgrupadaDesdeCobrosMp(cobros);
+    if (!prefill) return;
+    setPrefillVenta(prefill);
+    setVista('factura');
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
 
   const handleDuplicarFactura = (factura) => {
     if (!factura) return;
@@ -369,14 +394,29 @@ export default function VentasTab({
       });
     }
 
-    if (mpPayIdVinculado && cuitCli) {
+    const mpIdsVinculados = Array.from(
+      new Set(
+        [
+          ...(Array.isArray(facturaAAnular?._mpPaymentIds) ? facturaAAnular._mpPaymentIds : []),
+          ...(Array.isArray(info?.mpPaymentIds) ? info.mpPaymentIds : []),
+          mpPayIdVinculado
+        ]
+          .map((x) => String(x || '').trim())
+          .filter(Boolean)
+      )
+    );
+
+    if (mpIdsVinculados.length > 0 && cuitCli) {
       const ncNroFmt = String(info.ncNumero || '').trim();
       const pvNc = Number((ncNroFmt.match(/^(\d{1,5})-/) || [])[1]) || Number(facturaAAnular?.puntoVenta) || 1;
+      const esAnulacionAgrupada = mpIdsVinculados.length >= 2 && info.tipo === 'EMITIDA';
       updateMpPaymentState({
         cuit: cuitCli,
         pin: sesionPin,
-        paymentId: mpPayIdVinculado,
+        paymentId: mpIdsVinculados[0],
+        paymentIds: mpIdsVinculados,
         action: 'REGISTER_CREDIT_NOTE',
+        reopenOnCreditNote: esAnulacionAgrupada,
         creditNote: {
           cbteTipo: 13,
           tipoComprobante: 'Nota de Crédito C',
@@ -396,6 +436,11 @@ export default function VentasTab({
         .then((resMp) => {
           if (resMp && resMp.ok === false) {
             onToast?.(resMp.error || 'No se pudo vincular la Nota de Crédito al cobro de Mercado Pago.', 'error');
+          } else if (esAnulacionAgrupada) {
+            onToast?.(
+              `Nota de Crédito emitida: los ${mpIdsVinculados.length} cobros de Mercado Pago volvieron a Pendientes.`,
+              'success'
+            );
           }
         })
         .catch(() => {
@@ -703,7 +748,9 @@ export default function VentasTab({
             esModoAutomatico={modalidadFacturacion.esAutomatico}
             sesionPin={sesionPin}
             mpRefreshNonce={mpRefreshNonce}
+            queuedMpPaymentIds={queuedMpPaymentIds}
             onFacturarCobroMp={handleFacturarCobroMp}
+            onFacturarCobrosMpAgrupados={handleFacturarCobrosMpAgrupados}
             onPasarCobroMpACaja={handlePasarCobroMpACaja}
             onDuplicarFactura={handleDuplicarFactura}
             onAnularFacturaMp={(factura, cobro) =>
@@ -820,39 +867,38 @@ export default function VentasTab({
                   tipoUnidad: info?.tipoUnidad || '',
                   ventaId: info?.ventaId || '',
                   requestId: info?.solicitudRef || '',
-                  esPendienteEstudio: esPedidoEstudio
+                  esPendienteEstudio: esPedidoEstudio,
+                  mpPaymentIds: mpIds
                 };
-                Promise.all(
-                  mpIds.map((pid) =>
-                    updateMpPaymentState({
-                      cuit: cliente.CUIT,
-                      pin: sesionPin,
-                      paymentId: pid,
-                      state: 'FACTURADO',
-                      cae: info?.cae || '',
-                      cbteNro: info?.numeroComprobante || '',
-                      requestId: info?.solicitudRef || '',
-                      invoice: invoiceMeta,
-                      isDemo
-                    })
-                      .then((resMp) => {
-                        if (resMp && resMp.ok === false) {
-                          onToast?.(
-                            resMp.error || 'No se pudo actualizar el cobro de Mercado Pago a Facturado.',
-                            'error'
-                          );
-                        }
-                      })
-                      .catch(() => {
-                        onToast?.(
-                          'No se pudo actualizar el cobro de Mercado Pago a Facturado.',
-                          'error'
-                        );
-                      })
-                  )
-                ).finally(() => {
-                  setMpRefreshNonce((n) => n + 1);
-                });
+                updateMpPaymentState({
+                  cuit: cliente.CUIT,
+                  pin: sesionPin,
+                  paymentId: mpIds[0],
+                  paymentIds: mpIds,
+                  state: 'FACTURADO',
+                  cae: info?.cae || '',
+                  cbteNro: info?.numeroComprobante || '',
+                  requestId: info?.solicitudRef || '',
+                  invoice: invoiceMeta,
+                  isDemo
+                })
+                  .then((resMp) => {
+                    if (resMp && resMp.ok === false) {
+                      onToast?.(
+                        resMp.error || 'No se pudo actualizar los cobros de Mercado Pago a Facturado.',
+                        'error'
+                      );
+                    }
+                  })
+                  .catch(() => {
+                    onToast?.(
+                      'No se pudo actualizar los cobros de Mercado Pago a Facturado.',
+                      'error'
+                    );
+                  })
+                  .finally(() => {
+                    setMpRefreshNonce((n) => n + 1);
+                  });
               }
             }}
             onAprobarPresupuestoComoVenta={handleAprobarPresupuestoComoVenta}
