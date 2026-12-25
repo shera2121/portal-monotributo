@@ -41,6 +41,9 @@ import {
   esBienDeUsoGasto,
   esGastoPersonalArt20IncE
 } from '../utils/ocrMapper.js';
+import { compartirComprobantePorWhatsApp } from '../utils/facturaPdfActions.js';
+import ComprobanteActionMenu from './ComprobanteActionMenu.jsx';
+import ComprobantePreviewModal from './ComprobantePreviewModal.jsx';
 import LoadingOverlay from './LoadingOverlay.jsx';
 
 const FILTROS_TIPO_DOCUMENTO = ['Todos', 'VEP', 'Constancia', 'F. 184', 'F. 152', 'Factura / NC'];
@@ -118,6 +121,7 @@ export default function HistorialTab({
   const [filtroTipoGasto, setFiltroTipoGasto] = useState('Todos');
   const [busqueda, setBusqueda] = useState('');
   const [visorItem, setVisorItem] = useState(null);
+  const [visorFactura, setVisorFactura] = useState(null); // { comprobante, estadoAnul }
   const [overlayMsg, setOverlayMsg] = useState('');
   const [errorPdf, setErrorPdf] = useState('');
 
@@ -477,6 +481,33 @@ export default function HistorialTab({
           res.method === 'download-fallback'
             ? `PDF descargado para compartir: ${nombreArchivo}`
             : 'Comprobante listo para compartir.'
+        );
+      }
+    } catch (err) {
+      const msg = err?.message || String(err) || 'Error desconocido al compartir el PDF.';
+      setErrorPdf(`No se pudo generar o compartir el PDF diseñado: ${msg}`);
+      onToast(`Error PDF: ${msg}`, 'error');
+    } finally {
+      setOverlayMsg('');
+    }
+  };
+
+  const handleCompartirVentaWhatsApp = async (item) => {
+    setErrorPdf('');
+    setOverlayMsg('Preparando comprobante para compartir...');
+    try {
+      const res = await compartirComprobantePorWhatsApp({
+        item,
+        cliente,
+        permiteDisenoFactura
+      });
+      if (res?.shared) {
+        onToast(
+          res.method === 'whatsapp-url'
+            ? 'Resumen listo para enviar por WhatsApp.'
+            : res.method === 'download-fallback'
+              ? `PDF descargado para compartir: ${res.filename}`
+              : 'Comprobante listo para compartir.'
         );
       }
     } catch (err) {
@@ -944,6 +975,9 @@ export default function HistorialTab({
             const est = obtenerEstiloEstado(item.estado);
             const EstadoIcon = est.Icon;
             const esNotaCredito = solapa === 'ventas' && esNotaDeCreditoComprobante(item);
+            const esVentaEmitida =
+              solapa === 'ventas' &&
+              (String(item.estado || '').toLowerCase().includes('emitida') || Boolean(item.cae));
             const estadoAnul =
               solapa === 'ventas'
                 ? obtenerEstadoAnulacionFactura(item, ventas, anulacionesMapa)
@@ -993,7 +1027,7 @@ export default function HistorialTab({
                   {estadoAnul.anulada ? (
                     <span className="inline-flex items-center gap-1 text-[10px] font-extrabold px-2.5 py-1 rounded-full border bg-red-100 text-red-900 border-red-200 shrink-0">
                       <XCircle className="w-3 h-3" />
-                      Anulada{estadoAnul.ncNumero ? ` (${estadoAnul.ncNumero})` : ''}
+                      Anulada{estadoAnul.ncNumero ? ` · NC C ${estadoAnul.ncNumero}` : ''}
                     </span>
                   ) : estadoAnul.anulacionPedida ? (
                     <span className="inline-flex items-center gap-1 text-[10px] font-extrabold px-2.5 py-1 rounded-full border bg-amber-100 text-amber-950 border-amber-300 shrink-0">
@@ -1053,34 +1087,40 @@ export default function HistorialTab({
                   </div>
                 )}
 
-                {/* Acciones: Ver archivo / PDF + Compartir */}
-                <div className="grid grid-cols-2 gap-2 pt-0.5">
-                  <button
-                    type="button"
-                    onClick={() => setVisorItem({ ...item, _solapa: solapa })}
-                    className="py-2.5 px-3 rounded-xl bg-petroleo-50 hover:bg-petroleo-100 text-petroleo font-extrabold text-xs flex items-center justify-center gap-1.5 transition"
-                  >
-                    <Eye className="w-3.5 h-3.5" />
-                    <span>Ver archivo / PDF</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleCompartir(item)}
-                    className="py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-extrabold text-xs flex items-center justify-center gap-1.5 transition"
-                  >
-                    <Share2 className="w-3.5 h-3.5" />
-                    <span>Compartir</span>
-                  </button>
-                </div>
-
-                {solapa === 'ventas' && estadoAnul.puedeAnular && onAnularFactura && (
-                  <div className="text-center pt-0.5">
+                {/* Acciones: menú unificado estilo Vili en Ventas emitidas; clásico en Compras o solicitudes pendientes */}
+                {esVentaEmitida ? (
+                  <div className="pt-0.5 flex items-center justify-start">
+                    <ComprobanteActionMenu
+                      comprobante={item}
+                      esNotaCredito={esNotaCredito}
+                      estaAnulada={estadoAnul.anulada}
+                      anulacionPedida={estadoAnul.anulacionPedida}
+                      ncNumero={estadoAnul.ncNumero}
+                      puedeAnular={!esNotaCredito && estadoAnul.puedeAnular && Boolean(onAnularFactura)}
+                      compact
+                      onVer={() => setVisorFactura({ comprobante: item, estadoAnul })}
+                      onDescargarPdf={() => handleDescargarPdf({ ...item, _solapa: 'ventas' })}
+                      onCompartirWhatsApp={() => handleCompartirVentaWhatsApp(item)}
+                      onAnular={() => onAnularFactura?.(item)}
+                    />
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 gap-2 pt-0.5">
                     <button
                       type="button"
-                      onClick={() => onAnularFactura(item)}
-                      className="text-[11px] font-extrabold text-red-700 hover:text-red-900 underline"
+                      onClick={() => setVisorItem({ ...item, _solapa: solapa })}
+                      className="py-2.5 px-3 rounded-xl bg-petroleo-50 hover:bg-petroleo-100 text-petroleo font-extrabold text-xs flex items-center justify-center gap-1.5 transition"
                     >
-                      ¿Te equivocaste en algo? Anular esta factura
+                      <Eye className="w-3.5 h-3.5" />
+                      <span>Ver archivo / PDF</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleCompartir(item)}
+                      className="py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-extrabold text-xs flex items-center justify-center gap-1.5 transition"
+                    >
+                      <Share2 className="w-3.5 h-3.5" />
+                      <span>Compartir</span>
                     </button>
                   </div>
                 )}
@@ -1183,6 +1223,40 @@ export default function HistorialTab({
           </div>
         </div>
       )}
+      {/* MODAL VISTA PREVIA VISUAL DE FACTURA / NC C (no descarga al abrir) */}
+      <ComprobantePreviewModal
+        abierto={Boolean(visorFactura)}
+        comprobante={
+          visorFactura?.comprobante
+            ? {
+                ...visorFactura.comprobante,
+                _anulada: Boolean(visorFactura.estadoAnul?.anulada),
+                _anuladaNcNumero: visorFactura.estadoAnul?.ncNumero || ''
+              }
+            : null
+        }
+        onDescargarPdf={() =>
+          visorFactura?.comprobante &&
+          handleDescargarPdf({ ...visorFactura.comprobante, _solapa: 'ventas' })
+        }
+        onCompartirWhatsApp={() =>
+          visorFactura?.comprobante &&
+          handleCompartirVentaWhatsApp(visorFactura.comprobante)
+        }
+        onAnular={
+          visorFactura?.comprobante &&
+          !esNotaDeCreditoComprobante(visorFactura.comprobante) &&
+          visorFactura.estadoAnul?.puedeAnular &&
+          onAnularFactura
+            ? () => {
+                const target = visorFactura.comprobante;
+                setVisorFactura(null);
+                onAnularFactura(target);
+              }
+            : null
+        }
+        onCerrar={() => setVisorFactura(null)}
+      />
     </div>
   );
 }

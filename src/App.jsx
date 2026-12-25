@@ -169,6 +169,20 @@ function esRutaOcultaAdmin() {
   }
 }
 
+function limpiarParametroDemoUrl() {
+  try {
+    if (typeof window === 'undefined' || !window.history?.replaceState) return;
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has('demo')) return;
+    url.searchParams.delete('demo');
+    const query = url.searchParams.toString();
+    const limpia = `${url.pathname}${query ? `?${query}` : ''}${url.hash || ''}`;
+    window.history.replaceState({}, '', limpia);
+  } catch {
+    // Ignorar errores de history API en entornos restringidos
+  }
+}
+
 export default function App() {
   // Ruta oculta exclusiva para el Administrador (/admin o ?modo=admin).
   // Totalmente aislada del portal y de la sesión de clientes.
@@ -191,6 +205,7 @@ function ClientPortalApp() {
       const sharedParam = (params.get('shared') || '').trim().toLowerCase();
       const mpParam = (params.get('mp') || '').trim().toLowerCase();
       const mpReasonParam = (params.get('mp_reason') || '').trim();
+      const demoParam = (params.get('demo') || '').trim() === '1';
       const kParam = params.get('k') || '';
       let scriptDecodificado = '';
       if (kParam) {
@@ -212,6 +227,7 @@ function ClientPortalApp() {
         sharedParam,
         mpParam,
         mpReasonParam,
+        demoParam,
         scriptDecodificado
       };
     } catch {
@@ -224,6 +240,7 @@ function ClientPortalApp() {
         sharedParam: '',
         mpParam: '',
         mpReasonParam: '',
+        demoParam: false,
         scriptDecodificado: ''
       };
     }
@@ -249,6 +266,7 @@ function ClientPortalApp() {
   const [portalData, setPortalData] = useState(null);
   const [verificandoSesionInicial, setVerificandoSesionInicial] = useState(() => {
     if (debeVerificarLinkFirmado) return true;
+    if (parametrosUrl.demoParam) return true;
     const demoGuardada = leerSesionDemoSessionStorage();
     if (demoGuardada?.isDemo) return true;
     const tieneBiometriaActiva = Boolean(obtenerPerfilBiometrico());
@@ -531,6 +549,7 @@ function ClientPortalApp() {
     peticionPortalEnCursoRef.current = null;
     peticionCuitEnCursoRef.current = '';
     verificacionInicialPromesa = null;
+    limpiarParametroDemoUrl();
     desactivarSesionDemoSessionStorage();
     limpiarCacheDemoResidual();
     limpiarSnapshotPortal(cuitIntentado || sesion?.cuit);
@@ -559,6 +578,7 @@ function ClientPortalApp() {
     peticionPortalEnCursoRef.current = null;
     peticionCuitEnCursoRef.current = '';
     verificacionInicialPromesa = null;
+    limpiarParametroDemoUrl();
     desactivarSesionDemoSessionStorage();
     limpiarCacheDemoResidual();
     limpiarSnapshotPortal(cuitIntentado || sesion?.cuit);
@@ -716,6 +736,7 @@ function ClientPortalApp() {
         activarSesionDemoSessionStorage();
         eliminarStorageSeguro(SESSION_KEY);
       } else {
+        limpiarParametroDemoUrl();
         guardarJsonSeguro(SESSION_KEY, { cuit: cuitRespuesta, pin: pinRespuesta });
         guardarSnapshotPortal(cuitRespuesta, data);
       }
@@ -793,6 +814,7 @@ function ClientPortalApp() {
     const cuitLimpio = cleanCUIT(res.cuit);
     const pinLimpio = String(res.pin || '').trim();
     if (!esCredencialDemoReservada(cuitLimpio, pinLimpio) && !USE_MOCK_DATA) {
+      limpiarParametroDemoUrl();
       desactivarSesionDemoSessionStorage();
       limpiarCacheDemoResidual();
     }
@@ -863,6 +885,21 @@ function ClientPortalApp() {
             cuit: parametrosUrl.cuitParam,
             pin: parametrosUrl.chatIdParam,
             urlParams: parametrosUrl
+          },
+          { esVerificacionInicial: true }
+        );
+        await verificacionInicialPromesa;
+        verificacionInicialPromesa = null;
+        if (!cancelado) setVerificandoSesionInicial(false);
+        return;
+      }
+
+      if (parametrosUrl.demoParam) {
+        verificacionInicialPromesa = cargarDatosCliente(
+          {
+            cuit: DEMO_RESERVED_CREDENTIALS.cuit,
+            pin: DEMO_RESERVED_CREDENTIALS.pin,
+            isDemo: true
           },
           { esVerificacionInicial: true }
         );
@@ -1318,6 +1355,7 @@ function ClientPortalApp() {
     peticionPortalEnCursoRef.current = null;
     peticionCuitEnCursoRef.current = '';
     verificacionInicialPromesa = null;
+    limpiarParametroDemoUrl();
     desactivarSesionDemoSessionStorage();
     limpiarCacheDemoResidual();
     limpiarSnapshotPortal(sesion?.cuit || clienteActual?.CUIT);

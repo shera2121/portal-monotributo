@@ -54,10 +54,16 @@ import {
   MENSAJE_TOPE_CF_COTIDIANO,
   clasificarErrorEmisionArca,
   crearControlEnvioUnico,
+  esNotaDeCreditoComprobante,
   extraerLocalidadProvincia,
   formatearCondicionIvaCotidiana,
+  obtenerEstadoAnulacionFactura,
   resolverModalidadFacturacion
 } from '../utils/flujoComercial.js';
+import {
+  compartirComprobantePorWhatsApp,
+  descargarPdfComprobanteDesdeVenta
+} from '../utils/facturaPdfActions.js';
 import { verificarBiometriaParaEmision } from '../utils/biometricAuth.js';
 import { compartirDocumento, descargarBlob } from '../utils/documentHelpers.js';
 import {
@@ -94,6 +100,8 @@ import {
   validarCoherenciaRG5616
 } from '../utils/rg5616.js';
 import { parsearDictadoFactura } from '../utils/voiceParser.js';
+import ComprobanteActionMenu from './ComprobanteActionMenu.jsx';
+import ComprobantePreviewModal from './ComprobantePreviewModal.jsx';
 import ErrorBoundary from './ErrorBoundary.jsx';
 import LoadingOverlay from './LoadingOverlay.jsx';
 import MarcaDisenoModal from './MarcaDisenoModal.jsx';
@@ -308,6 +316,7 @@ export default function FacturarTab({
   const [importeStr, setImporteStr] = useState('');
   const [itemsFactura, setItemsFactura] = useState([]); // Ítems detallados heredados desde Presupuesto
   const [presupuestoOrigen, setPresupuestoOrigen] = useState(null); // { id, numero, receptorNombre }
+  const [visorComprobante, setVisorComprobante] = useState(null); // { comprobante, estadoAnul }
   const [mostrarDniOpcionalCF, setMostrarDniOpcionalCF] = useState(false);
   const [avisoPresupuestoConvertido, setAvisoPresupuestoConvertido] = useState('');
   const [ultimaFacturaEmitida, setUltimaFacturaEmitida] = useState(null);
@@ -1020,8 +1029,11 @@ export default function FacturarTab({
     setErrorPdf('');
     setOverlayMsg('Generando factura con tu diseño...');
     try {
-      const { blob, filename } = await generarPdfBrandedFactura(v);
-      descargarBlob(blob, filename);
+      const { filename } = await descargarPdfComprobanteDesdeVenta({
+        item: v,
+        cliente,
+        permiteDisenoFactura
+      });
       onToast?.(`Factura descargada: ${filename}`);
     } catch (err) {
       const msg = err?.message || String(err) || 'Error desconocido al generar el PDF.';
@@ -1034,29 +1046,39 @@ export default function FacturarTab({
 
   const handleCompartirPdfVenta = async (v, blobPre = null, filenamePre = '') => {
     setErrorPdf('');
-    setOverlayMsg('Generando factura con tu diseño...');
+    setOverlayMsg('Preparando comprobante para compartir...');
     try {
-      let blob = blobPre;
-      let filename = filenamePre;
-      if (!blob) {
-        const resPdf = await generarPdfBrandedFactura(v);
-        blob = resPdf.blob;
-        filename = resPdf.filename;
+      if (blobPre) {
+        const titulo = `${v.tipoComprobante || 'Factura C'} ${v.numeroComprobante || ''}`.trim();
+        const texto = `${titulo} • Fecha: ${formatFechaAR(v.fecha)} • Importe: ${formatARS(v.importe)}${v.cae ? ` • CAE: ${v.cae}` : ''}`;
+        const res = await compartirDocumento({
+          titulo,
+          texto,
+          blob: blobPre,
+          nombreArchivo: filenamePre || `${titulo.replace(/[^a-zA-Z0-9-_]/g, '_')}_Diseñada.pdf`
+        });
+        if (res.shared) {
+          onToast?.(
+            res.method === 'download-fallback'
+              ? `PDF descargado para compartir: ${filenamePre}`
+              : 'Comprobante listo para compartir.'
+          );
+        }
+        return;
       }
-      const titulo = `${v.tipoComprobante || 'Factura C'} ${v.numeroComprobante || ''}`.trim();
-      const texto = `${titulo} • Fecha: ${formatFechaAR(v.fecha)} • Importe: ${formatARS(v.importe)}${v.cae ? ` • CAE: ${v.cae}` : ''}`;
 
-      const res = await compartirDocumento({
-        titulo,
-        texto,
-        blob,
-        nombreArchivo: filename || `${titulo.replace(/[^a-zA-Z0-9-_]/g, '_')}_Diseñada.pdf`
+      const res = await compartirComprobantePorWhatsApp({
+        item: v,
+        cliente,
+        permiteDisenoFactura
       });
-      if (res.shared) {
+      if (res?.shared) {
         onToast?.(
-          res.method === 'download-fallback'
-            ? `PDF descargado para compartir: ${filename}`
-            : 'Comprobante listo para compartir.'
+          res.method === 'whatsapp-url'
+            ? 'Resumen listo para enviar por WhatsApp.'
+            : res.method === 'download-fallback'
+              ? `PDF descargado para compartir: ${res.filename}`
+              : 'Comprobante listo para compartir.'
         );
       }
     } catch (err) {
@@ -1915,45 +1937,60 @@ export default function FacturarTab({
                     <X className="w-4 h-4" />
                   </button>
                 </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      descargarBlob(ultimaFacturaEmitida.blob, ultimaFacturaEmitida.filename)
-                    }
-                    className="py-2.5 px-3 rounded-xl bg-petroleo hover:bg-petroleo-dark text-white font-extrabold text-xs flex items-center justify-center gap-1.5"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    <span>Descargar PDF</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      handleCompartirPdfVenta(
-                        ultimaFacturaEmitida.venta,
-                        ultimaFacturaEmitida.blob,
-                        ultimaFacturaEmitida.filename
-                      )
-                    }
-                    className="py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs flex items-center justify-center gap-1.5"
-                  >
-                    <Share2 className="w-3.5 h-3.5" />
-                    <span>Enviar factura por WhatsApp</span>
-                  </button>
-                </div>
-                {onAnularFactura &&
-                  Number(ultimaFacturaEmitida.venta?.cbteTipo) !== 13 &&
-                  !anulacionesMapa?.[String(ultimaFacturaEmitida.venta?.numeroComprobante || '').trim()] && (
-                    <div className="pt-1 text-center">
+                {(() => {
+                  const vEmitida = ultimaFacturaEmitida.venta;
+                  const esNcEmit = esNotaDeCreditoComprobante(vEmitida);
+                  const estadoAnulEmit = obtenerEstadoAnulacionFactura(
+                    vEmitida,
+                    ventas,
+                    anulacionesMapa
+                  );
+                  return (
+                    <div className="pt-1 flex flex-wrap items-center gap-2">
+                      <ComprobanteActionMenu
+                        comprobante={vEmitida}
+                        esNotaCredito={esNcEmit}
+                        estaAnulada={estadoAnulEmit.anulada}
+                        anulacionPedida={estadoAnulEmit.anulacionPedida}
+                        ncNumero={estadoAnulEmit.ncNumero}
+                        puedeAnular={!esNcEmit && estadoAnulEmit.puedeAnular && Boolean(onAnularFactura)}
+                        onVer={() =>
+                          setVisorComprobante({ comprobante: vEmitida, estadoAnul: estadoAnulEmit })
+                        }
+                        onDescargarPdf={() =>
+                          descargarBlob(ultimaFacturaEmitida.blob, ultimaFacturaEmitida.filename)
+                        }
+                        onCompartirWhatsApp={() =>
+                          handleCompartirPdfVenta(
+                            vEmitida,
+                            ultimaFacturaEmitida.blob,
+                            ultimaFacturaEmitida.filename
+                          )
+                        }
+                        onAnular={() => onAnularFactura?.(vEmitida)}
+                      />
                       <button
                         type="button"
-                        onClick={() => onAnularFactura(ultimaFacturaEmitida.venta)}
-                        className="text-[11px] font-extrabold text-red-700 hover:text-red-900 underline"
+                        onClick={() =>
+                          handleCompartirPdfVenta(
+                            vEmitida,
+                            ultimaFacturaEmitida.blob,
+                            ultimaFacturaEmitida.filename
+                          )
+                        }
+                        className="py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs flex items-center justify-center gap-1.5"
                       >
-                        ¿Te equivocaste en algo? Anular esta factura
+                        <Share2 className="w-3.5 h-3.5" />
+                        <span>Enviar factura por WhatsApp</span>
                       </button>
+                      {estadoAnulEmit.anulada && (
+                        <span className="inline-flex items-center gap-1 text-[10px] font-extrabold px-2.5 py-1 rounded-full border bg-red-100 text-red-900 border-red-200">
+                          Anulada{estadoAnulEmit.ncNumero ? ` · NC C ${estadoAnulEmit.ncNumero}` : ''}
+                        </span>
+                      )}
                     </div>
-                  )}
+                  );
+                })()}
               </div>
             )}
 
@@ -2748,21 +2785,8 @@ export default function FacturarTab({
             </button>
           </div>
 
-          {/* Acceso discreto a Nota de Crédito C al pie del formulario */}
-          <div className="pt-1 text-center">
-            {tipoComprobante === 'Factura C' ? (
-              <button
-                type="button"
-                onClick={() => {
-                  setTipoComprobante('Nota de Crédito C');
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
-                }}
-                className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-500 hover:text-ladrillo transition py-1.5 px-3 rounded-xl hover:bg-ladrillo-50"
-              >
-                <FileMinus2 className="w-3.5 h-3.5" />
-                <span>¿Te equivocaste en una factura? Anularla (Nota de Crédito C)</span>
-              </button>
-            ) : (
+          {tipoComprobante !== 'Factura C' && (
+            <div className="pt-1 text-center">
               <button
                 type="button"
                 onClick={() => {
@@ -2773,8 +2797,8 @@ export default function FacturarTab({
               >
                 <span>Volver a Hacer Factura C</span>
               </button>
-            )}
-          </div>
+            </div>
+          )}
         </form>
       </section>
 
@@ -2869,10 +2893,18 @@ export default function FacturarTab({
           <div className="space-y-2.5">
             {ultimas3.map((v) => {
               const emitida = String(v.estado || '').toLowerCase().includes('emitida') || Boolean(v.cae);
+              const esNc = esNotaDeCreditoComprobante(v);
+              const estadoAnul = obtenerEstadoAnulacionFactura(v, ventas, anulacionesMapa);
               return (
                 <div
                   key={v.id}
-                  className="p-3.5 rounded-2xl bg-[#F8FAFC] border border-slate-200/80 space-y-1.5"
+                  className={`p-3.5 rounded-2xl border space-y-2 ${
+                    estadoAnul.anulada
+                      ? 'bg-red-50/30 border-red-200'
+                      : estadoAnul.anulacionPedida
+                        ? 'bg-amber-50/40 border-amber-300'
+                        : 'bg-[#F8FAFC] border-slate-200/80'
+                  }`}
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-black text-petroleo">
@@ -2881,16 +2913,28 @@ export default function FacturarTab({
                         ? `• ${v.numeroComprobante}`
                         : ''}
                     </span>
-                    <span
-                      className={`inline-flex items-center gap-1 text-[10px] font-extrabold px-2.5 py-0.5 rounded-full border ${
-                        emitida
-                          ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
-                          : 'bg-amber-100 text-amber-900 border-amber-200'
-                      }`}
-                    >
-                      {emitida ? <CheckCircle2 className="w-3 h-3" /> : <Clock className="w-3 h-3" />}
-                      {emitida ? 'Emitida con CAE' : 'Solicitada'}
-                    </span>
+                    {estadoAnul.anulada ? (
+                      <span className="inline-flex items-center gap-1 text-[10px] font-extrabold px-2.5 py-0.5 rounded-full border bg-red-100 text-red-900 border-red-200">
+                        <AlertTriangle className="w-3 h-3" />
+                        Anulada{estadoAnul.ncNumero ? ` · NC C ${estadoAnul.ncNumero}` : ''}
+                      </span>
+                    ) : estadoAnul.anulacionPedida ? (
+                      <span className="inline-flex items-center gap-1 text-[10px] font-extrabold px-2.5 py-0.5 rounded-full border bg-amber-100 text-amber-950 border-amber-300">
+                        <Clock className="w-3 h-3" />
+                        Anulación pedida
+                      </span>
+                    ) : (
+                      <span
+                        className={`inline-flex items-center gap-1 text-[10px] font-extrabold px-2.5 py-0.5 rounded-full border ${
+                          emitida
+                            ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                            : 'bg-amber-100 text-amber-900 border-amber-200'
+                        }`}
+                      >
+                        {emitida ? <CheckCircle2 className="w-3 h-3" /> : <Clock className="w-3 h-3" />}
+                        {emitida ? 'Emitida con CAE' : 'Solicitada'}
+                      </span>
+                    )}
                   </div>
                   <p className="text-xs font-semibold text-slate-700 truncate">
                     {v.receptorNombre || v.receptorTipo} — {v.descripcion}
@@ -2905,23 +2949,20 @@ export default function FacturarTab({
                   </div>
 
                   {emitida && (
-                    <div className="grid grid-cols-2 gap-2 pt-1.5">
-                      <button
-                        type="button"
-                        onClick={() => handleVerDescargarPdfVenta(v)}
-                        className="py-2.5 px-3 rounded-xl bg-petroleo hover:bg-petroleo-dark text-white font-extrabold text-xs shadow-sm flex items-center justify-center gap-1.5 transition active:scale-[0.98]"
-                      >
-                        <Download className="w-3.5 h-3.5 shrink-0" />
-                        <span>Ver / Descargar PDF</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleCompartirPdfVenta(v)}
-                        className="py-2.5 px-3 rounded-xl bg-ladrillo hover:bg-ladrillo-dark text-white font-extrabold text-xs shadow-sm flex items-center justify-center gap-1.5 transition active:scale-[0.98]"
-                      >
-                        <Share2 className="w-3.5 h-3.5 shrink-0" />
-                        <span>Compartir</span>
-                      </button>
+                    <div className="pt-1 flex items-center justify-start">
+                      <ComprobanteActionMenu
+                        comprobante={v}
+                        esNotaCredito={esNc}
+                        estaAnulada={estadoAnul.anulada}
+                        anulacionPedida={estadoAnul.anulacionPedida}
+                        ncNumero={estadoAnul.ncNumero}
+                        puedeAnular={!esNc && estadoAnul.puedeAnular && Boolean(onAnularFactura)}
+                        compact
+                        onVer={() => setVisorComprobante({ comprobante: v, estadoAnul })}
+                        onDescargarPdf={() => handleVerDescargarPdfVenta(v)}
+                        onCompartirWhatsApp={() => handleCompartirPdfVenta(v)}
+                        onAnular={() => onAnularFactura?.(v)}
+                      />
                     </div>
                   )}
                 </div>
@@ -3254,6 +3295,41 @@ export default function FacturarTab({
         onAbrirUpgradePlan={onAbrirUpgradePlan}
         onGuardar={handleGuardarDiseno}
         onCerrar={() => setModalDisenoAbierto(false)}
+      />
+
+      {/* MODAL VISTA PREVIA VISUAL IN-APP (nunca descarga al abrir) */}
+      <ComprobantePreviewModal
+        abierto={Boolean(visorComprobante)}
+        comprobante={
+          visorComprobante?.comprobante
+            ? {
+                ...visorComprobante.comprobante,
+                _anulada: Boolean(visorComprobante.estadoAnul?.anulada),
+                _anuladaNcNumero: visorComprobante.estadoAnul?.ncNumero || ''
+              }
+            : null
+        }
+        onDescargarPdf={() =>
+          visorComprobante?.comprobante &&
+          handleVerDescargarPdfVenta(visorComprobante.comprobante)
+        }
+        onCompartirWhatsApp={() =>
+          visorComprobante?.comprobante &&
+          handleCompartirPdfVenta(visorComprobante.comprobante)
+        }
+        onAnular={
+          visorComprobante?.comprobante &&
+          !esNotaDeCreditoComprobante(visorComprobante.comprobante) &&
+          visorComprobante.estadoAnul?.puedeAnular &&
+          onAnularFactura
+            ? () => {
+                const target = visorComprobante.comprobante;
+                setVisorComprobante(null);
+                onAnularFactura(target);
+              }
+            : null
+        }
+        onCerrar={() => setVisorComprobante(null)}
       />
     </div>
   );

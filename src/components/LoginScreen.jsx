@@ -318,6 +318,24 @@ export default function LoginScreen({
             </section>
           ) : (
             <section className="bg-white rounded-3xl shadow-xl border border-slate-200/80 p-6 space-y-5">
+            {/* CTA principal en primera línea: acceso Demo 1-tap sin scroll */}
+            <div className="pb-4 border-b border-slate-100 space-y-2">
+              <button
+                type="button"
+                onClick={handleIngresarDemo}
+                disabled={estaProcesandoLogin}
+                className="w-full bg-[#E36414] hover:bg-[#c5540e] disabled:opacity-60 text-white font-black text-sm sm:text-base py-3.5 px-4 rounded-2xl shadow-md transition active:scale-[0.99] flex flex-col items-center justify-center gap-0.5 text-center"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 text-[#FBF8CC] shrink-0" />
+                  <span>Probar Demo</span>
+                </span>
+                <span className="text-[11px] font-semibold text-white/95 leading-tight">
+                  Explorá la app exclusiva para Monotributistas sin registrarte
+                </span>
+              </button>
+            </div>
+
             <div className="flex items-center gap-3 pb-3 border-b border-slate-100">
               <div className="w-11 h-11 rounded-2xl bg-petroleo-50 text-petroleo flex items-center justify-center shrink-0">
                 <Lock className="w-5 h-5" />
@@ -505,16 +523,6 @@ export default function LoginScreen({
                 className="w-full bg-ladrillo hover:bg-ladrillo-dark disabled:opacity-50 text-white font-extrabold text-sm py-4 rounded-2xl shadow-md transition active:scale-[0.99]"
               >
                 {estaProcesandoLogin ? 'Ingresando a tu portal...' : 'Ingresar a mi Portal'}
-              </button>
-
-              <button
-                type="button"
-                onClick={handleIngresarDemo}
-                disabled={estaProcesandoLogin}
-                className="w-full bg-slate-50 hover:bg-hueso/80 border border-slate-200 hover:border-petroleo/30 disabled:opacity-50 text-petroleo font-bold text-xs py-2.5 px-4 rounded-2xl transition flex items-center justify-center gap-2"
-              >
-                <Sparkles className="w-3.5 h-3.5 text-ladrillo shrink-0" />
-                <span>Probar Modo Demo</span>
               </button>
             </form>
 

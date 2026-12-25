@@ -29,8 +29,8 @@ import {
   resolverFacturaDeCobroMp,
   yaExisteCobroMpEnMovimientos
 } from '../utils/mercadoPagoBridge.js';
-import MercadoPagoFacturaMenu from './MercadoPagoFacturaMenu.jsx';
-import MercadoPagoFacturaModal from './MercadoPagoFacturaModal.jsx';
+import ComprobanteActionMenu from './ComprobanteActionMenu.jsx';
+import ComprobantePreviewModal from './ComprobantePreviewModal.jsx';
 
 export default function MercadoPagoCajaCard({
   cliente = null,
@@ -579,13 +579,34 @@ export default function MercadoPagoCajaCard({
                         </div>
 
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <MercadoPagoFacturaMenu
-                            resuelto={resuelto}
+                          <ComprobanteActionMenu
+                            comprobante={resuelto.factura}
+                            puedeVer={Boolean(resuelto.puedeVer)}
+                            puedeDescargarPdf={Boolean(resuelto.puedeDescargarPdf)}
+                            puedeCompartir={Boolean(resuelto.puedeCompartir)}
+                            puedeAnular={Boolean(resuelto.puedeAnular && onAnularFacturaMp)}
+                            motivoNoAnular={resuelto.motivoNoAnular || ''}
+                            estaAnulada={Boolean(resuelto.yaAnulada)}
+                            anulacionPedida={Boolean(resuelto.anulacionPedida)}
+                            ncNumero={resuelto.notaCredito?.cbteNro || ''}
+                            notaCredito={resuelto.notaCredito || null}
                             ocupado={ocupado}
-                            onVerFactura={() =>
+                            compact
+                            onVer={() =>
                               setVisorModal({
                                 cobroId: cobro.id,
-                                comprobante: resuelto.factura,
+                                comprobante: {
+                                  ...(resuelto.factura || {}),
+                                  descripcion:
+                                    resuelto.factura?.descripcion ||
+                                    cobro.descripcion ||
+                                    'Cobro Mercado Pago',
+                                  concepto:
+                                    resuelto.factura?.concepto ||
+                                    resuelto.factura?.descripcion ||
+                                    cobro.descripcion ||
+                                    'Servicios'
+                                },
                                 notaCredito: resuelto.notaCredito,
                                 resuelto
                               })
@@ -596,7 +617,7 @@ export default function MercadoPagoCajaCard({
                             onCompartirWhatsApp={() =>
                               handleCompartirComprobante(cobro.id, resuelto.factura)
                             }
-                            onAnularFactura={() =>
+                            onAnular={() =>
                               resuelto.factura && onAnularFacturaMp?.(resuelto.factura, cobro)
                             }
                             onVerNc={
@@ -610,7 +631,7 @@ export default function MercadoPagoCajaCard({
                                     })
                                 : undefined
                             }
-                            onDescargarNc={
+                            onDescargarNcPdf={
                               ncObj
                                 ? () => handleDescargarComprobante(cobro.id, ncObj)
                                 : undefined
@@ -699,7 +720,7 @@ export default function MercadoPagoCajaCard({
         </div>
       )}
 
-      <MercadoPagoFacturaModal
+      <ComprobantePreviewModal
         abierto={Boolean(visorModal)}
         comprobante={visorModal?.comprobante || null}
         notaCredito={visorModal?.notaCredito || null}

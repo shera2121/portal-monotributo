@@ -381,12 +381,12 @@ test('Modo Demo Mercado Pago realiza 0 fetches HTTP y simula el ciclo completo c
   }
 });
 
-test('Todos los íconos lucide-react importados en los 3 componentes MP existen', () => {
+test('Todos los íconos lucide-react importados en componentes MP y menú unificado existen', () => {
   const lucide = require('lucide-react');
   const files = [
     'src/components/MercadoPagoCajaCard.jsx',
-    'src/components/MercadoPagoFacturaMenu.jsx',
-    'src/components/MercadoPagoFacturaModal.jsx'
+    'src/components/ComprobanteActionMenu.jsx',
+    'src/components/ComprobantePreviewModal.jsx'
   ];
   for (const rel of files) {
     const src = fs.readFileSync(path.resolve(process.cwd(), rel), 'utf8');

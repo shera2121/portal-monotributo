@@ -130,7 +130,8 @@ test('Estructura UX: 3 sub-pestañas en MiMonotributoTab, 2 en GastosTab, sin Re
   assert.match(facturarSrc, /¿Qué vendiste o qué servicio hiciste\?/);
   assert.match(facturarSrc, /¿A quién le facturás\?/);
   assert.match(facturarSrc, /Con CUIT o DNI/);
-  assert.match(facturarSrc, /¿Te equivocaste en una factura\? Anularla \(Nota de Crédito C\)/);
+  assert.doesNotMatch(facturarSrc, /¿Te equivocaste en una factura\? Anularla \(Nota de Crédito C\)/);
+  assert.match(facturarSrc, /ComprobanteActionMenu/);
   assert.doesNotMatch(facturarSrc, /El comprador pide factura con CUIT/);
   assert.doesNotMatch(facturarSrc, /Tope RG 5866:/);
 
