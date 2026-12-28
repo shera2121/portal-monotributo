@@ -7,12 +7,20 @@
     font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
     -webkit-tap-highlight-color: transparent;
     scroll-behavior: smooth;
+    overflow-x: clip;
   }
 
   body {
     background-color: #F8FAFC;
     color: #0f172a;
     overscroll-behavior-y: contain;
+    overflow-x: clip;
+    transition: background-color 180ms ease, color 180ms ease;
+  }
+
+  html.dark body {
+    background-color: #0B1319;
+    color: #e2e8f0;
   }
 }
 
@@ -24,9 +32,29 @@
 ::-webkit-scrollbar-track {
   background: #f1f5f9;
 }
+html.dark ::-webkit-scrollbar-track {
+  background: #0B1319;
+}
 ::-webkit-scrollbar-thumb {
   background: #0F4C5C;
   border-radius: 9999px;
+}
+html.dark ::-webkit-scrollbar-thumb {
+  background: #176b80;
+}
+
+/* Ocultar scrollbar en filas horizontales de chips/tabs */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Alineación numérica tabular para importes, fechas, comprobantes y CAE */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
 
 /* Deslizadores del simulador */
@@ -36,14 +64,30 @@ input[type='range'] {
 
 /* Safe area inferior para celulares con barra de gestos (iOS / Android) */
 .pb-safe {
-  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom, 0px));
 }
 
 /* Espacio inferior para la barra fija móvil; en escritorio >= 1024px no aplica */
 @media (max-width: 1023px) {
   .pb-mobile-nav {
-    padding-bottom: calc(8rem + env(safe-area-inset-bottom, 0px));
+    padding-bottom: calc(8.5rem + env(safe-area-inset-bottom, 0px));
   }
+}
+
+/* Animación nativa para bottom sheets en Android/PWA */
+@keyframes sheet-slide-up {
+  from {
+    transform: translateY(100%);
+    opacity: 0.7;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+.animate-sheet-up {
+  animation: sheet-slide-up 220ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 @keyframes pulse-alert {

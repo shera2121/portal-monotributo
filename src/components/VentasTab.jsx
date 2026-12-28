@@ -3,8 +3,10 @@ import {
   BookOpen,
   Clock,
   FileSpreadsheet,
+  Moon,
   Palette,
   Receipt,
+  Sun,
   Users,
   Wallet
 } from 'lucide-react';
@@ -104,6 +106,8 @@ export default function VentasTab({
   actualizando = false,
   onAbrirUpgradePlan,
   onAbrirImportarHistorialArca = null,
+  tema = 'light',
+  onToggleTema = null,
   onToast
 }) {
   const defaultVistaPorUnidad = (unidad) =>
@@ -669,9 +673,42 @@ export default function VentasTab({
         onSeleccionarUnidad={onSeleccionarUnidad}
       />
 
-      {/* Sub-navegación limpia de Mis Ventas + acceso rápido a diseño */}
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar min-w-0">
+      {/* Cabecera compacta + control segmentado táctil */}
+      <div className="bg-white dark:bg-night-card rounded-2xl border border-slate-200/80 dark:border-white/10 shadow-sm p-3 space-y-2.5 transition-colors">
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <h2 className="text-sm font-black text-petroleo dark:text-hueso leading-tight truncate">
+              Facturación y Ventas
+            </h2>
+            <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate">
+              Emití Factura C, gestioná tu caja y compartí comprobantes
+            </p>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {onToggleTema && (
+              <button
+                type="button"
+                onClick={onToggleTema}
+                title={tema === 'dark' ? 'Cambiar a Modo Día' : 'Cambiar a Modo Noche'}
+                aria-label={tema === 'dark' ? 'Cambiar a Modo Día' : 'Cambiar a Modo Noche'}
+                className="w-10 h-10 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-night-elevated text-petroleo dark:text-hueso flex items-center justify-center transition"
+              >
+                {tema === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setModalDisenoGlobal(true)}
+              title="Personalizar diseño de mis comprobantes"
+              className="min-h-[40px] px-3 py-2 rounded-xl text-[11px] font-extrabold inline-flex items-center gap-1.5 shrink-0 border border-hueso-border dark:border-white/15 bg-hueso/80 dark:bg-night-elevated hover:bg-hueso dark:hover:bg-white/10 text-petroleo dark:text-hueso transition"
+            >
+              <Palette className="w-3.5 h-3.5 text-ladrillo shrink-0" />
+              <span className="hidden sm:inline">Personalizar diseño</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar p-1 rounded-2xl bg-slate-100 dark:bg-night-bg/80 border border-slate-200/70 dark:border-white/5">
           {botonesVista.map(({ id, label, Icon }) => {
             const activa = vistaEfectiva === id;
             return (
@@ -695,10 +732,10 @@ export default function VentasTab({
                   }
                   setVista(id);
                 }}
-                className={`px-3 py-2 rounded-2xl text-xs font-extrabold inline-flex items-center gap-1.5 shrink-0 border transition ${
+                className={`min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shrink-0 transition active:scale-[0.98] ${
                   activa
-                    ? 'bg-petroleo text-white border-petroleo shadow-sm'
-                    : 'bg-white text-slate-600 border-slate-200 hover:border-petroleo/40'
+                    ? 'bg-petroleo dark:bg-[#176b80] text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-petroleo dark:hover:text-white'
                 }`}
               >
                 <Icon className="w-3.5 h-3.5 shrink-0" />
@@ -707,15 +744,6 @@ export default function VentasTab({
             );
           })}
         </div>
-        <button
-          type="button"
-          onClick={() => setModalDisenoGlobal(true)}
-          title="Personalizar diseño de mis comprobantes"
-          className="px-2.5 py-2 rounded-2xl text-[11px] font-extrabold inline-flex items-center gap-1.5 shrink-0 border border-hueso-border bg-hueso/80 hover:bg-hueso text-petroleo transition mb-1"
-        >
-          <Palette className="w-3.5 h-3.5 text-ladrillo shrink-0" />
-          <span className="hidden sm:inline">Personalizar diseño</span>
-        </button>
       </div>
 
       <BorradoresColaFacturasPanel

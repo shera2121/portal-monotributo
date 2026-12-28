@@ -13,13 +13,12 @@ import {
 import { esNotaDeCreditoComprobante } from '../utils/flujoComercial.js';
 
 /**
- * Menú contextual unificado estilo Vili ("Ver factura ▾" / "Ver comprobante ▾")
+ * Menú contextual unificado estilo GR Facturador ("Ver factura ▾" / "Ver comprobante ▾")
  * renderizado vía createPortal en document.body para evitar recortes por overflow/z-index.
- * - Desktop (>= 640px): dropdown posicionado respecto al botón con recálculo de viewport.
- * - Móvil / PWA (< 640px): bottom sheet táctil cómodo.
- * - Cierra con clic afuera, Escape o al elegir una acción.
- * - Las 4 opciones: Ver (vista previa in-app), Descargar (PDF oficial),
- *   Compartir (WhatsApp / Web Share API) y Anular (solo en Facturas C; oculto en NC C).
+ * - Móvil / Android (< 640px): Bottom Sheet nativo-like con indicador de arrastre,
+ *   animación suave, safe-area-inset-bottom y filas táctiles >= 48px.
+ * - Desktop (>= 640px): dropdown limpio posicionado respecto al disparador.
+ * - Cierra con toque afuera, Escape o al elegir una acción.
  */
 export default function ComprobanteActionMenu({
   comprobante = null,
@@ -79,14 +78,14 @@ export default function ComprobanteActionMenu({
       return;
     }
     const rect = triggerRef.current.getBoundingClientRect();
-    const menuWidth = 248;
+    const menuWidth = 264;
     const estHeight = esNc
-      ? 168
+      ? 190
       : tieneNcEmitida && (onVerNc || onDescargarNcPdf)
-        ? 344
+        ? 368
         : onDuplicar
-          ? 276
-          : 236;
+          ? 300
+          : 256;
     let top = rect.bottom + 6;
     if (top + estHeight > window.innerHeight - 12 && rect.top - estHeight - 6 > 12) {
       top = rect.top - estHeight - 6;
@@ -162,80 +161,113 @@ export default function ComprobanteActionMenu({
 
   const labelBoton = ocupado ? 'Generando...' : esNc ? 'Ver comprobante' : 'Ver factura';
 
+  const rowCls =
+    'w-full min-h-[48px] px-4 py-3 text-left text-[13px] font-bold flex items-center gap-3 transition active:scale-[0.99] disabled:opacity-45 disabled:hover:bg-transparent';
+
   const menuItems = (
-    <div className="py-1.5 space-y-0.5 text-xs">
-      <button
-        type="button"
-        role="menuitem"
-        disabled={!puedeVer}
-        onClick={() => ejecutar(onVer)}
-        className="w-full px-3.5 py-2.5 text-left font-bold text-[#0F4C5C] hover:bg-petroleo-50 disabled:opacity-45 disabled:hover:bg-transparent flex items-center gap-2.5 transition"
-      >
-        <Eye className="w-4 h-4 text-[#0F4C5C] shrink-0" />
-        <span>Ver</span>
-      </button>
-
-      <button
-        type="button"
-        role="menuitem"
-        disabled={!puedeDescargarPdf}
-        onClick={() => ejecutar(onDescargarPdf)}
-        className="w-full px-3.5 py-2.5 text-left font-bold text-slate-800 hover:bg-slate-50 disabled:opacity-45 disabled:hover:bg-transparent flex items-center gap-2.5 transition"
-      >
-        <Download className="w-4 h-4 text-slate-700 shrink-0" />
-        <span>Descargar</span>
-      </button>
-
-      <button
-        type="button"
-        role="menuitem"
-        disabled={!puedeCompartir}
-        onClick={() => ejecutar(onCompartirWhatsApp)}
-        className="w-full px-3.5 py-2.5 text-left font-bold text-emerald-800 hover:bg-emerald-50 disabled:opacity-45 disabled:hover:bg-transparent flex items-center gap-2.5 transition"
-      >
-        <MessageCircle className="w-4 h-4 text-emerald-600 shrink-0" />
-        <span>Compartir</span>
-      </button>
-
-      {!esNc && Boolean(onDuplicar) && (
+    <div className="py-1.5 divide-y divide-slate-100/80 dark:divide-white/5">
+      <div className="space-y-0.5 px-2 pb-1.5">
         <button
           type="button"
           role="menuitem"
-          onClick={() => ejecutar(onDuplicar)}
-          className="w-full px-3.5 py-2.5 text-left font-bold text-[#0F4C5C] hover:bg-petroleo-50 flex items-center gap-2.5 transition"
+          disabled={!puedeVer}
+          onClick={() => ejecutar(onVer)}
+          className={`${rowCls} rounded-xl text-[#0F4C5C] dark:text-hueso hover:bg-petroleo-50 dark:hover:bg-white/5`}
         >
-          <Copy className="w-4 h-4 text-[#0F4C5C] shrink-0" />
-          <span>Duplicar</span>
+          <span className="w-8 h-8 rounded-xl bg-petroleo-50 dark:bg-white/10 flex items-center justify-center shrink-0">
+            <Eye className="w-4 h-4 text-[#0F4C5C] dark:text-hueso shrink-0" />
+          </span>
+          <span className="flex-1 min-w-0">
+            <span>Ver</span>
+            <span className="block text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+              Vista previa dentro de la app
+            </span>
+          </span>
         </button>
-      )}
+
+        <button
+          type="button"
+          role="menuitem"
+          disabled={!puedeDescargarPdf}
+          onClick={() => ejecutar(onDescargarPdf)}
+          className={`${rowCls} rounded-xl text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-white/5`}
+        >
+          <span className="w-8 h-8 rounded-xl bg-slate-100 dark:bg-white/10 flex items-center justify-center shrink-0">
+            <Download className="w-4 h-4 text-slate-700 dark:text-slate-200 shrink-0" />
+          </span>
+          <span className="flex-1 min-w-0">
+            <span>Descargar</span>
+            <span className="block text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+              Guardar comprobante PDF
+            </span>
+          </span>
+        </button>
+
+        <button
+          type="button"
+          role="menuitem"
+          disabled={!puedeCompartir}
+          onClick={() => ejecutar(onCompartirWhatsApp)}
+          className={`${rowCls} rounded-xl text-emerald-800 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-500/10`}
+        >
+          <span className="w-8 h-8 rounded-xl bg-emerald-50 dark:bg-emerald-500/15 flex items-center justify-center shrink-0">
+            <MessageCircle className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+          </span>
+          <span className="flex-1 min-w-0">
+            <span>Compartir</span>
+            <span className="block text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+              Enviar por WhatsApp
+            </span>
+          </span>
+        </button>
+
+        {!esNc && Boolean(onDuplicar) && (
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => ejecutar(onDuplicar)}
+            className={`${rowCls} rounded-xl text-[#0F4C5C] dark:text-sky-200 hover:bg-petroleo-50 dark:hover:bg-white/5`}
+          >
+            <span className="w-8 h-8 rounded-xl bg-petroleo-50 dark:bg-white/10 flex items-center justify-center shrink-0">
+              <Copy className="w-4 h-4 text-[#0F4C5C] dark:text-sky-300 shrink-0" />
+            </span>
+            <span className="flex-1 min-w-0">
+              <span>Duplicar</span>
+              <span className="block text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                Crear una factura nueva igual
+              </span>
+            </span>
+          </button>
+        )}
+      </div>
 
       {!esNc && (
-        <>
-          <div className="my-1 border-t border-slate-100" />
+        <div className="px-2 pt-1.5">
           <button
             type="button"
             role="menuitem"
             disabled={deshabilitarAnular}
             onClick={() => ejecutar(onAnular)}
-            className="w-full px-3.5 py-2.5 text-left font-bold text-red-700 hover:bg-red-50 disabled:opacity-55 disabled:text-slate-400 disabled:hover:bg-transparent flex items-start gap-2.5 transition"
+            className={`${rowCls} rounded-xl text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 disabled:opacity-55 disabled:text-slate-400 dark:disabled:text-slate-500`}
           >
-            <Ban className="w-4 h-4 shrink-0 mt-0.5" />
-            <div className="min-w-0">
+            <span className="w-8 h-8 rounded-xl bg-red-50 dark:bg-red-500/15 flex items-center justify-center shrink-0">
+              <Ban className="w-4 h-4 shrink-0" />
+            </span>
+            <div className="min-w-0 flex-1">
               <span className="block">Anular</span>
-              {deshabilitarAnular && motivoDeshabilitado && (
-                <span className="block text-[10px] font-semibold text-slate-500 leading-tight mt-0.5">
-                  {motivoDeshabilitado}
-                </span>
-              )}
+              <span className="block text-[10px] font-semibold text-slate-500 dark:text-slate-400 leading-tight mt-0.5">
+                {deshabilitarAnular && motivoDeshabilitado
+                  ? motivoDeshabilitado
+                  : 'Emitir Nota de Crédito C'}
+              </span>
             </div>
           </button>
-        </>
+        </div>
       )}
 
       {!esNc && tieneNcEmitida && (onVerNc || onDescargarNcPdf) && (
-        <>
-          <div className="my-1 border-t border-slate-100" />
-          <p className="px-3.5 pt-1 text-[10px] font-extrabold uppercase tracking-wide text-slate-400">
+        <div className="px-2 pt-2 space-y-0.5">
+          <p className="px-2 pb-1 text-[10px] font-extrabold uppercase tracking-wider text-slate-400 dark:text-slate-500 tabular-nums">
             Nota de Crédito C {ncNroFinal}
           </p>
           {onVerNc && (
@@ -243,9 +275,11 @@ export default function ComprobanteActionMenu({
               type="button"
               role="menuitem"
               onClick={() => ejecutar(onVerNc)}
-              className="w-full px-3.5 py-2 text-left font-bold text-petroleo hover:bg-hueso/60 flex items-center gap-2.5 transition"
+              className={`${rowCls} rounded-xl text-petroleo dark:text-hueso hover:bg-hueso/60 dark:hover:bg-white/5`}
             >
-              <FileText className="w-4 h-4 text-ladrillo shrink-0" />
+              <span className="w-8 h-8 rounded-xl bg-hueso/70 dark:bg-white/10 flex items-center justify-center shrink-0">
+                <FileText className="w-4 h-4 text-ladrillo shrink-0" />
+              </span>
               <span>Ver Nota de Crédito C</span>
             </button>
           )}
@@ -254,13 +288,15 @@ export default function ComprobanteActionMenu({
               type="button"
               role="menuitem"
               onClick={() => ejecutar(onDescargarNcPdf)}
-              className="w-full px-3.5 py-2 text-left font-bold text-petroleo hover:bg-hueso/60 flex items-center gap-2.5 transition"
+              className={`${rowCls} rounded-xl text-petroleo dark:text-hueso hover:bg-hueso/60 dark:hover:bg-white/5`}
             >
-              <Download className="w-4 h-4 text-ladrillo shrink-0" />
+              <span className="w-8 h-8 rounded-xl bg-hueso/70 dark:bg-white/10 flex items-center justify-center shrink-0">
+                <Download className="w-4 h-4 text-ladrillo shrink-0" />
+              </span>
               <span>Descargar PDF NC C</span>
             </button>
           )}
-        </>
+        </div>
       )}
     </div>
   );
@@ -275,8 +311,10 @@ export default function ComprobanteActionMenu({
         aria-expanded={abierto}
         onClick={() => setAbierto((v) => !v)}
         className={`${fullWidth ? 'w-full justify-center' : 'inline-flex'} ${
-          compact ? 'py-1.5 px-3 text-[11px]' : 'py-2 px-3.5 text-xs'
-        } rounded-xl bg-petroleo hover:bg-petroleo-dark disabled:opacity-55 text-white font-extrabold inline-flex items-center gap-1.5 shadow-sm transition active:scale-[0.98]`}
+          compact
+            ? 'min-h-[38px] py-1.5 px-3 text-[11px]'
+            : 'min-h-[44px] py-2.5 px-4 text-xs'
+        } rounded-xl bg-petroleo hover:bg-petroleo-dark dark:bg-[#176b80] dark:hover:bg-petroleo disabled:opacity-55 text-white font-extrabold inline-flex items-center gap-1.5 shadow-sm transition active:scale-[0.98]`}
       >
         <FileText className="w-3.5 h-3.5 shrink-0" />
         <span>{labelBoton}</span>
@@ -290,31 +328,39 @@ export default function ComprobanteActionMenu({
         createPortal(
           pos.isMobile ? (
             <div
-              className="fixed inset-0 z-[90] bg-slate-900/50 backdrop-blur-[1px] flex items-end justify-center"
+              className="fixed inset-0 z-[90] bg-slate-950/60 backdrop-blur-[2px] flex items-end justify-center"
               onClick={() => setAbierto(false)}
             >
               <div
                 ref={menuRef}
                 role="menu"
-                className="w-full bg-white rounded-t-3xl shadow-2xl border-t-4 border-petroleo pb-6 overflow-hidden"
+                className="w-full max-w-lg bg-white dark:bg-night-card rounded-t-3xl shadow-2xl border-t border-slate-200/80 dark:border-white/10 pb-safe overflow-hidden animate-sheet-up"
                 onClick={(e) => e.stopPropagation()}
               >
-                <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2">
+                {/* Indicador superior de arrastre nativo */}
+                <div className="pt-2.5 pb-1 flex justify-center">
+                  <span className="w-10 h-1.5 rounded-full bg-slate-300 dark:bg-white/20" />
+                </div>
+
+                <div className="px-4 pb-3 pt-1 border-b border-slate-100 dark:border-white/10 flex items-center justify-between gap-2">
                   <div className="min-w-0">
-                    <p className="text-xs font-black text-petroleo truncate">{tituloHeader}</p>
-                    <p className="text-[10px] font-semibold text-slate-500">
+                    <p className="text-sm font-black text-petroleo dark:text-hueso truncate tabular-nums">
+                      {tituloHeader}
+                    </p>
+                    <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
                       Elegí qué querés hacer con este comprobante
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={() => setAbierto(false)}
-                    className="p-1.5 rounded-xl hover:bg-slate-200 text-slate-600"
+                    className="w-10 h-10 rounded-xl bg-slate-100 dark:bg-white/10 hover:bg-slate-200 dark:hover:bg-white/20 text-slate-600 dark:text-slate-200 flex items-center justify-center shrink-0"
                     aria-label="Cerrar menú"
                   >
                     <X className="w-4 h-4" />
                   </button>
                 </div>
+
                 {menuItems}
               </div>
             </div>
@@ -322,8 +368,8 @@ export default function ComprobanteActionMenu({
             <div
               ref={menuRef}
               role="menu"
-              style={{ top: pos.top, left: pos.left, width: 248 }}
-              className="fixed z-[90] bg-white rounded-2xl shadow-xl border border-slate-200/90 overflow-hidden"
+              style={{ top: pos.top, left: pos.left, width: 264 }}
+              className="fixed z-[90] bg-white dark:bg-night-card rounded-2xl shadow-xl border border-slate-200/90 dark:border-white/10 overflow-hidden"
             >
               {menuItems}
             </div>

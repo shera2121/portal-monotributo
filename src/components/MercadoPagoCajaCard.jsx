@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   BookOpen,
@@ -472,6 +473,7 @@ export default function MercadoPagoCajaCard({
 
   const contadores = useMemo(() => {
     let pendientes = 0;
+    let totalPendienteFacturable = 0;
     let facturados = 0;
     let yaFacturados = 0;
     let descartados = 0;
@@ -479,9 +481,18 @@ export default function MercadoPagoCajaCard({
       if (p.estado === 'FACTURADO') facturados += 1;
       else if (p.estado === 'YA_FACTURADO') yaFacturados += 1;
       else if (p.estado === 'DESCARTADO') descartados += 1;
-      else pendientes += 1;
+      else {
+        pendientes += 1;
+        totalPendienteFacturable += Number(p.montoFacturable) || 0;
+      }
     }
-    return { pendientes, facturados, yaFacturados, descartados };
+    return {
+      pendientes,
+      totalPendienteFacturable: Math.round(totalPendienteFacturable * 100) / 100,
+      facturados,
+      yaFacturados,
+      descartados
+    };
   }, [payments]);
 
   const cobrosVisibles = useMemo(
@@ -490,43 +501,38 @@ export default function MercadoPagoCajaCard({
   );
 
   return (
-    <section className="bg-white rounded-3xl shadow-sm border border-slate-200/80 p-4 space-y-3">
+    <section className="bg-white dark:bg-night-card rounded-2xl shadow-sm border border-slate-200/80 dark:border-white/10 p-4 space-y-3.5 transition-colors">
       {/* Cabecera compacta de conexión */}
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="min-w-0 space-y-0.5">
           <div className="flex items-center gap-2 flex-wrap">
-            <h4 className="text-sm font-black text-petroleo flex items-center gap-1.5">
+            <h4 className="text-sm font-black text-petroleo dark:text-hueso flex items-center gap-1.5">
               <Link2 className="w-4 h-4 text-ladrillo shrink-0" />
               <span>Mercado Pago</span>
             </h4>
             {status.connected && (
-              <span className="inline-flex items-center gap-1 text-[10px] font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-200 px-2 py-0.5 rounded-full">
+              <span className="inline-flex items-center gap-1 text-[10px] font-extrabold bg-emerald-100 dark:bg-emerald-500/20 text-emerald-800 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-400/30 px-2.5 py-0.5 rounded-full">
                 <CheckCircle2 className="w-3 h-3 shrink-0" />
                 <span>Mercado Pago conectado</span>
               </span>
             )}
-            {status.connected && status.sandbox && (
-              <span className="text-[10px] font-extrabold bg-amber-100 text-amber-900 border border-amber-300 px-2 py-0.5 rounded-full">
-                Sandbox
-              </span>
-            )}
           </div>
           {!status.connected && (
-            <p className="text-[11px] text-slate-600 flex items-center gap-1">
-              <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+            <p className="text-[11px] text-slate-600 dark:text-slate-400 flex items-center gap-1">
+              <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
               <span>Solo lectura de tus cobros. Nada se factura sin tu confirmación.</span>
             </p>
           )}
         </div>
 
         {statusLoading ? (
-          <span className="text-[11px] font-bold text-slate-400">Verificando...</span>
+          <div className="h-9 w-28 rounded-xl bg-slate-200 dark:bg-white/10 animate-pulse" aria-label="Verificando conexión" />
         ) : !status.connected ? (
           <button
             type="button"
             disabled={conectando}
             onClick={handleConectar}
-            className="py-2 px-3.5 rounded-xl bg-petroleo hover:bg-petroleo-dark disabled:opacity-60 text-white font-extrabold text-xs inline-flex items-center gap-1.5 shadow-sm transition"
+            className="min-h-[44px] py-2 px-4 rounded-xl bg-petroleo hover:bg-petroleo-dark dark:bg-[#176b80] disabled:opacity-60 text-white font-extrabold text-xs inline-flex items-center gap-1.5 shadow-sm transition"
           >
             <Link2 className="w-3.5 h-3.5 shrink-0" />
             <span>{conectando ? 'Conectando...' : 'Conectar Mercado Pago'}</span>
@@ -537,7 +543,7 @@ export default function MercadoPagoCajaCard({
               type="button"
               disabled={loadingPayments}
               onClick={() => cargarCobros({ refresh: true })}
-              className="py-2 px-3 rounded-xl bg-petroleo hover:bg-petroleo-dark disabled:opacity-60 text-white font-extrabold text-[11px] inline-flex items-center gap-1.5 transition"
+              className="min-h-[40px] py-2 px-3 rounded-xl bg-petroleo hover:bg-petroleo-dark dark:bg-[#176b80] disabled:opacity-60 text-white font-extrabold text-[11px] inline-flex items-center gap-1.5 transition"
             >
               <RefreshCw
                 className={`w-3.5 h-3.5 shrink-0 ${loadingPayments ? 'animate-spin' : ''}`}
@@ -549,7 +555,7 @@ export default function MercadoPagoCajaCard({
               <button
                 type="button"
                 onClick={() => setConfirmarDesconectar(true)}
-                className="py-2 px-2.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-red-50 hover:border-red-200 text-slate-600 hover:text-red-700 font-bold text-[11px] inline-flex items-center gap-1 transition"
+                className="min-h-[40px] py-2 px-2.5 rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-night-elevated hover:bg-red-50 dark:hover:bg-red-500/10 hover:border-red-200 text-slate-600 dark:text-slate-300 hover:text-red-700 dark:hover:text-red-300 font-bold text-[11px] inline-flex items-center gap-1 transition"
                 title="Desconectar Mercado Pago"
               >
                 <Unlink className="w-3.5 h-3.5 shrink-0" />
@@ -561,14 +567,14 @@ export default function MercadoPagoCajaCard({
                   type="button"
                   disabled={desconectando}
                   onClick={handleDesconectar}
-                  className="py-1.5 px-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white font-extrabold text-[11px]"
+                  className="min-h-[40px] py-1.5 px-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white font-extrabold text-[11px]"
                 >
                   {desconectando ? '...' : 'Confirmar'}
                 </button>
                 <button
                   type="button"
                   onClick={() => setConfirmarDesconectar(false)}
-                  className="py-1.5 px-2 rounded-xl border border-slate-200 bg-white text-slate-600 font-bold text-[11px]"
+                  className="min-h-[40px] py-1.5 px-2.5 rounded-xl border border-slate-200 dark:border-white/15 bg-white dark:bg-night-elevated text-slate-600 dark:text-slate-300 font-bold text-[11px]"
                 >
                   No
                 </button>
@@ -579,20 +585,42 @@ export default function MercadoPagoCajaCard({
       </div>
 
       {errorMsg && (
-        <div className="p-2.5 rounded-2xl bg-red-50 border border-red-200 text-[11px] font-bold text-red-800 flex items-start gap-2">
-          <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+        <div className="p-2.5 rounded-2xl bg-red-50 dark:bg-red-500/10 border border-red-200 dark:border-red-500/30 text-[11px] font-bold text-red-800 dark:text-red-200 flex items-start gap-2">
+          <AlertTriangle className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0 mt-0.5" />
           <span>{errorMsg}</span>
         </div>
       )}
 
       {/* Bandeja de revisión solo cuando la cuenta está conectada */}
       {status.connected && (
-        <div className="pt-2 border-t border-slate-100 space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-xs font-black text-petroleo">
-              Cobros de Mercado Pago por revisar
-            </p>
-            <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+        <div className="pt-2.5 border-t border-slate-100 dark:border-white/10 space-y-3">
+          {/* 2 KPI Cards compactas */}
+          <div className="grid grid-cols-2 gap-2.5">
+            <div className="rounded-2xl bg-[#F8FAFC] dark:bg-night-elevated border border-slate-200/80 dark:border-white/10 p-3">
+              <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400 block">
+                Pendientes
+              </span>
+              <strong className="text-xl font-black text-petroleo dark:text-hueso tabular-nums mt-0.5 block">
+                {contadores.pendientes}
+              </strong>
+            </div>
+            <div className="rounded-2xl bg-[#F8FAFC] dark:bg-night-elevated border border-slate-200/80 dark:border-white/10 p-3">
+              <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400 block">
+                Total a facturar
+              </span>
+              <strong className="text-lg font-black text-ladrillo tabular-nums mt-0.5 block truncate">
+                {formatARS(contadores.totalPendienteFacturable)}
+              </strong>
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-black text-petroleo dark:text-hueso">
+                Cobros de Mercado Pago por revisar
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
               {[
                 { id: 'PENDIENTE', label: `Pendientes (${contadores.pendientes})` },
                 { id: 'FACTURADO', label: `Facturados (${contadores.facturados})` },
@@ -603,10 +631,10 @@ export default function MercadoPagoCajaCard({
                   key={f.id}
                   type="button"
                   onClick={() => setFiltroEstado(f.id)}
-                  className={`px-2.5 py-1 rounded-full text-[10px] font-extrabold border transition shrink-0 ${
+                  className={`min-h-[38px] px-3 py-1.5 rounded-full text-[11px] font-extrabold border transition shrink-0 tabular-nums ${
                     filtroEstado === f.id
-                      ? 'bg-petroleo text-white border-petroleo'
-                      : 'bg-slate-50 text-slate-600 border-slate-200 hover:border-petroleo/30'
+                      ? 'bg-petroleo dark:bg-[#176b80] text-white border-petroleo dark:border-[#176b80] shadow-sm'
+                      : 'bg-slate-50 dark:bg-night-elevated text-slate-600 dark:text-slate-300 border-slate-200 dark:border-white/10 hover:border-petroleo/30'
                   }`}
                 >
                   {f.label}
@@ -617,69 +645,60 @@ export default function MercadoPagoCajaCard({
 
           {filtroEstado === 'PENDIENTE' && cobrosSeleccionables.length >= 2 && (
             <div className="flex items-center justify-between gap-2 px-1">
-              <span className="text-[11px] font-bold text-slate-500">
+              <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 tabular-nums">
                 {cobrosSeleccionables.length} cobros elegibles para agrupar
               </span>
               <button
                 type="button"
                 onClick={toggleSeleccionarTodos}
-                className="text-[11px] font-extrabold text-[#0F4C5C] hover:text-[#E36414] underline"
+                className="min-h-[36px] px-2 text-[11px] font-extrabold text-[#0F4C5C] dark:text-hueso hover:text-[#E36414] underline"
               >
                 {todosSeleccionados ? 'Quitar selección' : 'Seleccionar todos'}
               </button>
             </div>
           )}
 
-          {filtroEstado === 'PENDIENTE' && cobrosSeleccionados.length >= 1 && (
-            <div className="rounded-2xl bg-[#FBF8CC] border-2 border-[#E36414]/45 p-3 flex flex-wrap items-center justify-between gap-2.5 shadow-sm">
-              <div className="min-w-0">
-                <p className="text-xs font-black text-[#0F4C5C]">
-                  {cobrosSeleccionados.length}{' '}
-                  {cobrosSeleccionados.length === 1 ? 'cobro seleccionado' : 'cobros seleccionados'} ·{' '}
-                  <span className="tabular-nums">{formatARS(totalesSeleccion.bruto)}</span>
-                </p>
-                {totalesSeleccion.difiere && (
-                  <p className="text-[10px] font-semibold text-[#0F4C5C]/80 tabular-nums">
-                    Importe bruto facturable (Neto aprox.: {formatARS(totalesSeleccion.neto)})
-                  </p>
-                )}
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setSeleccionadosIds([])}
-                  className="py-1.5 px-2.5 rounded-xl bg-white hover:bg-slate-50 border border-[#0F4C5C]/25 text-[#0F4C5C] font-bold text-[11px]"
+          {loadingPayments && payments.length === 0 ? (
+            <div className="space-y-2.5" aria-busy="true" aria-label="Cargando cobros de Mercado Pago">
+              {[1, 2, 3].map((k) => (
+                <div
+                  key={k}
+                  className="p-3.5 rounded-2xl border border-slate-200/80 dark:border-white/10 bg-[#F8FAFC] dark:bg-night-elevated space-y-2 animate-pulse"
                 >
-                  Limpiar
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const lote = [...cobrosSeleccionados];
-                    setSeleccionadosIds([]);
-                    onFacturarCobrosMpAgrupados?.(lote);
-                  }}
-                  className="py-2 px-3.5 rounded-xl bg-[#E36414] hover:bg-ladrillo-dark text-white font-extrabold text-xs inline-flex items-center gap-1.5 shadow-sm transition"
-                >
-                  <Receipt className="w-3.5 h-3.5 shrink-0" />
-                  <span>Facturar seleccionados ({cobrosSeleccionados.length})</span>
-                </button>
-              </div>
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="h-4 w-36 rounded-lg bg-slate-200 dark:bg-white/10" />
+                    <div className="h-5 w-20 rounded-lg bg-slate-200 dark:bg-white/10" />
+                  </div>
+                  <div className="h-3.5 w-48 rounded bg-slate-200/80 dark:bg-white/5" />
+                </div>
+              ))}
             </div>
-          )}
-
-          {cobrosVisibles.length === 0 ? (
-            <p className="text-xs text-slate-500 text-center py-4 bg-slate-50 rounded-2xl">
-              {filtroEstado === 'PENDIENTE'
-                ? 'No hay cobros pendientes de revisar. Tocá "Traer cobros" para actualizar.'
-                : filtroEstado === 'FACTURADO'
-                  ? 'Todavía no marcaste cobros como facturados desde la app.'
-                  : filtroEstado === 'YA_FACTURADO'
-                    ? 'No tenés cobros marcados como "Ya facturado".'
-                    : 'No hay cobros marcados como "No es venta".'}
-            </p>
+          ) : cobrosVisibles.length === 0 ? (
+            <div className="text-center py-6 px-4 bg-[#F8FAFC] dark:bg-night-elevated rounded-2xl border border-slate-200/70 dark:border-white/10 space-y-2">
+              <Receipt className="w-7 h-7 text-slate-300 dark:text-slate-600 mx-auto" />
+              <p className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                {filtroEstado === 'PENDIENTE'
+                  ? 'No hay cobros pendientes de revisar.'
+                  : filtroEstado === 'FACTURADO'
+                    ? 'Todavía no marcaste cobros como facturados desde la app.'
+                    : filtroEstado === 'YA_FACTURADO'
+                      ? 'No tenés cobros marcados como "Ya facturado".'
+                      : 'No hay cobros marcados como "No es venta".'}
+              </p>
+              {filtroEstado === 'PENDIENTE' && (
+                <button
+                  type="button"
+                  disabled={loadingPayments}
+                  onClick={() => cargarCobros({ refresh: true })}
+                  className="min-h-[40px] px-3.5 py-2 rounded-xl bg-petroleo dark:bg-[#176b80] text-white text-[11px] font-extrabold inline-flex items-center gap-1.5"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loadingPayments ? 'animate-spin' : ''}`} />
+                  <span>Traer cobros</span>
+                </button>
+              )}
+            </div>
           ) : (
-            <div className="space-y-2">
+            <div className="space-y-2.5">
               {cobrosVisibles.map((cobro) => {
                 const difiereNeto =
                   Math.abs((cobro.montoFacturable || 0) - (cobro.montoNetoAcreditado || 0)) >= 0.01;
@@ -698,60 +717,62 @@ export default function MercadoPagoCajaCard({
                 return (
                   <div
                     key={cobro.id}
-                    className={`p-3 rounded-2xl border space-y-2 transition ${
+                    className={`p-3 rounded-2xl border space-y-2.5 transition ${
                       cobro.origenMercadoLibre
-                        ? 'bg-amber-50/70 border-amber-300'
+                        ? 'bg-amber-50/70 dark:bg-amber-500/10 border-amber-300 dark:border-amber-400/35'
                         : cobro.estado === 'FACTURADO'
                           ? resuelto.yaAnulada
-                            ? 'bg-red-50/40 border-red-200'
-                            : 'bg-emerald-50/50 border-emerald-200'
+                            ? 'bg-red-50/40 dark:bg-red-500/10 border-red-200 dark:border-red-500/30'
+                            : 'bg-emerald-50/50 dark:bg-emerald-500/10 border-emerald-200 dark:border-emerald-400/30'
                           : cobro.estado === 'YA_FACTURADO'
-                            ? 'bg-petroleo-50/60 border-[#0F4C5C]/25'
+                            ? 'bg-petroleo-50/60 dark:bg-white/5 border-[#0F4C5C]/25 dark:border-white/15'
                             : enColaArca
-                              ? 'bg-[#FBF8CC]/55 border-[#E36414]/40'
+                              ? 'bg-[#FBF8CC]/55 dark:bg-amber-500/10 border-[#E36414]/40'
                               : estaSeleccionado
-                                ? 'bg-[#FBF8CC]/45 border-[#E36414]'
-                                : 'bg-[#F8FAFC] border-slate-200'
+                                ? 'bg-[#FBF8CC]/45 dark:bg-[#2A2410] border-[#E36414] shadow-sm'
+                                : 'bg-[#F8FAFC] dark:bg-night-elevated border-slate-200 dark:border-white/10'
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-start gap-2.5 min-w-0">
+                      <div className="flex items-start gap-2 min-w-0">
                         {cobro.estado === 'PENDIENTE' && esSeleccionable && (
-                          <input
-                            type="checkbox"
-                            checked={estaSeleccionado}
-                            onChange={() => toggleSeleccion(cobro.id)}
-                            aria-label={`Seleccionar cobro ${cobro.descripcion}`}
-                            className="mt-1 w-4 h-4 rounded accent-[#E36414] shrink-0 cursor-pointer"
-                          />
+                          <label className="min-w-[44px] min-h-[44px] -m-2 flex items-center justify-center shrink-0 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={estaSeleccionado}
+                              onChange={() => toggleSeleccion(cobro.id)}
+                              aria-label={`Seleccionar cobro ${cobro.descripcion}`}
+                              className="w-5 h-5 rounded accent-[#E36414] cursor-pointer"
+                            />
+                          </label>
                         )}
                         <div className="min-w-0 space-y-0.5">
                           <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="text-[10px] font-extrabold bg-white border border-slate-200 text-petroleo px-2 py-0.5 rounded-full">
+                            <span className="text-[10px] font-extrabold bg-white dark:bg-night-card border border-slate-200 dark:border-white/15 text-petroleo dark:text-hueso px-2 py-0.5 rounded-full">
                               {cobro.metodoLegible}
                             </span>
-                            <span className="text-[10px] font-semibold text-slate-500">
+                            <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
                               {formatearFechaHoraMp(cobro.dateApproved || cobro.dateCreated)}
                             </span>
                             {enColaArca && (
-                              <span className="inline-flex items-center gap-1 text-[10px] font-extrabold bg-amber-100 text-amber-950 border border-amber-300 px-2 py-0.5 rounded-full">
+                              <span className="inline-flex items-center gap-1 text-[10px] font-extrabold bg-amber-100 dark:bg-amber-500/20 text-amber-950 dark:text-amber-200 border border-amber-300 dark:border-amber-400/30 px-2 py-0.5 rounded-full">
                                 <Clock className="w-3 h-3 shrink-0" />
                                 <span>En cola ARCA</span>
                               </span>
                             )}
                           </div>
-                          <p className="text-xs font-extrabold text-slate-900 truncate">
+                          <p className="text-xs font-extrabold text-slate-900 dark:text-slate-100 truncate">
                             {cobro.descripcion}
                           </p>
                         </div>
                       </div>
 
                       <div className="text-right shrink-0">
-                        <strong className="text-sm font-black text-petroleo tabular-nums block">
+                        <strong className="text-sm font-black text-petroleo dark:text-hueso tabular-nums block">
                           {formatARS(cobro.montoFacturable)}
                         </strong>
                         {difiereNeto && (
-                          <span className="text-[10px] font-semibold text-slate-500 tabular-nums block">
+                          <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 tabular-nums block">
                             Neto: {formatARS(cobro.montoNetoAcreditado)}
                           </span>
                         )}
@@ -901,12 +922,12 @@ export default function MercadoPagoCajaCard({
                     {cobro.estado === 'YA_FACTURADO' && (
                       <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
                         <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                          <span className="inline-flex items-center gap-1 text-[10px] font-extrabold px-2.5 py-0.5 rounded-full bg-white border border-[#0F4C5C]/30 text-[#0F4C5C]">
+                          <span className="inline-flex items-center gap-1 text-[10px] font-extrabold px-2.5 py-0.5 rounded-full bg-white dark:bg-night-card border border-[#0F4C5C]/30 dark:border-white/20 text-[#0F4C5C] dark:text-hueso">
                             <FileCheck2 className="w-3 h-3 shrink-0" />
                             <span>Ya facturado</span>
                           </span>
                           {cobro.referenciaComprobante && (
-                            <span className="text-[10px] font-mono font-bold text-[#0F4C5C]">
+                            <span className="text-[10px] font-mono font-bold text-[#0F4C5C] dark:text-slate-200 tabular-nums">
                               Ref.: {cobro.referenciaComprobante}
                             </span>
                           )}
@@ -915,7 +936,7 @@ export default function MercadoPagoCajaCard({
                           type="button"
                           disabled={ocupado}
                           onClick={() => handleVolverAPendientesDesdeYaFacturado(cobro)}
-                          className="py-1.5 px-2.5 rounded-xl bg-white hover:bg-[#FBF8CC] disabled:opacity-60 border border-[#0F4C5C]/25 text-[#0F4C5C] font-extrabold text-[11px] inline-flex items-center gap-1 transition"
+                          className="min-h-[38px] py-1.5 px-2.5 rounded-xl bg-white dark:bg-night-card hover:bg-[#FBF8CC] dark:hover:bg-white/10 disabled:opacity-60 border border-[#0F4C5C]/25 dark:border-white/20 text-[#0F4C5C] dark:text-hueso font-extrabold text-[11px] inline-flex items-center gap-1 transition"
                         >
                           <RotateCcw className="w-3 h-3 shrink-0" />
                           <span>{ocupado ? 'Moviendo...' : 'Volver a pendientes'}</span>
@@ -924,7 +945,7 @@ export default function MercadoPagoCajaCard({
                     )}
 
                     {cobro.estado === 'DESCARTADO' && (
-                      <p className="text-[10px] font-bold text-slate-500">
+                      <p className="text-[10px] font-bold text-slate-500 dark:text-slate-400">
                         Marcado como no es venta / transferencia personal.
                       </p>
                     )}
@@ -932,7 +953,7 @@ export default function MercadoPagoCajaCard({
                     {cobro.estado === 'PENDIENTE' && (
                       <div className="space-y-1.5 pt-1">
                         {resuelto.ultimaAnulacionPrevia && (
-                          <p className="inline-flex items-center gap-1 text-[10px] font-bold bg-hueso/80 text-petroleo border border-hueso-border px-2.5 py-1 rounded-xl">
+                          <p className="inline-flex items-center gap-1 text-[10px] font-bold bg-hueso/80 dark:bg-amber-500/15 text-petroleo dark:text-hueso border border-hueso-border dark:border-amber-400/30 px-2.5 py-1 rounded-xl tabular-nums">
                             <RotateCcw className="w-3 h-3 text-ladrillo shrink-0" />
                             <span>
                               Factura anterior anulada · NC C{' '}
@@ -945,7 +966,7 @@ export default function MercadoPagoCajaCard({
                             type="button"
                             disabled={enColaArca}
                             onClick={() => onFacturarCobroMp?.(cobro)}
-                            className={`py-1.5 px-3 rounded-xl font-extrabold text-[11px] inline-flex items-center gap-1 shadow-sm transition disabled:opacity-45 ${
+                            className={`min-h-[40px] py-1.5 px-3 rounded-xl font-extrabold text-[11px] inline-flex items-center gap-1 shadow-sm transition disabled:opacity-45 ${
                               cobro.origenMercadoLibre
                                 ? 'bg-amber-600 hover:bg-amber-700 text-white'
                                 : 'bg-ladrillo hover:bg-ladrillo-dark text-white'
@@ -959,14 +980,14 @@ export default function MercadoPagoCajaCard({
                             <button
                               type="button"
                               onClick={() => onPasarCobroMpACaja?.(cobro)}
-                              className="py-1.5 px-2.5 rounded-xl bg-petroleo-50 hover:bg-petroleo/15 border border-petroleo/25 text-petroleo font-extrabold text-[11px] inline-flex items-center gap-1 transition"
+                              className="min-h-[40px] py-1.5 px-2.5 rounded-xl bg-petroleo-50 dark:bg-white/10 hover:bg-petroleo/15 border border-petroleo/25 dark:border-white/15 text-petroleo dark:text-hueso font-extrabold text-[11px] inline-flex items-center gap-1 transition"
                             >
                               <BookOpen className="w-3.5 h-3.5 shrink-0" />
                               <span>Pasar a Caja</span>
                             </button>
                           ) : (
-                            <span className="py-1.5 px-2.5 rounded-xl bg-slate-100 border border-slate-200 text-slate-500 font-bold text-[10px] inline-flex items-center gap-1">
-                              <CheckCircle2 className="w-3 h-3 text-emerald-600 shrink-0" />
+                            <span className="min-h-[40px] py-1.5 px-2.5 rounded-xl bg-slate-100 dark:bg-white/5 border border-slate-200 dark:border-white/10 text-slate-500 dark:text-slate-400 font-bold text-[10px] inline-flex items-center gap-1">
+                              <CheckCircle2 className="w-3 h-3 text-emerald-600 dark:text-emerald-400 shrink-0" />
                               <span>Ya en Caja</span>
                             </span>
                           )}
@@ -983,7 +1004,7 @@ export default function MercadoPagoCajaCard({
                                 setRefYaFacturadoInput('');
                               }
                             }}
-                            className="py-1.5 px-2.5 rounded-xl border border-[#0F4C5C]/25 bg-white hover:bg-petroleo-50 disabled:opacity-45 text-[#0F4C5C] font-extrabold text-[11px] inline-flex items-center gap-1 transition"
+                            className="min-h-[40px] py-1.5 px-2.5 rounded-xl border border-[#0F4C5C]/25 dark:border-white/15 bg-white dark:bg-night-card hover:bg-petroleo-50 dark:hover:bg-white/10 disabled:opacity-45 text-[#0F4C5C] dark:text-hueso font-extrabold text-[11px] inline-flex items-center gap-1 transition"
                           >
                             <FileCheck2 className="w-3.5 h-3.5 shrink-0" />
                             <span>Ya facturado</span>
@@ -993,7 +1014,7 @@ export default function MercadoPagoCajaCard({
                             type="button"
                             disabled={ocupado}
                             onClick={() => handleDescartar(cobro)}
-                            className="py-1.5 px-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-slate-600 font-bold text-[11px] inline-flex items-center gap-1 ml-auto transition"
+                            className="min-h-[40px] py-1.5 px-2.5 rounded-xl border border-slate-200 dark:border-white/15 bg-white dark:bg-night-card hover:bg-slate-100 dark:hover:bg-white/10 text-slate-600 dark:text-slate-300 font-bold text-[11px] inline-flex items-center gap-1 ml-auto transition"
                           >
                             <XCircle className="w-3.5 h-3.5 shrink-0" />
                             <span>No es venta</span>
@@ -1001,8 +1022,8 @@ export default function MercadoPagoCajaCard({
                         </div>
 
                         {abriendoConfirmYaFacturado && (
-                          <div className="p-2.5 rounded-xl bg-white border border-[#0F4C5C]/25 space-y-2">
-                            <p className="text-[11px] font-bold text-[#0F4C5C]">
+                          <div className="p-2.5 rounded-xl bg-white dark:bg-night-card border border-[#0F4C5C]/25 dark:border-white/15 space-y-2">
+                            <p className="text-[11px] font-bold text-[#0F4C5C] dark:text-hueso">
                               Se marcará como cobro de una factura ya emitida (no suma a ventas nuevas).
                             </p>
                             <input
@@ -1011,7 +1032,7 @@ export default function MercadoPagoCajaCard({
                               onChange={(e) => setRefYaFacturadoInput(e.target.value)}
                               placeholder="N° de factura (opcional)"
                               maxLength={80}
-                              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold text-slate-800 focus:outline-none focus:border-[#0F4C5C]"
+                              className="w-full min-h-[40px] px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-white/15 bg-white dark:bg-night-elevated text-xs font-semibold text-slate-800 dark:text-slate-100 focus:outline-none focus:border-[#0F4C5C]"
                             />
                             <div className="flex items-center justify-end gap-1.5">
                               <button
@@ -1020,7 +1041,7 @@ export default function MercadoPagoCajaCard({
                                   setConfirmandoYaFacturadoId('');
                                   setRefYaFacturadoInput('');
                                 }}
-                                className="py-1.5 px-2.5 rounded-lg border border-slate-200 bg-slate-50 text-slate-600 font-bold text-[11px]"
+                                className="min-h-[38px] py-1.5 px-2.5 rounded-lg border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-night-elevated text-slate-600 dark:text-slate-300 font-bold text-[11px]"
                               >
                                 Cancelar
                               </button>
@@ -1044,6 +1065,56 @@ export default function MercadoPagoCajaCard({
           )}
         </div>
       )}
+
+      {/* STICKY ACTION BAR FLOTANTE CUANDO HAY 1+ COBROS SELECCIONADOS */}
+      {status.connected &&
+        filtroEstado === 'PENDIENTE' &&
+        cobrosSeleccionados.length >= 1 &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="region"
+            aria-label="Acciones para cobros seleccionados"
+            className="fixed inset-x-0 z-[45] flex justify-center px-3 bottom-[calc(4.6rem+env(safe-area-inset-bottom,0px))] lg:bottom-5 pointer-events-none"
+          >
+            <div className="pointer-events-auto w-full max-w-xl rounded-2xl bg-[#0F4C5C] dark:bg-night-elevated border border-white/15 text-white shadow-[0_10px_30px_rgba(15,76,92,0.35)] px-3.5 py-2.5 flex items-center justify-between gap-2.5 animate-sheet-up">
+              <div className="min-w-0">
+                <p className="text-xs font-black text-hueso leading-tight tabular-nums truncate">
+                  {cobrosSeleccionados.length}{' '}
+                  {cobrosSeleccionados.length === 1 ? 'seleccionado' : 'seleccionados'} ·{' '}
+                  {formatARS(totalesSeleccion.bruto)}
+                </p>
+                {totalesSeleccion.difiere && (
+                  <p className="text-[10px] font-semibold text-white/75 tabular-nums truncate">
+                    Bruto facturable (Neto: {formatARS(totalesSeleccion.neto)})
+                  </p>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setSeleccionadosIds([])}
+                  className="min-h-[42px] px-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold text-[11px] transition"
+                >
+                  Limpiar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const lote = [...cobrosSeleccionados];
+                    setSeleccionadosIds([]);
+                    onFacturarCobrosMpAgrupados?.(lote);
+                  }}
+                  className="min-h-[42px] px-3.5 rounded-xl bg-[#E36414] hover:bg-ladrillo-dark text-white font-extrabold text-xs inline-flex items-center gap-1.5 shadow-sm transition active:scale-[0.98]"
+                >
+                  <Receipt className="w-3.5 h-3.5 shrink-0" />
+                  <span>Facturar seleccionados ({cobrosSeleccionados.length})</span>
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
 
       <ComprobantePreviewModal
         abierto={Boolean(visorModal)}

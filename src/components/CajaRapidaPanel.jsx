@@ -685,7 +685,7 @@ export default function CajaRapidaPanel({
       )}
 
       {/* 1. TABLERO DEL DÍA EN VIVO */}
-      <section className="bg-gradient-to-br from-petroleo to-petroleo-dark text-white rounded-3xl p-4 shadow-md space-y-3">
+      <section className="bg-gradient-to-br from-petroleo to-petroleo-dark dark:from-[#0B2A34] dark:to-night-elevated text-white rounded-2xl p-4 shadow-md border border-transparent dark:border-white/10 space-y-3">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <BookOpen className="w-4 h-4 text-hueso shrink-0" />
@@ -781,12 +781,14 @@ export default function CajaRapidaPanel({
       </ErrorBoundary>
 
       {/* SUB-PESTAÑAS CAJA DEL DÍA | PENDIENTES (FIADOS) */}
-      <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 rounded-2xl">
+      <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 dark:bg-night-card rounded-2xl border border-slate-200/70 dark:border-white/10">
         <button
           type="button"
           onClick={() => setSubTab('caja')}
-          className={`py-2.5 px-3 rounded-xl text-xs font-extrabold transition flex items-center justify-center gap-1.5 ${
-            subTab === 'caja' ? 'bg-petroleo text-white shadow-sm' : 'text-slate-600'
+          className={`min-h-[44px] py-2.5 px-3 rounded-xl text-xs font-extrabold transition flex items-center justify-center gap-1.5 ${
+            subTab === 'caja'
+              ? 'bg-petroleo dark:bg-[#176b80] text-white shadow-sm'
+              : 'text-slate-600 dark:text-slate-300'
           }`}
         >
           <BookOpen className="w-4 h-4 shrink-0" />
@@ -795,15 +797,17 @@ export default function CajaRapidaPanel({
         <button
           type="button"
           onClick={() => setSubTab('pendientes')}
-          className={`py-2.5 px-3 rounded-xl text-xs font-extrabold transition flex items-center justify-center gap-1.5 ${
-            subTab === 'pendientes' ? 'bg-ladrillo text-white shadow-sm' : 'text-slate-600'
+          className={`min-h-[44px] py-2.5 px-3 rounded-xl text-xs font-extrabold transition flex items-center justify-center gap-1.5 ${
+            subTab === 'pendientes'
+              ? 'bg-ladrillo text-white shadow-sm'
+              : 'text-slate-600 dark:text-slate-300'
           }`}
         >
           <Wallet className="w-4 h-4 shrink-0" />
           <span>Pendientes / Fiados</span>
           {tablero.fiadosPendientesCount > 0 && (
             <span
-              className={`px-1.5 py-0.5 rounded-full text-[10px] font-black ${
+              className={`px-1.5 py-0.5 rounded-full text-[10px] font-black tabular-nums ${
                 subTab === 'pendientes' ? 'bg-white text-ladrillo' : 'bg-ladrillo text-white'
               }`}
             >
@@ -815,23 +819,23 @@ export default function CajaRapidaPanel({
 
       {subTab === 'pendientes' ? (
         /* LIBRETA DE FIADOS Y SEÑAS */
-        <section className="bg-white rounded-3xl shadow-sm border border-slate-200/80 p-4 space-y-3">
+        <section className="bg-white dark:bg-night-card rounded-2xl shadow-sm border border-slate-200/80 dark:border-white/10 p-4 space-y-3 transition-colors">
           <div className="flex items-center justify-between gap-2">
             <div>
-              <h4 className="text-sm font-black text-petroleo">Libreta de Fiados y Señas</h4>
-              <p className="text-[11px] text-slate-500">
+              <h4 className="text-sm font-black text-petroleo dark:text-hueso">Libreta de Fiados y Señas</h4>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
                 No suman a la caja hasta que los marques como cobrados
               </p>
             </div>
-            <span className="text-xs font-black text-ladrillo bg-ladrillo-50 border border-ladrillo/25 px-2.5 py-1 rounded-xl">
+            <span className="text-xs font-black text-ladrillo bg-ladrillo-50 dark:bg-ladrillo/15 border border-ladrillo/25 px-2.5 py-1 rounded-xl tabular-nums">
               {formatARS(tablero.fiadosTotalMonto)}
             </span>
           </div>
 
           {tablero.fiadosPendientes.length === 0 ? (
-            <div className="p-6 rounded-2xl bg-slate-50 text-center text-xs text-slate-500 space-y-1">
+            <div className="p-6 rounded-2xl bg-slate-50 dark:bg-night-elevated text-center text-xs text-slate-500 dark:text-slate-400 space-y-1">
               <CheckCircle2 className="w-7 h-7 text-emerald-500 mx-auto" />
-              <p className="font-bold text-slate-700">No tenés fiados ni señas pendientes.</p>
+              <p className="font-bold text-slate-700 dark:text-slate-200">No tenés fiados ni señas pendientes.</p>
               <p>Cuando anotes una venta como "A cobrar / Fiado" aparecerá acá.</p>
             </div>
           ) : (
@@ -839,14 +843,14 @@ export default function CajaRapidaPanel({
               {tablero.fiadosPendientes.map((item) => (
                 <div
                   key={item.id}
-                  className="p-3.5 rounded-2xl bg-[#F8FAFC] border border-amber-300/80 space-y-2"
+                  className="p-3.5 rounded-2xl bg-[#F8FAFC] dark:bg-night-elevated border border-amber-300/80 dark:border-amber-400/35 space-y-2"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <p className="text-xs font-black text-petroleo truncate">
+                      <p className="text-xs font-black text-petroleo dark:text-hueso truncate">
                         {item.clienteNombre || 'Cliente sin nombre'}
                       </p>
-                      <p className="text-[11px] font-semibold text-slate-600 truncate">
+                      <p className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 truncate tabular-nums">
                         {item.detalle} · {formatFechaAR(item.fecha)}
                       </p>
                     </div>
@@ -861,7 +865,7 @@ export default function CajaRapidaPanel({
                       setFiadoACobrar(item);
                       setMedioCobroFiado('Efectivo');
                     }}
-                    className="w-full py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs flex items-center justify-center gap-1.5 transition"
+                    className="w-full min-h-[44px] py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs flex items-center justify-center gap-1.5 transition"
                   >
                     <CheckCircle2 className="w-4 h-4" />
                     <span>Marcar como cobrado</span>
@@ -875,11 +879,11 @@ export default function CajaRapidaPanel({
         <>
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 lg:gap-6 items-start">
           {/* 2. CARGA RÁPIDA EN 3 TOQUES */}
-          <section className="bg-white rounded-3xl shadow-sm border border-slate-200/80 p-4 space-y-3.5">
+          <section className="bg-white dark:bg-night-card rounded-2xl shadow-sm border border-slate-200/80 dark:border-white/10 p-4 space-y-3.5 transition-colors">
             <div className="flex items-center justify-between gap-2">
-              <h4 className="text-sm font-black text-petroleo">Anotar venta en 3 toques</h4>
+              <h4 className="text-sm font-black text-petroleo dark:text-hueso">Anotar venta en 3 toques</h4>
               {esComercio && (
-                <span className="text-[10px] font-extrabold text-slate-500">
+                <span className="text-[10px] font-extrabold text-slate-500 dark:text-slate-400 tabular-nums">
                   Tope unitario: {formatARS(PRECIO_UNITARIO_MAXIMO_BIENES)}
                 </span>
               )}

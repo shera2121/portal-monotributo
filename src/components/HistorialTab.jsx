@@ -648,10 +648,10 @@ export default function HistorialTab({
       )}
 
       {/* Cabecera + Solapas Internas */}
-      <section className="bg-white rounded-3xl shadow-sm border border-slate-200/80 p-4 space-y-3.5">
+      <section className="bg-white dark:bg-night-card rounded-2xl shadow-sm border border-slate-200/80 dark:border-white/10 p-4 space-y-3.5 transition-colors">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div>
-            <h2 className="text-lg font-black text-petroleo leading-tight">
+            <h2 className="text-base font-black text-petroleo dark:text-hueso leading-tight">
               {soloSolapa === 'ventas'
                 ? 'Mis Facturas / Ventas'
                 : soloSolapa === 'compras'
@@ -660,7 +660,7 @@ export default function HistorialTab({
                     ? 'Documentos del Estudio'
                     : 'Historial y Documentos'}
             </h2>
-            <p className="text-xs text-slate-500">
+            <p className="text-xs text-slate-500 dark:text-slate-400">
               {soloSolapa === 'ventas'
                 ? 'Consultá tus Facturas C, Notas de Crédito y descargá los PDFs.'
                 : soloSolapa === 'compras'
@@ -674,7 +674,7 @@ export default function HistorialTab({
             <button
               type="button"
               onClick={onAbrirImportarHistorialArca}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#0F4C5C]/10 hover:bg-[#0F4C5C]/20 border border-[#0F4C5C]/25 text-[#0F4C5C] text-[11px] font-extrabold shrink-0 transition"
+              className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#0F4C5C]/10 dark:bg-white/10 hover:bg-[#0F4C5C]/20 dark:hover:bg-white/15 border border-[#0F4C5C]/25 dark:border-white/15 text-[#0F4C5C] dark:text-hueso text-[11px] font-extrabold shrink-0 transition"
             >
               <History className="w-3.5 h-3.5 shrink-0" />
               <span>Importar historial ARCA</span>
@@ -684,42 +684,42 @@ export default function HistorialTab({
 
         {/* 1. Tres solapas internas (ocultas si se muestra una sección fija) */}
         {!soloSolapa && (
-          <div className="grid grid-cols-3 gap-1.5 p-1 bg-slate-100 rounded-2xl">
+          <div className="grid grid-cols-3 gap-1.5 p-1 bg-slate-100 dark:bg-night-bg rounded-2xl">
             <button
               type="button"
               onClick={() => setSolapa('ventas')}
-              className={`py-2 px-1.5 rounded-xl text-[11px] sm:text-xs font-extrabold leading-tight flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1 text-center transition ${
+              className={`min-h-[44px] py-2 px-1.5 rounded-xl text-[11px] sm:text-xs font-extrabold leading-tight flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1 text-center transition ${
                 solapa === 'ventas'
-                  ? 'bg-petroleo text-white shadow-sm'
-                  : 'text-slate-600 hover:text-petroleo'
+                  ? 'bg-petroleo dark:bg-[#176b80] text-white shadow-sm'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-petroleo dark:hover:text-white'
               }`}
             >
               <span>Ventas</span>
-              <span className="opacity-80 text-[10px] sm:text-[11px]">({ventas.length})</span>
+              <span className="opacity-80 text-[10px] sm:text-[11px] tabular-nums">({ventas.length})</span>
             </button>
             <button
               type="button"
               onClick={() => setSolapa('compras')}
-              className={`py-2 px-1.5 rounded-xl text-[11px] sm:text-xs font-extrabold leading-tight flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1 text-center transition ${
+              className={`min-h-[44px] py-2 px-1.5 rounded-xl text-[11px] sm:text-xs font-extrabold leading-tight flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1 text-center transition ${
                 solapa === 'compras'
                   ? 'bg-ladrillo text-white shadow-sm'
-                  : 'text-slate-600 hover:text-ladrillo'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-ladrillo dark:hover:text-white'
               }`}
             >
               <span>Compras y Gastos</span>
-              <span className="opacity-80 text-[10px] sm:text-[11px]">({comprasGastos.length})</span>
+              <span className="opacity-80 text-[10px] sm:text-[11px] tabular-nums">({comprasGastos.length})</span>
             </button>
             <button
               type="button"
               onClick={() => setSolapa('documentos')}
-              className={`py-2 px-1.5 rounded-xl text-[11px] sm:text-xs font-extrabold leading-tight flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1 text-center transition ${
+              className={`min-h-[44px] py-2 px-1.5 rounded-xl text-[11px] sm:text-xs font-extrabold leading-tight flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1 text-center transition ${
                 solapa === 'documentos'
-                  ? 'bg-petroleo text-white shadow-sm'
-                  : 'text-slate-600 hover:text-petroleo'
+                  ? 'bg-petroleo dark:bg-[#176b80] text-white shadow-sm'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-petroleo dark:hover:text-white'
               }`}
             >
               <span>Documentos</span>
-              <span className="opacity-80 text-[10px] sm:text-[11px]">({solicitudesDocumentos.length})</span>
+              <span className="opacity-80 text-[10px] sm:text-[11px] tabular-nums">({solicitudesDocumentos.length})</span>
             </button>
           </div>
         )}
@@ -785,7 +785,7 @@ export default function HistorialTab({
                   aria-label="Filtrar por período mensual"
                   value={periodo}
                   onChange={(e) => setPeriodo(e.target.value)}
-                  className="w-full px-3 py-2.5 rounded-xl border-2 border-slate-200 bg-slate-50 text-xs font-extrabold text-petroleo focus:outline-none focus:border-petroleo"
+                  className="w-full min-h-[44px] px-3 py-2.5 rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-night-elevated text-xs font-extrabold text-petroleo dark:text-slate-100 focus:outline-none focus:border-petroleo"
                 >
                   {periodosDisponibles.map((p) => (
                     <option key={p} value={p}>
@@ -801,7 +801,7 @@ export default function HistorialTab({
                   value={busqueda}
                   onChange={(e) => setBusqueda(e.target.value)}
                   placeholder="Buscar texto, N° o monto..."
-                  className="w-full pl-9 pr-3 py-2.5 rounded-xl border-2 border-slate-200 bg-slate-50 text-xs font-semibold focus:outline-none focus:border-petroleo"
+                  className="w-full min-h-[44px] pl-9 pr-3 py-2.5 rounded-xl border border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-night-elevated text-slate-900 dark:text-slate-100 text-xs font-semibold focus:outline-none focus:border-petroleo"
                 />
               </div>
             </div>
@@ -833,12 +833,12 @@ export default function HistorialTab({
             )}
 
             {/* Barra superior de totales filtrados */}
-            <div className="bg-petroleo text-white rounded-2xl px-4 py-3 flex items-center justify-between gap-2">
+            <div className="bg-petroleo dark:bg-[#0B2A34] text-white rounded-2xl px-4 py-3 flex items-center justify-between gap-2 border border-transparent dark:border-white/10">
               <div>
                 <span className="text-[10px] font-bold uppercase tracking-wider text-hueso block">
                   Comprobantes filtrados
                 </span>
-                <strong className="text-base font-black">{filtrados.length}</strong>
+                <strong className="text-base font-black tabular-nums">{filtrados.length}</strong>
               </div>
               <div className="text-right">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-hueso block">
@@ -973,15 +973,31 @@ export default function HistorialTab({
             })}
           </div>
         )
+      ) : actualizando && filtrados.length === 0 ? (
+        <div className="space-y-3" aria-busy="true" aria-label="Cargando comprobantes">
+          {[1, 2, 3].map((k) => (
+            <div
+              key={k}
+              className="bg-white dark:bg-night-card rounded-2xl p-4 border border-slate-200/80 dark:border-white/10 space-y-3 animate-pulse"
+            >
+              <div className="flex items-center justify-between gap-3">
+                <div className="h-4 w-28 rounded-lg bg-slate-200 dark:bg-white/10" />
+                <div className="h-5 w-16 rounded-full bg-slate-200 dark:bg-white/10" />
+              </div>
+              <div className="h-4 w-48 rounded-lg bg-slate-100 dark:bg-white/5" />
+              <div className="h-12 w-full rounded-xl bg-slate-100 dark:bg-white/5" />
+            </div>
+          ))}
+        </div>
       ) : filtrados.length === 0 ? (
-        <div className="bg-white rounded-3xl p-8 text-center border border-slate-200/80 space-y-2">
-          <FileText className="w-8 h-8 text-slate-300 mx-auto" />
-          <p className="text-sm font-extrabold text-slate-700">
+        <div className="bg-white dark:bg-night-card rounded-2xl p-8 text-center border border-slate-200/80 dark:border-white/10 space-y-2">
+          <FileText className="w-8 h-8 text-slate-300 dark:text-slate-600 mx-auto" />
+          <p className="text-sm font-extrabold text-slate-700 dark:text-slate-200">
             {listaActual.length === 0
               ? 'Todavía no hay comprobantes registrados'
               : 'Sin comprobantes en este filtro'}
           </p>
-          <p className="text-xs text-slate-500">
+          <p className="text-xs text-slate-500 dark:text-slate-400">
             {periodo !== 'Todos' && busqueda.trim()
               ? 'Probá cambiando el período a “Todos los meses” o borrando el texto de búsqueda.'
               : periodo !== 'Todos'
@@ -1008,43 +1024,54 @@ export default function HistorialTab({
             return (
               <article
                 key={item.id}
-                className={`bg-white rounded-3xl p-4 shadow-sm border space-y-3 ${
+                className={`bg-white dark:bg-night-card rounded-2xl p-4 shadow-sm border space-y-3 transition-colors ${
                   est.esError
-                    ? 'border-red-300'
+                    ? 'border-red-300 dark:border-red-500/40'
                     : estadoAnul.anulada
-                      ? 'border-red-200 bg-red-50/20'
+                      ? 'border-red-200 dark:border-red-500/30 bg-red-50/20 dark:bg-red-500/5'
                       : estadoAnul.anulacionPedida
-                        ? 'border-amber-300'
-                        : 'border-slate-200/80'
+                        ? 'border-amber-300 dark:border-amber-400/35'
+                        : 'border-slate-200/80 dark:border-white/10'
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="text-[11px] font-bold text-slate-500">
+                      {solapa === 'ventas' && (
+                        <span
+                          className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-black tracking-wide ${
+                            esNotaCredito
+                              ? 'bg-red-100 text-red-800 dark:bg-red-500/20 dark:text-red-300'
+                              : 'bg-petroleo-50 text-petroleo dark:bg-white/10 dark:text-hueso'
+                          }`}
+                        >
+                          {esNotaCredito ? 'NC C' : 'FC C'}
+                        </span>
+                      )}
+                      <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 tabular-nums">
                         {formatFechaAR(item.fecha)}
                       </span>
-                      <span className="text-slate-300">•</span>
-                      <span className="text-[11px] font-extrabold text-petroleo">
+                      <span className="text-slate-300 dark:text-slate-600">•</span>
+                      <span className="text-[11px] font-extrabold text-petroleo dark:text-slate-200">
                         {solapa === 'ventas' ? item.tipoComprobante : item.clasificacion}
                       </span>
                       {solapa === 'ventas' && item.esImportadoArca && item.badgeOrigen && (
-                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[9px] font-extrabold bg-[#0F4C5C]/10 text-[#0F4C5C] border border-[#0F4C5C]/20">
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[9px] font-extrabold bg-[#0F4C5C]/10 dark:bg-white/10 text-[#0F4C5C] dark:text-hueso border border-[#0F4C5C]/20 dark:border-white/15">
                           {item.badgeOrigen}
                         </span>
                       )}
                       {solapa === 'compras' && esGastoPersonalArt20IncE(item) && (
-                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[9px] font-black uppercase bg-violet-100 text-violet-900 border border-violet-200">
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[9px] font-black uppercase bg-violet-100 dark:bg-violet-500/20 text-violet-900 dark:text-violet-200 border border-violet-200 dark:border-violet-400/30">
                           Personal
                         </span>
                       )}
                       {solapa === 'compras' && esBienDeUsoGasto(item) && (
-                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[9px] font-black uppercase bg-sky-100 text-sky-900 border border-sky-200">
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[9px] font-black uppercase bg-sky-100 dark:bg-sky-500/20 text-sky-900 dark:text-sky-200 border border-sky-200 dark:border-sky-400/30">
                           Bien de uso
                         </span>
                       )}
                     </div>
-                    <h3 className="text-sm font-black text-slate-900 mt-0.5 leading-snug">
+                    <h3 className="text-sm font-black text-slate-900 dark:text-slate-100 mt-0.5 leading-snug">
                       {solapa === 'ventas'
                         ? item.receptorNombre || item.receptorTipo
                         : item.proveedor}
@@ -1052,12 +1079,12 @@ export default function HistorialTab({
                   </div>
 
                   {estadoAnul.anulada ? (
-                    <span className="inline-flex items-center gap-1 text-[10px] font-extrabold px-2.5 py-1 rounded-full border bg-red-100 text-red-900 border-red-200 shrink-0">
+                    <span className="inline-flex items-center gap-1 text-[10px] font-extrabold px-2.5 py-1 rounded-full border bg-red-100 dark:bg-red-500/20 text-red-900 dark:text-red-200 border-red-200 dark:border-red-500/30 shrink-0 tabular-nums">
                       <XCircle className="w-3 h-3" />
                       Anulada{estadoAnul.ncNumero ? ` · NC C ${estadoAnul.ncNumero}` : ''}
                     </span>
                   ) : estadoAnul.anulacionPedida ? (
-                    <span className="inline-flex items-center gap-1 text-[10px] font-extrabold px-2.5 py-1 rounded-full border bg-amber-100 text-amber-950 border-amber-300 shrink-0">
+                    <span className="inline-flex items-center gap-1 text-[10px] font-extrabold px-2.5 py-1 rounded-full border bg-amber-100 dark:bg-amber-500/20 text-amber-950 dark:text-amber-200 border-amber-300 dark:border-amber-400/30 shrink-0">
                       <Clock className="w-3 h-3" />
                       Anulación pedida
                     </span>
@@ -1072,31 +1099,31 @@ export default function HistorialTab({
                 </div>
 
                 {/* Detalles + Importe */}
-                <div className="flex items-end justify-between gap-3 bg-[#F8FAFC] rounded-2xl p-3 border border-slate-100">
-                  <div className="min-w-0 space-y-0.5 text-[11px] text-slate-600">
+                <div className="flex items-end justify-between gap-3 bg-[#F8FAFC] dark:bg-night-elevated rounded-2xl p-3 border border-slate-100 dark:border-white/10">
+                  <div className="min-w-0 space-y-0.5 text-[11px] text-slate-600 dark:text-slate-300">
                     {(item.descripcion || item.observacion) && (
-                      <p className="line-clamp-2 text-xs font-semibold text-slate-800">
+                      <p className="line-clamp-2 text-xs font-semibold text-slate-800 dark:text-slate-100">
                         {item.descripcion || item.observacion}
                       </p>
                     )}
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-500">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-500 dark:text-slate-400">
                       {item.numeroComprobante && (
-                        <span className="font-mono font-bold text-slate-700">
+                        <span className="font-mono font-bold text-slate-700 dark:text-slate-200 tabular-nums">
                           N° {item.numeroComprobante}
                         </span>
                       )}
                       {item.cae && (
-                        <span className="font-mono text-[10px] text-slate-400">
+                        <span className="font-mono text-[10px] text-slate-400 dark:text-slate-500 tabular-nums">
                           CAE: {item.cae}
                         </span>
                       )}
                     </div>
                   </div>
                   <div className="text-right shrink-0">
-                    <span className="text-[10px] uppercase font-bold text-slate-400 block">Importe</span>
+                    <span className="text-[10px] uppercase font-bold text-slate-400 dark:text-slate-500 block">Importe</span>
                     <strong
                       className={`text-base font-black tabular-nums ${
-                        esNotaCredito ? 'text-ladrillo' : 'text-petroleo'
+                        esNotaCredito ? 'text-ladrillo' : 'text-petroleo dark:text-hueso'
                       }`}
                     >
                       {esNotaCredito ? `- ${formatARS(item.importe)}` : formatARS(item.importe)}

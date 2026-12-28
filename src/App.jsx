@@ -11,6 +11,7 @@ import {
   Lock,
   LogOut,
   MessageCircle,
+  Moon,
   Receipt,
   RefreshCw,
   RotateCcw,
@@ -18,6 +19,7 @@ import {
   Shield,
   ShieldCheck,
   ShoppingBag,
+  Sun,
   Wrench,
   X
 } from 'lucide-react';
@@ -124,6 +126,11 @@ import {
   guardarJsonSeguro,
   leerJsonSeguro
 } from './utils/storage.js';
+import {
+  aplicarTemaDom,
+  guardarTema,
+  leerTemaGuardado
+} from './utils/themePreference.js';
 import BottomNav from './components/BottomNav.jsx';
 import AsistenteGRWidget from './components/AsistenteGRWidget.jsx';
 import AdminPanel from './components/AdminPanel.jsx';
@@ -314,6 +321,19 @@ function ClientPortalApp() {
   const [totalACobrarBackend, setTotalACobrarBackend] = useState(null);
   const [historialArcaImportado, setHistorialArcaImportado] = useState([]);
   const [modalImportarArcaAbierto, setModalImportarArcaAbierto] = useState(false);
+  const [tema, setTema] = useState(() => leerTemaGuardado());
+
+  useEffect(() => {
+    aplicarTemaDom(tema);
+  }, [tema]);
+
+  const handleToggleTema = () => {
+    setTema((prev) => {
+      const next = prev === 'dark' ? 'light' : 'dark';
+      guardarTema(next);
+      return next;
+    });
+  };
   const [sharedFileNonce, setSharedFileNonce] = useState(() =>
     parametrosUrl.sharedParam === '1' ? 1 : 0
   );
@@ -2157,10 +2177,12 @@ function ClientPortalApp() {
       {notificacion && (
         <div className="fixed top-4 inset-x-0 z-50 flex justify-center px-4 pointer-events-none">
           <div
-            className={`max-w-md w-full pointer-events-auto flex items-center justify-between gap-2.5 px-4 py-3 rounded-2xl shadow-xl border text-xs font-extrabold ${
+            role="status"
+            aria-live="polite"
+            className={`max-w-md w-full pointer-events-auto flex items-center justify-between gap-2.5 px-4 py-3 rounded-2xl shadow-lg border text-xs font-extrabold backdrop-blur-md transition-colors ${
               notificacion.tipo === 'error'
-                ? 'bg-red-600 text-white border-red-700'
-                : 'bg-petroleo text-white border-petroleo-dark'
+                ? 'bg-red-700/95 text-white border-red-800 dark:bg-red-900/95 dark:border-red-700'
+                : 'bg-petroleo/95 text-white border-petroleo-dark dark:bg-night-elevated/95 dark:text-slate-100 dark:border-white/15'
             }`}
           >
             <div className="flex items-center gap-2.5 min-w-0">
@@ -2235,7 +2257,7 @@ function ClientPortalApp() {
           onCerrarSesion={handleCerrarSesion}
         />
       ) : (
-        <div className="min-h-screen bg-[#F8FAFC] flex flex-col">
+        <div className="min-h-screen bg-[#F8FAFC] dark:bg-night-bg dark:text-slate-100 flex flex-col transition-colors overflow-x-clip">
           <LoadingOverlay
             visible={Boolean(accionGlobalMsg) || activandoBiometria}
             message={
@@ -2245,13 +2267,13 @@ function ClientPortalApp() {
           />
           {/* BANNER SUPERIOR FIJO MODO DEMO */}
           {esSesionDemo && (
-            <div className="sticky top-0 z-40 bg-amber-400 text-slate-950 border-b border-amber-500 shadow-sm">
-              <div className="max-w-xl lg:max-w-none mx-auto px-4 lg:px-6 py-1.5 flex items-center justify-between gap-2 text-xs font-black">
-                <span className="truncate tracking-wide">MODO DEMO · VISTA PREVIA</span>
+            <div className="sticky top-0 z-40 bg-[#FBF8CC] dark:bg-[#2A2410] text-[#0F4C5C] dark:text-[#FBF8CC] border-b border-[#EFE9A7] dark:border-[#FBF8CC]/20">
+              <div className="max-w-xl lg:max-w-none mx-auto px-4 lg:px-6 py-1.5 flex items-center justify-between gap-2 text-[11px] font-extrabold">
+                <span className="truncate tracking-wide">MODO DEMO · Comprobantes de prueba</span>
                 <button
                   type="button"
                   onClick={handleCerrarSesion}
-                  className="px-2.5 py-1 rounded-lg bg-slate-950 text-white hover:bg-slate-800 text-[11px] font-extrabold shrink-0 transition"
+                  className="px-2.5 py-0.5 rounded-lg bg-[#0F4C5C] text-white dark:bg-[#FBF8CC] dark:text-[#0B1319] hover:opacity-90 text-[10px] font-extrabold shrink-0 transition"
                 >
                   Salir
                 </button>
@@ -2264,8 +2286,8 @@ function ClientPortalApp() {
           <aside
             aria-label="Navegación lateral escritorio"
             className={`hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:left-0 lg:bottom-0 ${
-              esSesionDemo ? 'lg:top-[37px]' : 'lg:top-0'
-            } z-30 bg-white border-r border-slate-200/90 shadow-sm`}
+              esSesionDemo ? 'lg:top-[31px]' : 'lg:top-0'
+            } z-30 bg-white dark:bg-night-card border-r border-slate-200/90 dark:border-white/10 shadow-sm transition-colors`}
           >
             {/* Marca GR Estudio */}
             <div className="bg-petroleo text-white px-4 py-4 border-b-4 border-ladrillo flex items-center gap-2.5">
@@ -2416,10 +2438,19 @@ function ClientPortalApp() {
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
+                  onClick={handleToggleTema}
+                  title={tema === 'dark' ? 'Cambiar a Modo Día' : 'Cambiar a Modo Noche'}
+                  aria-label={tema === 'dark' ? 'Cambiar a Modo Día' : 'Cambiar a Modo Noche'}
+                  className="p-2 rounded-xl bg-white dark:bg-night-elevated hover:bg-slate-100 dark:hover:bg-white/10 border border-slate-200 dark:border-white/10 text-petroleo dark:text-hueso transition"
+                >
+                  {tema === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+                </button>
+                <button
+                  type="button"
                   onClick={handleRefrescar}
                   disabled={cargando}
                   title="Actualizar datos"
-                  className="p-2 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-petroleo transition"
+                  className="p-2 rounded-xl bg-white dark:bg-night-elevated hover:bg-slate-100 dark:hover:bg-white/10 border border-slate-200 dark:border-white/10 text-petroleo dark:text-slate-100 transition"
                 >
                   <RefreshCw className={`w-4 h-4 ${cargando ? 'animate-spin' : ''}`} />
                 </button>
@@ -2454,7 +2485,7 @@ function ClientPortalApp() {
           )}
 
           {/* BARRA SUPERIOR FIJA (SOLO MÓVIL < 1024px) */}
-          <header className={`lg:hidden sticky ${esSesionDemo ? 'top-[37px]' : 'top-0'} z-30 bg-petroleo text-white border-b-4 border-ladrillo shadow-md`}>
+          <header className={`lg:hidden sticky ${esSesionDemo ? 'top-[31px]' : 'top-0'} z-30 bg-petroleo dark:bg-[#0B2A34] text-white border-b-4 border-ladrillo shadow-md transition-colors`}>
             <div className="max-w-xl mx-auto px-4 py-3 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2.5 min-w-0">
                 <div className="w-10 h-10 rounded-full bg-white p-0.5 flex items-center justify-center shadow-sm ring-2 ring-white/25 shrink-0 overflow-hidden">
@@ -2511,6 +2542,16 @@ function ClientPortalApp() {
                   <span className="hidden sm:inline">Consultar al Estudio</span>
                   <span className="sm:hidden">Estudio</span>
                 </a>
+
+                <button
+                  type="button"
+                  onClick={handleToggleTema}
+                  title={tema === 'dark' ? 'Cambiar a Modo Día' : 'Cambiar a Modo Noche'}
+                  aria-label={tema === 'dark' ? 'Cambiar a Modo Día' : 'Cambiar a Modo Noche'}
+                  className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-hueso transition"
+                >
+                  {tema === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+                </button>
 
                 <button
                   type="button"
@@ -2756,6 +2797,8 @@ function ClientPortalApp() {
                 actualizando={cargando}
                 onAbrirUpgradePlan={abrirUpgradePlan}
                 onAbrirImportarHistorialArca={() => setModalImportarArcaAbierto(true)}
+                tema={tema}
+                onToggleTema={handleToggleTema}
                 onToast={mostrarToast}
               />
               </ErrorBoundary>

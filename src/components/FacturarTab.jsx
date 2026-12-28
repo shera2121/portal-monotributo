@@ -1940,11 +1940,11 @@ export default function FacturarTab({
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-6 items-start">
           {/* Cabecera simplificada Hacer Factura C */}
-          <section className="lg:col-span-7 bg-white rounded-3xl shadow-sm border border-slate-200/80 p-4 sm:p-5 space-y-4">
+          <section className="lg:col-span-7 bg-white dark:bg-night-card rounded-2xl shadow-sm border border-slate-200/80 dark:border-white/10 p-4 sm:p-5 space-y-4 transition-colors">
             <div className="flex items-start justify-between gap-2">
-              <div>
+              <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="text-lg font-black text-petroleo leading-tight">
+                  <h2 className="text-lg font-black text-petroleo dark:text-hueso leading-tight">
                     {tipoComprobante === 'Nota de Crédito C'
                       ? 'Emitir Nota de Crédito C'
                       : 'Hacer Factura C'}
@@ -1952,25 +1952,19 @@ export default function FacturarTab({
                   <span
                     className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-extrabold border ${
                       esModoAutomatico
-                        ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
-                        : 'bg-hueso border-hueso-border text-petroleo'
+                        ? 'bg-emerald-50 dark:bg-emerald-500/15 border-emerald-200 dark:border-emerald-400/30 text-emerald-800 dark:text-emerald-200'
+                        : 'bg-hueso/80 dark:bg-amber-500/15 border-hueso-border dark:border-amber-400/30 text-petroleo dark:text-hueso'
                     }`}
                   >
                     {esModoAutomatico ? (
-                      <CheckCircle2 className="w-3 h-3 text-emerald-700 shrink-0" />
+                      <CheckCircle2 className="w-3 h-3 text-emerald-700 dark:text-emerald-300 shrink-0" />
                     ) : (
                       <Clock className="w-3 h-3 text-ladrillo shrink-0" />
                     )}
                     {modalidadFacturacion.badgeTitulo}
                   </span>
-                  {esModoHomo && (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 border border-amber-300 px-2.5 py-0.5 text-[10px] font-extrabold text-amber-900">
-                      <AlertTriangle className="w-3 h-3 text-amber-700 shrink-0" />
-                      Modo Prueba (Sin validez fiscal)
-                    </span>
-                  )}
                 </div>
-                <p className="text-xs text-slate-500 mt-0.5">
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                   {modalidadFacturacion.badgeSubtitulo}
                 </p>
               </div>
@@ -1981,7 +1975,7 @@ export default function FacturarTab({
                     setTipoComprobante('Factura C');
                     setFacturaAsociada('');
                   }}
-                  className="text-[11px] font-extrabold text-petroleo bg-petroleo-50 hover:bg-petroleo/10 border border-petroleo/20 px-2.5 py-1.5 rounded-xl shrink-0 transition"
+                  className="min-h-[40px] text-[11px] font-extrabold text-petroleo dark:text-hueso bg-petroleo-50 dark:bg-white/10 hover:bg-petroleo/10 border border-petroleo/20 dark:border-white/15 px-3 py-1.5 rounded-xl shrink-0 transition"
                 >
                   Volver a Factura C
                 </button>
@@ -1989,7 +1983,7 @@ export default function FacturarTab({
                 <button
                   type="button"
                   onClick={() => (onAbrirDiseno ? onAbrirDiseno() : setModalDisenoAbierto(true))}
-                  className="inline-flex items-center gap-1 text-[11px] font-extrabold text-petroleo bg-hueso/80 hover:bg-hueso border border-hueso-border px-2.5 py-1.5 rounded-xl shrink-0 transition"
+                  className="min-h-[40px] inline-flex items-center gap-1.5 text-[11px] font-extrabold text-petroleo dark:text-hueso bg-hueso/80 dark:bg-night-elevated hover:bg-hueso border border-hueso-border dark:border-white/15 px-2.5 py-1.5 rounded-xl shrink-0 transition"
                 >
                   <Palette className="w-3.5 h-3.5 text-ladrillo shrink-0" />
                   <span className="hidden sm:inline">Personalizar diseño</span>
@@ -2015,18 +2009,20 @@ export default function FacturarTab({
             )}
 
             {ultimaFacturaEmitida && (
-              <div className="p-4 rounded-2xl bg-emerald-50 border-2 border-emerald-300 space-y-3">
+              <div className="p-4 rounded-2xl bg-emerald-50/90 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-400/30 space-y-3">
                 <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-start gap-2 min-w-0">
-                    <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <span className="w-8 h-8 rounded-full bg-emerald-600 text-white flex items-center justify-center shrink-0 mt-0.5">
+                      <CheckCircle2 className="w-5 h-5" />
+                    </span>
                     <div className="min-w-0 space-y-0.5">
-                      <p className="text-xs sm:text-sm font-black text-emerald-950 leading-tight">
+                      <p className="text-xs sm:text-sm font-black text-emerald-950 dark:text-emerald-200 leading-tight">
                         {MENSAJE_EXITO_AUTOMATICO}
                       </p>
-                      <p className="text-[11px] font-extrabold text-emerald-800">
+                      <p className="text-xs font-extrabold text-emerald-900 dark:text-emerald-100 tabular-nums">
                         {ultimaFacturaEmitida.venta.tipoComprobante} {ultimaFacturaEmitida.venta.numeroComprobante}
                       </p>
-                      <p className="text-[11px] text-emerald-900 font-semibold">
+                      <p className="text-[11px] text-emerald-900 dark:text-emerald-100/90 font-semibold">
                         Receptor: <strong>{ultimaFacturaEmitida.venta.receptorNombre || 'Consumidor Final'}</strong>
                         {ultimaFacturaEmitida.venta.receptorDocumento
                           ? ` (${
@@ -2036,32 +2032,21 @@ export default function FacturarTab({
                             })`
                           : ''}
                       </p>
-                      <p className="text-[11px] text-emerald-900">
-                        Condición frente al IVA:{' '}
-                        <strong>
-                          {ultimaFacturaEmitida.venta.condicionIvaDescripcion ||
-                            ultimaFacturaEmitida.venta.condicionIva ||
-                            'Consumidor Final'}
-                        </strong>
-                      </p>
-                      {ultimaFacturaEmitida.venta.receptorDomicilio && (
-                        <p className="text-[11px] text-emerald-800">
-                          Domicilio: {ultimaFacturaEmitida.venta.receptorDomicilio}
-                        </p>
-                      )}
-                      <p className="text-[11px] text-emerald-900 pt-0.5">
+                      <p className="text-[11px] text-emerald-900 dark:text-emerald-200/80 tabular-nums pt-0.5">
                         CAE: <strong className="font-mono">{ultimaFacturaEmitida.venta.cae}</strong>
                         {ultimaFacturaEmitida.venta.vtoCae
-                          ? ` • Vto.: ${formatFechaAR(ultimaFacturaEmitida.venta.vtoCae)}`
-                          : ''}{' '}
-                        • <strong>{formatARS(ultimaFacturaEmitida.venta.importe)}</strong>
+                          ? ` · Vto. ${formatFechaAR(ultimaFacturaEmitida.venta.vtoCae)}`
+                          : ''}
+                      </p>
+                      <p className="text-base font-black text-petroleo dark:text-hueso tabular-nums pt-0.5">
+                        {formatARS(ultimaFacturaEmitida.venta.importe)}
                       </p>
                       {ultimaFacturaEmitida.resumenCobro && (
-                        <div className="mt-2 rounded-xl bg-white/90 border border-emerald-300 px-3 py-2 text-[11px] font-bold text-slate-800 space-y-1">
+                        <div className="mt-2 rounded-xl bg-white/90 dark:bg-night-card border border-emerald-300 dark:border-emerald-400/25 px-3 py-2 text-[11px] font-bold text-slate-800 dark:text-slate-100 space-y-1">
                           <p>
                             Factura: <strong className="tabular-nums">{formatARS(ultimaFacturaEmitida.resumenCobro.montoTotal)}</strong>
                             {' · '}Cobrado:{' '}
-                            <strong className="text-emerald-700 tabular-nums">
+                            <strong className="text-emerald-700 dark:text-emerald-300 tabular-nums">
                               {formatARS(ultimaFacturaEmitida.resumenCobro.montoCobrado)}
                             </strong>
                             {ultimaFacturaEmitida.resumenCobro.medioPago
@@ -2076,7 +2061,7 @@ export default function FacturarTab({
                             <button
                               type="button"
                               onClick={onIrACobros}
-                              className="inline-flex items-center gap-1 text-[11px] font-extrabold text-petroleo underline"
+                              className="inline-flex items-center gap-1 text-[11px] font-extrabold text-petroleo dark:text-hueso underline"
                             >
                               <Wallet className="w-3.5 h-3.5" />
                               <span>Ver en Cobros</span>
@@ -2089,7 +2074,7 @@ export default function FacturarTab({
                   <button
                     type="button"
                     onClick={() => setUltimaFacturaEmitida(null)}
-                    className="text-emerald-700 hover:text-emerald-950 p-1 shrink-0"
+                    className="w-9 h-9 rounded-xl text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-500/20 flex items-center justify-center shrink-0"
                     aria-label="Cerrar aviso de factura emitida"
                   >
                     <X className="w-4 h-4" />
@@ -2104,53 +2089,65 @@ export default function FacturarTab({
                     anulacionesMapa
                   );
                   return (
-                    <div className="pt-1 flex flex-wrap items-center gap-2">
-                      <ComprobanteActionMenu
-                        comprobante={vEmitida}
-                        esNotaCredito={esNcEmit}
-                        estaAnulada={estadoAnulEmit.anulada}
-                        anulacionPedida={estadoAnulEmit.anulacionPedida}
-                        ncNumero={estadoAnulEmit.ncNumero}
-                        puedeAnular={!esNcEmit && estadoAnulEmit.puedeAnular && Boolean(onAnularFactura)}
-                        onVer={() =>
-                          setVisorComprobante({ comprobante: vEmitida, estadoAnul: estadoAnulEmit })
-                        }
-                        onDescargarPdf={() =>
-                          descargarBlob(ultimaFacturaEmitida.blob, ultimaFacturaEmitida.filename)
-                        }
-                        onCompartirWhatsApp={() =>
-                          handleCompartirPdfVenta(
-                            vEmitida,
-                            ultimaFacturaEmitida.blob,
-                            ultimaFacturaEmitida.filename
-                          )
-                        }
-                        onDuplicar={
-                          !esNcEmit && onDuplicarFactura
-                            ? () => onDuplicarFactura(vEmitida)
-                            : undefined
-                        }
-                        onAnular={() => onAnularFactura?.(vEmitida)}
-                      />
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handleCompartirPdfVenta(
-                            vEmitida,
-                            ultimaFacturaEmitida.blob,
-                            ultimaFacturaEmitida.filename
-                          )
-                        }
-                        className="py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs flex items-center justify-center gap-1.5"
-                      >
-                        <Share2 className="w-3.5 h-3.5" />
-                        <span>Enviar factura por WhatsApp</span>
-                      </button>
-                      {estadoAnulEmit.anulada && (
-                        <span className="inline-flex items-center gap-1 text-[10px] font-extrabold px-2.5 py-1 rounded-full border bg-red-100 text-red-900 border-red-200">
-                          Anulada{estadoAnulEmit.ncNumero ? ` · NC C ${estadoAnulEmit.ncNumero}` : ''}
-                        </span>
-                      )}
+                    <div className="pt-1 space-y-2">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleCompartirPdfVenta(
+                              vEmitida,
+                              ultimaFacturaEmitida.blob,
+                              ultimaFacturaEmitida.filename
+                            )
+                          }
+                          className="min-h-[46px] py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs flex items-center justify-center gap-1.5 shadow-sm transition"
+                        >
+                          <Share2 className="w-4 h-4 shrink-0" />
+                          <span>Enviar factura por WhatsApp</span>
+                        </button>
+                        <ComprobanteActionMenu
+                          comprobante={vEmitida}
+                          esNotaCredito={esNcEmit}
+                          estaAnulada={estadoAnulEmit.anulada}
+                          anulacionPedida={estadoAnulEmit.anulacionPedida}
+                          ncNumero={estadoAnulEmit.ncNumero}
+                          puedeAnular={!esNcEmit && estadoAnulEmit.puedeAnular && Boolean(onAnularFactura)}
+                          fullWidth
+                          onVer={() =>
+                            setVisorComprobante({ comprobante: vEmitida, estadoAnul: estadoAnulEmit })
+                          }
+                          onDescargarPdf={() =>
+                            descargarBlob(ultimaFacturaEmitida.blob, ultimaFacturaEmitida.filename)
+                          }
+                          onCompartirWhatsApp={() =>
+                            handleCompartirPdfVenta(
+                              vEmitida,
+                              ultimaFacturaEmitida.blob,
+                              ultimaFacturaEmitida.filename
+                            )
+                          }
+                          onDuplicar={
+                            !esNcEmit && onDuplicarFactura
+                              ? () => onDuplicarFactura(vEmitida)
+                              : undefined
+                          }
+                          onAnular={() => onAnularFactura?.(vEmitida)}
+                        />
+                      </div>
+                      <div className="flex items-center justify-between gap-2 pt-0.5">
+                        <button
+                          type="button"
+                          onClick={() => setUltimaFacturaEmitida(null)}
+                          className="text-xs font-extrabold text-petroleo dark:text-hueso hover:underline py-1"
+                        >
+                          Emitir otro comprobante
+                        </button>
+                        {estadoAnulEmit.anulada && (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-extrabold px-2.5 py-1 rounded-full border bg-red-100 text-red-900 border-red-200 tabular-nums">
+                            Anulada{estadoAnulEmit.ncNumero ? ` · NC C ${estadoAnulEmit.ncNumero}` : ''}
+                          </span>
+                        )}
+                      </div>
                     </div>
                   );
                 })()}
@@ -2369,11 +2366,11 @@ export default function FacturarTab({
           </div>
         )}
 
-        {/* Formulario guiado */}
-        <form onSubmit={validarYConfirmar} className="space-y-4">
+        {/* Formulario guiado en tarjetas numeradas 1 → 2 → 3 */}
+        <form onSubmit={validarYConfirmar} className="space-y-3.5">
           {tipoComprobante === 'Nota de Crédito C' && (
-            <div className="p-3.5 rounded-2xl bg-ladrillo-50 border border-ladrillo/30 space-y-1.5">
-              <label className="block text-xs font-extrabold text-ladrillo-dark">
+            <div className="p-3.5 rounded-2xl bg-ladrillo-50 dark:bg-ladrillo/15 border border-ladrillo/30 space-y-1.5">
+              <label className="block text-xs font-extrabold text-ladrillo-dark dark:text-orange-200">
                 Número de Factura C asociada *
               </label>
               <input
@@ -2382,14 +2379,14 @@ export default function FacturarTab({
                 value={facturaAsociada}
                 onChange={(e) => setFacturaAsociada(e.target.value)}
                 placeholder="Ej: 0002-00000418"
-                className="w-full px-3.5 py-2.5 rounded-xl border-2 border-ladrillo/40 bg-white text-sm font-bold text-slate-900 focus:outline-none focus:border-ladrillo"
+                className="w-full min-h-[46px] px-3.5 py-2.5 rounded-xl border border-ladrillo/40 bg-white dark:bg-night-elevated text-sm font-bold text-slate-900 dark:text-slate-100 tabular-nums focus:outline-none focus:border-ladrillo"
               />
             </div>
           )}
 
           {/* Píldora de origen si proviene de un Presupuesto */}
           {presupuestoOrigen && (
-            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-petroleo-50 border border-petroleo/25 text-xs font-extrabold text-petroleo">
+            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-petroleo-50 dark:bg-white/10 border border-petroleo/25 dark:border-white/15 text-xs font-extrabold text-petroleo dark:text-hueso">
               <FileSpreadsheet className="w-3.5 h-3.5 text-ladrillo shrink-0" />
               <span>
                 Desde Presupuesto {presupuestoOrigen.numero || `#${presupuestoOrigen.id}`}
@@ -2397,7 +2394,7 @@ export default function FacturarTab({
               <button
                 type="button"
                 onClick={() => setPresupuestoOrigen(null)}
-                className="text-petroleo/60 hover:text-petroleo"
+                className="text-petroleo/60 dark:text-hueso/70 hover:text-petroleo"
                 aria-label="Desvincular presupuesto"
               >
                 <X className="w-3.5 h-3.5" />
@@ -2405,69 +2402,34 @@ export default function FacturarTab({
             </div>
           )}
 
-          {/* 1. Monto total de la venta (arriba de todo con separador visual de miles en vivo) */}
-          <div>
-            <label className="block text-xs font-extrabold text-slate-700 mb-1">
-              Monto total de la venta *
-            </label>
-            <div className="relative">
-              <span className="absolute left-4 top-1/2 -translate-y-1/2 text-petroleo font-black text-xl">
-                $
+          {/* PASO 1 — RECEPTOR */}
+          <div className="rounded-2xl border border-slate-200/90 dark:border-white/10 bg-[#F8FAFC] dark:bg-night-elevated/70 p-3.5 space-y-2.5">
+            <div className="flex items-center gap-2">
+              <span className="w-6 h-6 rounded-full bg-petroleo dark:bg-[#176b80] text-white text-[11px] font-black tabular-nums flex items-center justify-center shrink-0">
+                1
               </span>
-              <input
-                type="text"
-                inputMode="decimal"
-                required
-                value={importeStr}
-                onChange={(e) => setImporteStr(formatearImporteInputAR(e.target.value))}
-                placeholder="Ej: 450.000"
-                className="w-full pl-9 pr-4 py-3.5 rounded-2xl border-2 border-slate-200 bg-slate-50 focus:bg-white text-xl font-black text-petroleo tabular-nums focus:outline-none focus:border-petroleo"
-              />
+              <div className="min-w-0">
+                <span className="text-xs font-black text-petroleo dark:text-hueso block leading-tight">
+                  Paso 1 · Receptor
+                </span>
+                <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                  ¿A quién le facturás?
+                </span>
+              </div>
             </div>
-            {importeNum > 0 && (
-              <p className="text-[11px] font-bold text-slate-500 mt-1">
-                Total: <strong className="text-petroleo">{formatARS(importeNum)}</strong>
-              </p>
-            )}
-          </div>
-
-          {/* 2. ¿Qué vendiste o qué servicio hiciste? */}
-          <div>
-            <label className="block text-xs font-extrabold text-slate-700 mb-1">
-              ¿Qué vendiste o qué servicio hiciste? *
-            </label>
-            <textarea
-              rows={2}
-              required
-              value={descripcion}
-              onChange={(e) => setDescripcion(e.target.value)}
-              placeholder={
-                concepto === 'Productos'
-                  ? `Ej: Venta de productos / mercadería${mesActualTexto ? ` — ${mesActualTexto}` : ''}`
-                  : `Ej: Honorarios o servicios realizados${mesActualTexto ? ` — ${mesActualTexto}` : ''}`
-              }
-              className="w-full px-3.5 py-2.5 rounded-xl border-2 border-slate-200 bg-slate-50 focus:bg-white text-sm focus:outline-none focus:border-petroleo resize-none"
-            />
-          </div>
-
-          {/* 3. ¿A quién le facturás? (solo 2 botones: Consumidor Final | Con CUIT o DNI) */}
-          <div className="space-y-2.5">
-            <label className="block text-xs font-extrabold text-slate-700">
-              ¿A quién le facturás?
-            </label>
             <div className="grid grid-cols-2 gap-2">
               {[
-                { val: 'Consumidor Final', label: 'Cliente común (sin datos)', sub: 'Consumidor Final' },
-                { val: 'CUIT / DNI específico', label: 'Con CUIT (empresa o negocio)', sub: 'Con CUIT o DNI' }
+                { val: 'Consumidor Final', label: 'Consumidor Final', sub: 'Sin datos en 1 toque' },
+                { val: 'CUIT / DNI específico', label: 'Con CUIT o DNI', sub: 'Empresa o cliente' }
               ].map((opt) => (
                 <button
                   key={opt.val}
                   type="button"
                   onClick={() => handleSeleccionarReceptorTipo(opt.val)}
-                  className={`py-2.5 px-2.5 rounded-xl text-left border-2 transition ${
+                  className={`min-h-[48px] py-2.5 px-3 rounded-xl text-left border-2 transition ${
                     receptorTipo === opt.val
-                      ? 'bg-petroleo-50 border-petroleo text-petroleo'
-                      : 'bg-slate-50 border-slate-200 text-slate-600'
+                      ? 'bg-white dark:bg-night-card border-petroleo dark:border-hueso text-petroleo dark:text-hueso shadow-sm'
+                      : 'bg-white/60 dark:bg-night-card/40 border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-300'
                   }`}
                 >
                   <span className="block text-xs font-extrabold leading-tight">{opt.label}</span>
@@ -2539,7 +2501,7 @@ export default function FacturarTab({
                 )}
               </div>
             ) : (
-              <div className="space-y-2.5 pt-1 rounded-2xl bg-[#F8FAFC] border border-slate-200 p-3">
+              <div className="space-y-2.5 pt-1 rounded-2xl bg-white dark:bg-night-card border border-slate-200 dark:border-white/10 p-3">
                 {clientesAgendaCombinados.length > 0 && (
                   <div className="space-y-1">
                     <label className="text-[11px] font-extrabold text-petroleo flex items-center gap-1.5">
@@ -2712,8 +2674,81 @@ export default function FacturarTab({
             )}
           </div>
 
+          {/* PASO 2 — VENTA E IMPORTE */}
+          <div className="rounded-2xl border border-slate-200/90 dark:border-white/10 bg-[#F8FAFC] dark:bg-night-elevated/70 p-3.5 space-y-3">
+            <div className="flex items-center gap-2">
+              <span className="w-6 h-6 rounded-full bg-petroleo dark:bg-[#176b80] text-white text-[11px] font-black tabular-nums flex items-center justify-center shrink-0">
+                2
+              </span>
+              <div className="min-w-0">
+                <span className="text-xs font-black text-petroleo dark:text-hueso block leading-tight">
+                  Paso 2 · Venta e importe
+                </span>
+                <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                  Ingresá el monto y una descripción breve
+                </span>
+              </div>
+            </div>
+
+            {!forzarServiciosArca && (
+              <div className="grid grid-cols-3 gap-1.5">
+                {['Servicios', 'Productos', 'Productos y Servicios'].map((opt) => (
+                  <button
+                    key={opt}
+                    type="button"
+                    onClick={() => setConcepto(opt)}
+                    className={`min-h-[40px] py-2 px-2 rounded-xl border text-[11px] font-extrabold transition leading-tight ${
+                      concepto === opt
+                        ? 'bg-petroleo dark:bg-[#176b80] text-white border-petroleo dark:border-[#176b80] shadow-sm'
+                        : 'bg-white dark:bg-night-card text-slate-600 dark:text-slate-300 border-slate-200 dark:border-white/10'
+                    }`}
+                  >
+                    {opt === 'Productos y Servicios' ? 'Mixto' : opt}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div>
+              <label className="block text-[11px] font-extrabold text-slate-700 dark:text-slate-300 mb-1">
+                Monto total de la venta *
+              </label>
+              <div className="relative">
+                <span className="absolute left-4 top-1/2 -translate-y-1/2 text-petroleo dark:text-hueso font-black text-2xl">
+                  $
+                </span>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  required
+                  value={importeStr}
+                  onChange={(e) => setImporteStr(formatearImporteInputAR(e.target.value))}
+                  placeholder="450.000"
+                  className="w-full min-h-[56px] pl-10 pr-4 py-3.5 rounded-2xl border-2 border-slate-200 dark:border-white/15 bg-white dark:bg-night-card text-2xl font-black text-petroleo dark:text-hueso tabular-nums focus:outline-none focus:border-petroleo dark:focus:border-hueso"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-extrabold text-slate-700 dark:text-slate-300 mb-1">
+                ¿Qué vendiste o qué servicio hiciste? *
+              </label>
+              <textarea
+                rows={2}
+                required
+                value={descripcion}
+                onChange={(e) => setDescripcion(e.target.value)}
+                placeholder={
+                  concepto === 'Productos'
+                    ? `Ej: Venta de productos / mercadería${mesActualTexto ? ` — ${mesActualTexto}` : ''}`
+                    : `Ej: Honorarios o servicios realizados${mesActualTexto ? ` — ${mesActualTexto}` : ''}`
+                }
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-white/15 bg-white dark:bg-night-card text-slate-900 dark:text-slate-100 text-sm focus:outline-none focus:border-petroleo resize-none"
+              />
+            </div>
+
           {/* 5. Datos automáticos en 1 sola línea colapsada */}
-          <div className="bg-[#F8FAFC] px-3.5 py-2.5 rounded-2xl border border-slate-200 space-y-2.5">
+          <div className="bg-white dark:bg-night-card px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-white/10 space-y-2.5">
             <div className="flex items-center justify-between gap-2 text-xs">
               <span className="inline-flex items-center gap-1.5 font-bold text-slate-700 min-w-0">
                 <Calendar className="w-3.5 h-3.5 text-petroleo shrink-0" />
@@ -2816,8 +2851,8 @@ export default function FacturarTab({
 
           {/* 6. ¿Ya te pagaron? (incluye selector condicional de medio de pago / seña) */}
           {tipoComprobante === 'Factura C' ? (
-            <div className="rounded-2xl bg-[#F8FAFC] border border-slate-200 p-3.5 space-y-3">
-              <label className="text-xs font-extrabold text-slate-700 flex items-center gap-1.5">
+            <div className="rounded-2xl bg-white dark:bg-night-card border border-slate-200 dark:border-white/10 p-3.5 space-y-3">
+              <label className="text-xs font-extrabold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
                 <Wallet className="w-3.5 h-3.5 text-petroleo" />
                 ¿Ya te pagaron?
               </label>
@@ -2977,13 +3012,39 @@ export default function FacturarTab({
             </div>
           )}
 
+          </div>
+
+          {/* PASO 3 — RESUMEN Y EMISIÓN */}
+          <div className="rounded-2xl border-2 border-petroleo/15 dark:border-white/15 bg-white dark:bg-night-card p-3.5 space-y-3 shadow-sm">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="w-6 h-6 rounded-full bg-ladrillo text-white text-[11px] font-black tabular-nums flex items-center justify-center shrink-0">
+                  3
+                </span>
+                <div>
+                  <span className="text-xs font-black text-petroleo dark:text-hueso block leading-tight">
+                    Paso 3 · Resumen y emisión
+                  </span>
+                  <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                    {cbteInfo.etiqueta} · {receptorTipo === 'Consumidor Final' ? 'Consumidor Final' : receptorNombre.trim() || 'Cliente'}
+                  </span>
+                </div>
+              </div>
+              <div className="text-right">
+                <span className="text-[10px] font-bold uppercase text-slate-400 block">Total</span>
+                <strong className="text-lg font-black text-petroleo dark:text-hueso tabular-nums">
+                  {formatARS(importeNum)}
+                </strong>
+              </div>
+            </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
             {tipoComprobante === 'Factura C' && onGuardarBorrador && (
               <button
                 type="button"
                 disabled={guardandoBorrador || enviando}
                 onClick={handleGuardarBorradorClick}
-                className="sm:col-span-5 py-3.5 px-3 rounded-2xl bg-white hover:bg-[#FBF8CC]/70 disabled:opacity-50 text-[#0F4C5C] border-2 border-[#0F4C5C]/25 font-extrabold text-xs flex items-center justify-center gap-1.5 transition"
+                className="sm:col-span-5 min-h-[48px] py-3 px-3 rounded-2xl bg-slate-50 dark:bg-night-elevated hover:bg-[#FBF8CC]/70 dark:hover:bg-white/10 disabled:opacity-50 text-[#0F4C5C] dark:text-hueso border border-[#0F4C5C]/25 dark:border-white/15 font-extrabold text-xs flex items-center justify-center gap-1.5 transition"
               >
                 <Save className="w-4 h-4 shrink-0" />
                 <span>{guardandoBorrador ? 'Guardando...' : 'Guardar borrador'}</span>
@@ -2992,6 +3053,7 @@ export default function FacturarTab({
             <button
               type="submit"
               disabled={
+                enviando ||
                 consultandoPadron ||
                 !validacionPrecioUnitario.ok ||
                 !condicionIvaEfectivaId ||
@@ -3002,14 +3064,17 @@ export default function FacturarTab({
                 tipoComprobante === 'Factura C' && onGuardarBorrador
                   ? 'sm:col-span-7'
                   : 'sm:col-span-12'
-              } py-4 px-4 rounded-2xl bg-ladrillo hover:bg-ladrillo-dark disabled:opacity-50 text-white font-extrabold text-sm shadow-md transition active:scale-[0.99]`}
+              } min-h-[48px] py-3.5 px-4 rounded-2xl bg-ladrillo hover:bg-ladrillo-dark disabled:opacity-50 text-white font-extrabold text-sm shadow-md transition active:scale-[0.99]`}
             >
-              {consultandoPadron
-                ? 'Buscando datos en ARCA...'
-                : !condicionIvaEfectivaId
-                  ? 'Elegí la condición fiscal para seguir'
-                  : modalidadFacturacion.ctaPrincipal}
+              {enviando
+                ? 'Emitiendo comprobante...'
+                : consultandoPadron
+                  ? 'Buscando datos en ARCA...'
+                  : !condicionIvaEfectivaId
+                    ? 'Elegí la condición fiscal para seguir'
+                    : modalidadFacturacion.ctaPrincipal}
             </button>
+          </div>
           </div>
 
           {tipoComprobante !== 'Factura C' && (
@@ -3031,22 +3096,22 @@ export default function FacturarTab({
 
       {/* COLUMNA DERECHA PC: VISTA PREVIA EN VIVO + ATAJOS + ÚLTIMAS 3 SOLICITUDES */}
       <div className="lg:col-span-5 space-y-4 lg:sticky lg:top-6">
-        <section className="hidden lg:block bg-white rounded-3xl shadow-sm border border-slate-200/80 p-5 space-y-3">
+        <section className="hidden lg:block bg-white dark:bg-night-card rounded-2xl shadow-sm border border-slate-200/80 dark:border-white/10 p-5 space-y-3 transition-colors">
           <div className="flex items-center justify-between gap-2">
             <div>
               <span className="text-[10px] font-extrabold uppercase tracking-wider text-ladrillo block">
                 Vista previa en vivo
               </span>
-              <h3 className="text-sm font-black text-petroleo">
+              <h3 className="text-sm font-black text-petroleo dark:text-hueso tabular-nums">
                 {cbteInfo.etiqueta} · PV {String(puntoVentaActivo).padStart(4, '0')}
               </h3>
             </div>
-            <span className="text-[11px] font-bold text-slate-500 bg-slate-100 px-2.5 py-1 rounded-full">
+            <span className="text-[11px] font-bold text-slate-500 dark:text-slate-300 bg-slate-100 dark:bg-white/10 px-2.5 py-1 rounded-full tabular-nums">
               {formatFechaAR(fecha)}
             </span>
           </div>
 
-          <div className="bg-[#F8FAFC] rounded-2xl border border-slate-200 p-3.5 space-y-2 text-xs">
+          <div className="bg-[#F8FAFC] dark:bg-night-elevated rounded-2xl border border-slate-200 dark:border-white/10 p-3.5 space-y-2 text-xs">
             <FilaResumen
               label="Receptor"
               valor={
@@ -3106,14 +3171,14 @@ export default function FacturarTab({
         </section>
 
       {/* 3. ÚLTIMAS 3 SOLICITUDES */}
-      <section className="bg-white rounded-3xl shadow-sm border border-slate-200/80 p-4 sm:p-5 space-y-3">
+      <section className="bg-white dark:bg-night-card rounded-2xl shadow-sm border border-slate-200/80 dark:border-white/10 p-4 sm:p-5 space-y-3 transition-colors">
         <div className="flex items-center justify-between">
-          <h3 className="text-sm font-extrabold text-petroleo">Últimas 3 solicitudes</h3>
-          <span className="text-[11px] font-bold text-slate-500">Estado en tiempo real</span>
+          <h3 className="text-sm font-extrabold text-petroleo dark:text-hueso">Últimas 3 solicitudes</h3>
+          <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">Estado en tiempo real</span>
         </div>
 
         {ultimas3.length === 0 ? (
-          <p className="text-xs text-slate-500 text-center py-4 bg-slate-50 rounded-2xl">
+          <p className="text-xs text-slate-500 dark:text-slate-400 text-center py-4 bg-slate-50 dark:bg-night-elevated rounded-2xl">
             Todavía no hay solicitudes de comprobantes registradas.
           </p>
         ) : (
@@ -3127,26 +3192,26 @@ export default function FacturarTab({
                   key={v.id}
                   className={`p-3.5 rounded-2xl border space-y-2 ${
                     estadoAnul.anulada
-                      ? 'bg-red-50/30 border-red-200'
+                      ? 'bg-red-50/30 dark:bg-red-500/10 border-red-200 dark:border-red-500/30'
                       : estadoAnul.anulacionPedida
-                        ? 'bg-amber-50/40 border-amber-300'
-                        : 'bg-[#F8FAFC] border-slate-200/80'
+                        ? 'bg-amber-50/40 dark:bg-amber-500/10 border-amber-300 dark:border-amber-400/30'
+                        : 'bg-[#F8FAFC] dark:bg-night-elevated border-slate-200/80 dark:border-white/10'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-black text-petroleo">
+                    <span className="text-xs font-black text-petroleo dark:text-hueso tabular-nums">
                       {v.tipoComprobante}{' '}
                       {v.numeroComprobante && !v.numeroComprobante.includes('Pendiente')
                         ? `• ${v.numeroComprobante}`
                         : ''}
                     </span>
                     {estadoAnul.anulada ? (
-                      <span className="inline-flex items-center gap-1 text-[10px] font-extrabold px-2.5 py-0.5 rounded-full border bg-red-100 text-red-900 border-red-200">
+                      <span className="inline-flex items-center gap-1 text-[10px] font-extrabold px-2.5 py-0.5 rounded-full border bg-red-100 dark:bg-red-500/20 text-red-900 dark:text-red-200 border-red-200 dark:border-red-500/30 tabular-nums">
                         <AlertTriangle className="w-3 h-3" />
                         Anulada{estadoAnul.ncNumero ? ` · NC C ${estadoAnul.ncNumero}` : ''}
                       </span>
                     ) : estadoAnul.anulacionPedida ? (
-                      <span className="inline-flex items-center gap-1 text-[10px] font-extrabold px-2.5 py-0.5 rounded-full border bg-amber-100 text-amber-950 border-amber-300">
+                      <span className="inline-flex items-center gap-1 text-[10px] font-extrabold px-2.5 py-0.5 rounded-full border bg-amber-100 dark:bg-amber-500/20 text-amber-950 dark:text-amber-200 border-amber-300 dark:border-amber-400/30">
                         <Clock className="w-3 h-3" />
                         Anulación pedida
                       </span>
@@ -3154,8 +3219,8 @@ export default function FacturarTab({
                       <span
                         className={`inline-flex items-center gap-1 text-[10px] font-extrabold px-2.5 py-0.5 rounded-full border ${
                           emitida
-                            ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
-                            : 'bg-amber-100 text-amber-900 border-amber-200'
+                            ? 'bg-emerald-100 dark:bg-emerald-500/20 text-emerald-800 dark:text-emerald-200 border-emerald-200 dark:border-emerald-400/30'
+                            : 'bg-amber-100 dark:bg-amber-500/20 text-amber-900 dark:text-amber-200 border-amber-200 dark:border-amber-400/30'
                         }`}
                       >
                         {emitida ? <CheckCircle2 className="w-3 h-3" /> : <Clock className="w-3 h-3" />}
@@ -3163,16 +3228,16 @@ export default function FacturarTab({
                       </span>
                     )}
                   </div>
-                  <p className="text-xs font-semibold text-slate-700 truncate">
+                  <p className="text-xs font-semibold text-slate-700 dark:text-slate-200 truncate">
                     {v.receptorNombre || v.receptorTipo} — {v.descripcion}
                   </p>
-                  <div className="flex items-center justify-between text-[11px] text-slate-500 pt-0.5">
-                    <span>
+                  <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 pt-0.5 tabular-nums">
+                    <span className="truncate pr-2">
                       {formatFechaAR(v.fecha)}
                       {v.cae ? ` • CAE: ${v.cae}` : ''}
                       {extraerVtoCae(v) ? ` (Vto. ${formatFechaAR(extraerVtoCae(v))})` : ''}
                     </span>
-                    <strong className="text-sm font-black text-slate-900">{formatARS(v.importe)}</strong>
+                    <strong className="text-sm font-black text-slate-900 dark:text-white tabular-nums shrink-0">{formatARS(v.importe)}</strong>
                   </div>
 
                   {emitida && (

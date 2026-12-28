@@ -296,18 +296,20 @@ export default function AnularFacturaModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-900/65 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+      className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
       onClick={() => {
         if (!enviando && !verificandoBio && !derivandoEstudio) onCerrar?.();
       }}
     >
       <div
-        className="bg-white w-full max-w-md lg:max-w-2xl rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden max-h-[92vh] overflow-y-auto"
+        className="bg-white dark:bg-night-card w-full max-w-md lg:max-w-2xl rounded-t-3xl sm:rounded-2xl shadow-2xl border border-transparent dark:border-white/10 overflow-hidden max-h-[92vh] overflow-y-auto animate-sheet-up sm:animate-none"
         onClick={(e) => e.stopPropagation()}
       >
         <div
           className={`px-5 py-4 text-white flex items-center justify-between border-b-4 ${
-            exitoAuto || exitoManual ? 'bg-emerald-700 border-emerald-400' : 'bg-petroleo border-ladrillo'
+            exitoAuto || exitoManual
+              ? 'bg-emerald-700 border-emerald-400'
+              : 'bg-petroleo dark:bg-[#0B2A34] border-ladrillo'
           }`}
         >
           <div className="flex items-center gap-2.5 min-w-0">
@@ -328,25 +330,25 @@ export default function AnularFacturaModal({
             type="button"
             disabled={enviando || verificandoBio || derivandoEstudio}
             onClick={onCerrar}
-            className="p-1.5 rounded-xl hover:bg-white/15 transition shrink-0"
+            className="w-10 h-10 rounded-xl hover:bg-white/15 flex items-center justify-center transition shrink-0"
             aria-label="Cerrar ventana de anulación"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <div className="p-5 space-y-4 text-xs">
+        <div className="p-5 pb-safe space-y-4 text-xs">
           {exitoAuto ? (
             <div className="space-y-4">
-              <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 space-y-1.5">
-                <p className="text-sm font-black text-emerald-950">
+              <div className="p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/25 space-y-1.5">
+                <p className="text-sm font-black text-emerald-950 dark:text-emerald-200 tabular-nums">
                   Nota de Crédito C {exitoAuto.ncNumero}
                 </p>
-                <p className="text-emerald-900">
+                <p className="text-emerald-900 dark:text-emerald-100 tabular-nums">
                   Anula la Factura C <strong>{factura.numeroComprobante}</strong> por{' '}
                   <strong>{formatARS(factura.importe || 0)}</strong>. Ya quedó en $ 0 en tus topes.
                 </p>
-                <p className="text-[11px] font-mono text-emerald-800">
+                <p className="text-[11px] font-mono tabular-nums text-emerald-800 dark:text-emerald-300">
                   CAE: <strong>{exitoAuto.cae}</strong>
                   {exitoAuto.vtoCae ? ` · Vto.: ${formatFechaAR(exitoAuto.vtoCae)}` : ''}
                 </p>
@@ -356,7 +358,7 @@ export default function AnularFacturaModal({
                   type="button"
                   disabled={!exitoAuto.blob || compartiendo}
                   onClick={handleCompartirNc}
-                  className="py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-extrabold flex items-center justify-center gap-2 transition"
+                  className="min-h-[48px] py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-extrabold flex items-center justify-center gap-2 transition"
                 >
                   {compartiendo ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
                   <span>Enviar Nota de Crédito por WhatsApp</span>
@@ -365,7 +367,7 @@ export default function AnularFacturaModal({
                   type="button"
                   disabled={!exitoAuto.blob || descargando}
                   onClick={handleDescargarNc}
-                  className="py-3 rounded-2xl border-2 border-petroleo text-petroleo hover:bg-petroleo-50 disabled:opacity-50 font-extrabold flex items-center justify-center gap-2 transition"
+                  className="min-h-[48px] py-3 rounded-2xl border-2 border-petroleo dark:border-white/20 text-petroleo dark:text-hueso hover:bg-petroleo-50 dark:hover:bg-white/5 disabled:opacity-50 font-extrabold flex items-center justify-center gap-2 transition"
                 >
                   <Download className="w-4 h-4" />
                   <span>Descargar PDF</span>
@@ -374,18 +376,18 @@ export default function AnularFacturaModal({
               <button
                 type="button"
                 onClick={onCerrar}
-                className="w-full py-3 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-extrabold"
+                className="w-full min-h-[44px] py-3 rounded-2xl bg-slate-100 dark:bg-night-elevated hover:bg-slate-200 dark:hover:bg-white/10 text-slate-800 dark:text-slate-100 font-extrabold"
               >
                 Listo, cerrar
               </button>
             </div>
           ) : exitoManual ? (
             <div className="space-y-4">
-              <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 space-y-1.5">
-                <p className="text-sm font-black text-emerald-950">
+              <div className="p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/25 space-y-1.5">
+                <p className="text-sm font-black text-emerald-950 dark:text-emerald-200">
                   Anulación pedida (en proceso)
                 </p>
-                <p className="text-emerald-900 leading-relaxed">
+                <p className="text-emerald-900 dark:text-emerald-100 leading-relaxed tabular-nums">
                   Ya enviamos el pedido al Estudio para anular la Factura C{' '}
                   <strong>{factura.numeroComprobante}</strong> por{' '}
                   <strong>{formatARS(factura.importe || 0)}</strong>. Te avisamos apenas salga la Nota de Crédito C.
@@ -394,40 +396,40 @@ export default function AnularFacturaModal({
               <button
                 type="button"
                 onClick={onCerrar}
-                className="w-full py-3 rounded-2xl bg-petroleo hover:bg-petroleo-dark text-white font-extrabold"
+                className="w-full min-h-[48px] py-3 rounded-2xl bg-petroleo hover:bg-petroleo-dark text-white font-extrabold"
               >
                 Entendido
               </button>
             </div>
           ) : (
             <>
-              <p className="text-slate-700 leading-relaxed text-[13px] font-semibold">
+              <p className="text-slate-700 dark:text-slate-300 leading-relaxed text-[13px] font-semibold">
                 {MENSAJE_EXPLICACION_ANULAR_FACTURA}
               </p>
 
               {/* Resumen de la factura a anular */}
-              <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-1.5">
+              <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-night-elevated border border-slate-200 dark:border-white/10 space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-slate-500 font-semibold">Factura a anular:</span>
-                  <span className="font-mono font-black text-petroleo">
+                  <span className="text-slate-500 dark:text-slate-400 font-semibold">Factura a anular:</span>
+                  <span className="font-mono font-black text-petroleo dark:text-hueso tabular-nums">
                     {factura.numeroComprobante || '-'}
                   </span>
                 </div>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-slate-500 font-semibold">Cliente:</span>
-                  <span className="font-bold text-slate-800 text-right truncate">
+                  <span className="text-slate-500 dark:text-slate-400 font-semibold">Cliente:</span>
+                  <span className="font-bold text-slate-800 dark:text-slate-100 text-right truncate">
                     {factura.receptorNombre || 'Consumidor Final'}
                   </span>
                 </div>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-slate-500 font-semibold">Fecha:</span>
-                  <span className="font-bold text-slate-800">
+                  <span className="text-slate-500 dark:text-slate-400 font-semibold">Fecha:</span>
+                  <span className="font-bold text-slate-800 dark:text-slate-200 tabular-nums">
                     {formatFechaAR(factura.fecha || getHoyISO())}
                   </span>
                 </div>
-                <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-200">
-                  <span className="font-extrabold text-slate-700">Importe total:</span>
-                  <span className="text-base font-black text-red-700">
+                <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-200 dark:border-white/10">
+                  <span className="font-extrabold text-slate-700 dark:text-slate-200">Importe total:</span>
+                  <span className="text-base font-black text-red-700 dark:text-red-400 tabular-nums">
                     {formatARS(factura.importe || 0)}
                   </span>
                 </div>
@@ -435,7 +437,7 @@ export default function AnularFacturaModal({
 
               {/* Motivo corto opcional */}
               <div className="space-y-2">
-                <label className="block text-[11px] font-extrabold text-slate-600 uppercase tracking-wide">
+                <label className="block text-[11px] font-extrabold text-slate-600 dark:text-slate-400 uppercase tracking-wide">
                   ¿Por qué la anulás? (opcional)
                 </label>
                 <div className="flex flex-wrap gap-1.5">
@@ -446,10 +448,10 @@ export default function AnularFacturaModal({
                         key={chip}
                         type="button"
                         onClick={() => setMotivoSeleccionado(activo ? '' : chip)}
-                        className={`px-3 py-1.5 rounded-full text-[11px] font-bold border transition ${
+                        className={`min-h-[36px] px-3 py-1.5 rounded-full text-[11px] font-bold border transition ${
                           activo
-                            ? 'bg-petroleo text-white border-petroleo'
-                            : 'bg-white text-slate-600 border-slate-200 hover:border-petroleo/40'
+                            ? 'bg-petroleo text-white border-petroleo dark:bg-ladrillo dark:border-ladrillo'
+                            : 'bg-white dark:bg-night-elevated text-slate-600 dark:text-slate-300 border-slate-200 dark:border-white/10 hover:border-petroleo/40'
                         }`}
                       >
                         {chip}
@@ -463,7 +465,7 @@ export default function AnularFacturaModal({
                   value={motivoDetalle}
                   onChange={(e) => setMotivoDetalle(e.target.value)}
                   placeholder="Detalle breve (opcional)"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold focus:outline-none focus:border-petroleo"
+                  className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-200 dark:border-white/15 bg-white dark:bg-night-elevated text-slate-900 dark:text-slate-100 text-xs font-semibold focus:outline-none focus:border-petroleo"
                 />
               </div>
 
@@ -472,8 +474,8 @@ export default function AnularFacturaModal({
                 <div
                   className={`p-3.5 rounded-2xl border-2 space-y-2 ${
                     errorEstado.tipo === 'INCERTIDUMBRE_RED'
-                      ? 'bg-amber-50 border-amber-300 text-amber-950'
-                      : 'bg-red-50 border-red-200 text-red-900'
+                      ? 'bg-amber-50 dark:bg-amber-500/10 border-amber-300 dark:border-amber-500/30 text-amber-950 dark:text-amber-200'
+                      : 'bg-red-50 dark:bg-red-500/10 border-red-200 dark:border-red-500/30 text-red-900 dark:text-red-200'
                   }`}
                 >
                   <div className="flex items-start gap-2">
@@ -490,7 +492,7 @@ export default function AnularFacturaModal({
                       type="button"
                       disabled={derivandoEstudio}
                       onClick={() => enviarAnulacionAlEstudio({ desdePlanB: true })}
-                      className="w-full py-2.5 rounded-xl bg-petroleo hover:bg-petroleo-dark text-white font-extrabold text-[11px] flex items-center justify-center gap-1.5"
+                      className="w-full min-h-[44px] py-2.5 rounded-xl bg-petroleo hover:bg-petroleo-dark text-white font-extrabold text-[11px] flex items-center justify-center gap-1.5"
                     >
                       <Share2 className="w-3.5 h-3.5" />
                       <span>
@@ -501,7 +503,7 @@ export default function AnularFacturaModal({
                 </div>
               )}
 
-              <p className="text-[10px] text-slate-500 text-center">
+              <p className="text-[10px] text-slate-500 dark:text-slate-400 text-center">
                 Anular una factura nunca descuenta de tu cupo mensual de facturas.
               </p>
 
@@ -511,7 +513,7 @@ export default function AnularFacturaModal({
                   type="button"
                   disabled={enviando || verificandoBio || derivandoEstudio}
                   onClick={onCerrar}
-                  className="py-3 rounded-2xl border-2 border-slate-200 text-slate-700 font-extrabold hover:bg-slate-50"
+                  className="min-h-[48px] py-3 rounded-2xl border border-slate-200 dark:border-white/15 bg-white dark:bg-night-elevated text-slate-700 dark:text-slate-200 font-extrabold hover:bg-slate-50 dark:hover:bg-white/10"
                 >
                   {errorEstado?.tipo === 'INCERTIDUMBRE_RED' ? 'Cerrar' : 'Cancelar'}
                 </button>
@@ -521,7 +523,7 @@ export default function AnularFacturaModal({
                       type="button"
                       disabled={enviando || verificandoBio || derivandoEstudio}
                       onClick={emitirNcAutomatica}
-                      className="py-3 rounded-2xl bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white font-extrabold shadow-md flex items-center justify-center gap-1.5"
+                      className="min-h-[48px] py-3 rounded-2xl bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white font-extrabold shadow-md flex items-center justify-center gap-1.5"
                     >
                       {enviando || verificandoBio ? (
                         <Loader2 className="w-4 h-4 animate-spin shrink-0" />
@@ -532,14 +534,10 @@ export default function AnularFacturaModal({
                         {verificandoBio
                           ? 'Validando huella...'
                           : enviando
-                            ? isDemo
-                              ? 'Simulando NC C...'
-                              : 'Anulando en ARCA...'
+                            ? 'Anulando...'
                             : errorEstado?.permitirReintentoDirecto
                               ? 'Reintentar'
-                              : isDemo
-                                ? 'Confirmar y anular (Demo)'
-                                : 'Confirmar y anular'}
+                              : 'Confirmar y anular'}
                       </span>
                     </button>
                   ) : (
@@ -547,7 +545,7 @@ export default function AnularFacturaModal({
                       type="button"
                       disabled={enviando || derivandoEstudio}
                       onClick={() => enviarAnulacionAlEstudio({ desdePlanB: false })}
-                      className="py-3 rounded-2xl bg-ladrillo hover:bg-ladrillo-dark disabled:opacity-60 text-white font-extrabold shadow-md flex items-center justify-center gap-1.5"
+                      className="min-h-[48px] py-3 rounded-2xl bg-ladrillo hover:bg-ladrillo-dark disabled:opacity-60 text-white font-extrabold shadow-md flex items-center justify-center gap-1.5"
                     >
                       {derivandoEstudio ? (
                         <Loader2 className="w-4 h-4 animate-spin shrink-0" />
