@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   Bell,
@@ -12,6 +13,7 @@ import {
   LogOut,
   MessageCircle,
   Moon,
+  MoreVertical,
   Receipt,
   RefreshCw,
   RotateCcw,
@@ -321,7 +323,17 @@ function ClientPortalApp() {
   const [totalACobrarBackend, setTotalACobrarBackend] = useState(null);
   const [historialArcaImportado, setHistorialArcaImportado] = useState([]);
   const [modalImportarArcaAbierto, setModalImportarArcaAbierto] = useState(false);
+  const [menuCabeceraAbierto, setMenuCabeceraAbierto] = useState(false);
   const [tema, setTema] = useState(() => leerTemaGuardado());
+
+  useEffect(() => {
+    if (!menuCabeceraAbierto) return undefined;
+    const onKey = (e) => {
+      if (e.key === 'Escape') setMenuCabeceraAbierto(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [menuCabeceraAbierto]);
 
   useEffect(() => {
     aplicarTemaDom(tema);
@@ -2291,7 +2303,10 @@ function ClientPortalApp() {
           >
             {/* Marca GR Estudio */}
             <div className="bg-petroleo text-white px-4 py-4 border-b-4 border-ladrillo flex items-center gap-2.5">
-              <div className="w-10 h-10 rounded-full bg-white p-0.5 flex items-center justify-center shadow-sm ring-2 ring-white/25 shrink-0 overflow-hidden">
+              <div
+                data-logo-ring="true"
+                className="w-10 h-10 rounded-full bg-white p-0.5 flex items-center justify-center shadow-sm ring-2 ring-white/25 shrink-0 overflow-hidden"
+              >
                 <img
                   src="/logo-gr.png"
                   alt="GR Estudio Digital"
@@ -2486,95 +2501,170 @@ function ClientPortalApp() {
 
           {/* BARRA SUPERIOR FIJA (SOLO MÓVIL < 1024px) */}
           <header className={`lg:hidden sticky ${esSesionDemo ? 'top-[31px]' : 'top-0'} z-30 bg-petroleo dark:bg-[#0B2A34] text-white border-b-4 border-ladrillo shadow-md transition-colors`}>
-            <div className="max-w-xl mx-auto px-4 py-3 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-10 h-10 rounded-full bg-white p-0.5 flex items-center justify-center shadow-sm ring-2 ring-white/25 shrink-0 overflow-hidden">
+            <div className="max-w-xl mx-auto px-3.5 py-2.5 flex items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                <div
+                  data-logo-ring="true"
+                  className="w-9 h-9 rounded-full bg-white p-0.5 flex items-center justify-center shadow-sm ring-2 ring-white/25 shrink-0 overflow-hidden"
+                >
                   <img
                     src="/logo-gr.png"
                     alt="GR Estudio Digital"
                     className="w-full h-full object-contain rounded-full"
                   />
                 </div>
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5">
-                    <h1 className="text-sm font-black tracking-tight truncate">
-                      {ESTUDIO_INFO.nombreCorto}
-                    </h1>
-                    {esSesionDemo && (
-                      <span className="text-[9px] font-black uppercase bg-hueso text-petroleo px-1.5 py-0.5 rounded-md">
-                        Demo
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-[11px] text-petroleo-100 truncate">
+                <div className="min-w-0 flex-1">
+                  <h1 className="text-sm font-semibold text-[#F8FAFC] leading-tight line-clamp-2 break-words">
                     {clienteActual.Cliente}
+                  </h1>
+                  <p className="text-[11px] text-slate-300/90 leading-tight truncate">
+                    {ESTUDIO_INFO.nombreCorto} · Cat. {clienteActual.Categoria_Actual || 'A'}
                   </p>
                 </div>
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">
-                {esSesionDemo && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const limpio = resetearDatosDemo();
-                      setPortalData(limpio);
-                      setMovimientosCuaderno(
-                        resetearMovimientosCuadernoDemo(limpio?.cliente?.CUIT || clienteActual.CUIT)
-                      );
-                      mostrarToast('Datos demo restaurados.');
-                    }}
-                    title="Restaurar datos demo iniciales"
-                    className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-hueso transition"
-                  >
-                    <RotateCcw className="w-4 h-4" />
-                  </button>
-                )}
-
                 <a
                   href={urlConsultarEstudio}
                   target="_blank"
                   rel="noopener noreferrer"
                   title="Consultar al Estudio por WhatsApp"
-                  className="inline-flex items-center gap-1.5 text-xs font-extrabold bg-emerald-500/20 hover:bg-emerald-500/35 text-hueso px-2.5 py-2 rounded-xl border border-emerald-300/35 transition"
+                  className="min-h-[40px] inline-flex items-center gap-1.5 text-xs font-extrabold bg-emerald-500/20 hover:bg-emerald-500/35 text-[#F8FAFC] px-2.5 py-2 rounded-xl border border-emerald-300/35 transition"
                 >
-                  <MessageCircle className="w-3.5 h-3.5 shrink-0" />
-                  <span className="hidden sm:inline">Consultar al Estudio</span>
-                  <span className="sm:hidden">Estudio</span>
+                  <MessageCircle className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+                  <span>Estudio</span>
                 </a>
 
                 <button
                   type="button"
-                  onClick={handleToggleTema}
-                  title={tema === 'dark' ? 'Cambiar a Modo Día' : 'Cambiar a Modo Noche'}
-                  aria-label={tema === 'dark' ? 'Cambiar a Modo Día' : 'Cambiar a Modo Noche'}
-                  className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-hueso transition"
+                  onClick={() => setMenuCabeceraAbierto((v) => !v)}
+                  title="Más opciones"
+                  aria-label="Más opciones"
+                  aria-expanded={menuCabeceraAbierto}
+                  className="w-10 h-10 rounded-xl bg-white/10 hover:bg-white/20 text-[#F8FAFC] flex items-center justify-center border border-white/15 transition"
                 >
-                  {tema === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleRefrescar}
-                  disabled={cargando}
-                  title="Actualizar datos"
-                  className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white transition"
-                >
-                  <RefreshCw className={`w-4 h-4 ${cargando ? 'animate-spin' : ''}`} />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleCerrarSesion}
-                  title="Cerrar sesión"
-                  className="inline-flex items-center gap-1.5 text-xs font-extrabold bg-white/15 hover:bg-white/25 text-white px-2.5 sm:px-3 py-2 rounded-xl border border-white/20 transition"
-                >
-                  <LogOut className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Cerrar sesión</span>
+                  <MoreVertical className="w-4 h-4" />
                 </button>
               </div>
             </div>
           </header>
+
+          {/* MENÚ RÁPIDO MÓVIL (⋮) */}
+          {menuCabeceraAbierto &&
+            typeof document !== 'undefined' &&
+            createPortal(
+              <div
+                className="fixed inset-0 z-[90] bg-slate-950/60 backdrop-blur-[2px] flex items-end justify-center lg:hidden"
+                onClick={() => setMenuCabeceraAbierto(false)}
+              >
+                <div
+                  role="menu"
+                  aria-label="Menú rápido de cuenta"
+                  className="w-full max-w-lg bg-white dark:bg-night-card rounded-t-3xl shadow-2xl border-t border-slate-200/80 dark:border-white/10 pb-safe overflow-hidden animate-sheet-up"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="pt-2.5 pb-1 flex justify-center">
+                    <span className="w-10 h-1.5 rounded-full bg-slate-300 dark:bg-white/20" />
+                  </div>
+                  <div className="px-4 pb-3 pt-1 border-b border-slate-100 dark:border-white/10 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-sm font-black text-petroleo dark:text-[#F8FAFC] truncate">
+                        {clienteActual.Cliente}
+                      </p>
+                      <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
+                        CUIT {formatCUIT(clienteActual.CUIT)} · Cat. {clienteActual.Categoria_Actual || 'A'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setMenuCabeceraAbierto(false)}
+                      className="w-10 h-10 rounded-xl bg-slate-100 dark:bg-white/10 text-slate-600 dark:text-slate-200 flex items-center justify-center shrink-0"
+                      aria-label="Cerrar menú"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                  <div className="p-2 space-y-1 text-[13px] font-bold">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        handleToggleTema();
+                        setMenuCabeceraAbierto(false);
+                      }}
+                      className="w-full min-h-[48px] px-3.5 rounded-xl flex items-center gap-3 text-slate-800 dark:text-[#F1F5F9] hover:bg-slate-50 dark:hover:bg-white/5 transition"
+                    >
+                      <span className="w-8 h-8 rounded-xl bg-petroleo-50 dark:bg-white/10 flex items-center justify-center shrink-0">
+                        {tema === 'dark' ? (
+                          <Sun className="w-4 h-4 text-hueso" />
+                        ) : (
+                          <Moon className="w-4 h-4 text-petroleo" />
+                        )}
+                      </span>
+                      <span>
+                        {tema === 'dark' ? 'Cambiar a Modo Día' : 'Cambiar a Modo Noche'}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={cargando}
+                      onClick={() => {
+                        setMenuCabeceraAbierto(false);
+                        void handleRefrescar();
+                      }}
+                      className="w-full min-h-[48px] px-3.5 rounded-xl flex items-center gap-3 text-slate-800 dark:text-[#F1F5F9] hover:bg-slate-50 dark:hover:bg-white/5 disabled:opacity-50 transition"
+                    >
+                      <span className="w-8 h-8 rounded-xl bg-petroleo-50 dark:bg-white/10 flex items-center justify-center shrink-0">
+                        <RefreshCw className={`w-4 h-4 text-petroleo dark:text-[#5EEAD4] ${cargando ? 'animate-spin' : ''}`} />
+                      </span>
+                      <span>Sincronizar datos</span>
+                    </button>
+
+                    {esSesionDemo && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setMenuCabeceraAbierto(false);
+                          const limpio = resetearDatosDemo();
+                          setPortalData(limpio);
+                          setMovimientosCuaderno(
+                            resetearMovimientosCuadernoDemo(limpio?.cliente?.CUIT || clienteActual.CUIT)
+                          );
+                          mostrarToast('Datos demo restaurados.');
+                        }}
+                        className="w-full min-h-[48px] px-3.5 rounded-xl flex items-center gap-3 text-ladrillo dark:text-[#FDBA74] hover:bg-ladrillo-50 dark:hover:bg-ladrillo/15 transition"
+                      >
+                        <span className="w-8 h-8 rounded-xl bg-ladrillo-50 dark:bg-ladrillo/20 flex items-center justify-center shrink-0">
+                          <RotateCcw className="w-4 h-4" />
+                        </span>
+                        <span>Reiniciar demo</span>
+                      </button>
+                    )}
+
+                    <div className="my-1 border-t border-slate-100 dark:border-white/10" />
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMenuCabeceraAbierto(false);
+                        handleCerrarSesion();
+                      }}
+                      className="w-full min-h-[48px] px-3.5 rounded-xl flex items-center gap-3 text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-500/10 transition"
+                    >
+                      <span className="w-8 h-8 rounded-xl bg-red-50 dark:bg-red-500/15 flex items-center justify-center shrink-0">
+                        <LogOut className="w-4 h-4" />
+                      </span>
+                      <span>Cerrar sesión</span>
+                    </button>
+                  </div>
+                </div>
+              </div>,
+              document.body
+            )}
 
           {/* CONTENIDO PRINCIPAL (MOBILE-FIRST CENTRADO; EN PC >= 1024px ANCHO COMPLETO CON SIDEBAR) */}
           <div
@@ -2583,7 +2673,7 @@ function ClientPortalApp() {
             }flex-1 flex flex-col min-w-0`}
           >
           <main
-            className="flex-1 w-full max-w-xl lg:max-w-6xl mx-auto px-4 lg:px-6 pt-4 lg:py-6 pb-28 lg:pb-8 pb-mobile-nav"
+            className="flex-1 w-full max-w-xl lg:max-w-6xl mx-auto px-4 lg:px-6 pt-4 lg:py-6 pb-36 lg:pb-12 pb-mobile-nav"
           >
             {/* BANNER PARA ACTIVAR HUELLA / ROSTRO / PIN DEL CELULAR TRAS INICIAR SESIÓN */}
             {biometriaDisponible &&

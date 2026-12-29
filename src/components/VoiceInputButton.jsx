@@ -108,8 +108,8 @@ export default function VoiceInputButton({
     return (
       <div className={`space-y-1.5 ${className}`}>
         {estadoVoz === 'tap_open' ? (
-          <div className="rounded-xl border-2 border-ladrillo bg-ladrillo-50 p-2 space-y-2">
-            <p className="text-[11px] font-extrabold text-ladrillo-dark flex items-center gap-1.5">
+          <div className="rounded-xl border-2 border-ladrillo bg-ladrillo-50 dark:bg-ladrillo/15 p-2 space-y-2">
+            <p className="text-[11px] font-extrabold text-ladrillo-dark dark:text-[#FDBA74] flex items-center gap-1.5">
               <span className="w-2 h-2 rounded-full bg-ladrillo animate-ping shrink-0" />
               <span>Escuchando... hablá tranquilo</span>
             </p>
@@ -125,7 +125,7 @@ export default function VoiceInputButton({
               <button
                 type="button"
                 onClick={handleCancelar}
-                className="w-full py-1.5 px-2.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-[11px] font-extrabold flex items-center justify-center gap-1 transition"
+                className="w-full py-1.5 px-2.5 rounded-lg bg-white dark:bg-night-elevated hover:bg-slate-100 dark:hover:bg-white/10 border border-slate-300 dark:border-white/15 text-slate-700 dark:text-slate-200 text-[11px] font-extrabold flex items-center justify-center gap-1 transition"
               >
                 <X className="w-3.5 h-3.5 shrink-0" />
                 <span>Cancelar</span>
@@ -141,18 +141,18 @@ export default function VoiceInputButton({
               onPointerCancel={handlePointerCancel}
               onContextMenu={(e) => e.preventDefault()}
               disabled={estaFinalizando}
-              title="Mantené apretado para hablar y soltá para enviar"
-              className={`w-full py-2.5 px-3 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 border transition select-none touch-none ${
+              title="Mantené presionado para hablar y soltá para enviar"
+              className={`w-full min-h-[44px] py-2.5 px-3 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 border transition select-none touch-none ${
                 estadoVoz === 'holding'
                   ? 'bg-[#E36414] text-white border-[#E36414] shadow-md animate-pulse'
                   : estaFinalizando
-                    ? 'bg-amber-100 text-amber-900 border-amber-300'
-                    : 'bg-hueso/80 hover:bg-hueso text-petroleo border-hueso-border active:scale-[0.98]'
+                    ? 'bg-amber-100 dark:bg-amber-500/20 text-amber-900 dark:text-amber-200 border-amber-300 dark:border-amber-400/40'
+                    : 'bg-hueso/80 dark:bg-[#16222C] hover:bg-hueso dark:hover:bg-white/10 text-petroleo dark:text-[#F8FAFC] border-hueso-border dark:border-[#E36414]/50 active:scale-[0.98]'
               }`}
             >
               <Mic
                 className={`w-3.5 h-3.5 shrink-0 ${
-                  estadoVoz === 'holding' ? 'text-white' : 'text-ladrillo'
+                  estadoVoz === 'holding' ? 'text-white' : 'text-ladrillo dark:text-[#FB923C]'
                 }`}
               />
               <span className="truncate">
@@ -160,7 +160,7 @@ export default function VoiceInputButton({
                   ? 'Escuchando... soltá para enviar'
                   : estaFinalizando
                     ? 'Procesando audio...'
-                    : `${titulo} (mantené apretado)`}
+                    : titulo}
               </span>
             </button>
 
@@ -168,7 +168,7 @@ export default function VoiceInputButton({
               <button
                 type="button"
                 onClick={handleCancelar}
-                className="w-full py-1.5 px-2.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-[11px] font-extrabold flex items-center justify-center gap-1 transition"
+                className="w-full py-1.5 px-2.5 rounded-lg bg-white dark:bg-night-elevated hover:bg-slate-100 dark:hover:bg-white/10 border border-slate-300 dark:border-white/15 text-slate-700 dark:text-slate-200 text-[11px] font-extrabold flex items-center justify-center gap-1 transition"
               >
                 <X className="w-3 h-3" />
                 <span>Cancelar</span>

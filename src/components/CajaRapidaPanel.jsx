@@ -916,16 +916,16 @@ export default function CajaRapidaPanel({
                     key={t}
                     type="button"
                     onClick={() => handleTecla(t)}
-                    className="py-2 sm:py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 active:scale-95 text-petroleo font-black text-sm sm:text-base flex items-center justify-center transition"
+                    className="min-h-[44px] py-2 sm:py-2.5 rounded-xl bg-slate-100 dark:bg-night-elevated hover:bg-slate-200 dark:hover:bg-white/10 border border-transparent dark:border-white/10 active:scale-95 text-petroleo dark:text-[#F1F5F9] font-black tabular-nums text-sm sm:text-base flex items-center justify-center transition"
                   >
-                    {t === 'BACK' ? <Delete className="w-5 h-5 text-ladrillo" /> : t}
+                    {t === 'BACK' ? <Delete className="w-5 h-5 text-ladrillo dark:text-[#FB923C]" /> : t}
                   </button>
                 ))}
               </div>
 
               {/* Selector de medio de cobro en 1 toque */}
               <div className="space-y-1.5">
-                <span className="text-[11px] font-extrabold text-slate-600 block">
+                <span className="text-[11px] font-extrabold text-slate-600 dark:text-[#CBD5E1] block">
                   ¿Cómo cobraste?
                 </span>
                 <div className="grid grid-cols-2 gap-2">
@@ -938,12 +938,12 @@ export default function CajaRapidaPanel({
                         key={m}
                         type="button"
                         onClick={() => setMedioCobro(m)}
-                        className={`py-2.5 px-3 rounded-xl border-2 text-xs font-extrabold flex items-center gap-2 transition ${
+                        className={`min-h-[44px] py-2.5 px-3 rounded-xl border-2 text-xs font-extrabold flex items-center gap-2 transition ${
                           activo
                             ? esFiado
-                              ? 'bg-amber-100 border-amber-500 text-amber-950'
-                              : 'bg-petroleo text-white border-petroleo shadow-sm'
-                            : 'bg-slate-50 border-slate-200 text-slate-700'
+                              ? 'bg-amber-100 dark:bg-amber-500/20 border-amber-500 dark:border-amber-400 text-amber-950 dark:text-amber-200'
+                              : 'bg-petroleo dark:bg-[#176b80] text-white border-petroleo dark:border-[#176b80] shadow-sm'
+                            : 'bg-slate-50 dark:bg-night-elevated border-slate-200 dark:border-white/12 text-slate-700 dark:text-[#E2E8F0]'
                         }`}
                       >
                         <Icono className="w-4 h-4 shrink-0" />

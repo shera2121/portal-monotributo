@@ -44,6 +44,7 @@ function MiniPreviewComprobante({ diseno, cliente, modoVista = 'factura' }) {
     return (
       <div
         data-testid="preview-comprobante"
+        data-paper-preview="true"
         data-estilo="moderno"
         className="rounded-2xl border border-slate-200 bg-white overflow-hidden shadow-sm"
       >
@@ -169,6 +170,7 @@ function MiniPreviewComprobante({ diseno, cliente, modoVista = 'factura' }) {
     return (
       <div
         data-testid="preview-comprobante"
+        data-paper-preview="true"
         data-estilo="minimalista"
         className="rounded-2xl border border-slate-200 bg-white overflow-hidden shadow-sm"
       >
@@ -275,6 +277,7 @@ function MiniPreviewComprobante({ diseno, cliente, modoVista = 'factura' }) {
   return (
     <div
       data-testid="preview-comprobante"
+      data-paper-preview="true"
       data-estilo="clasico"
       className="rounded-2xl border border-slate-300 bg-white overflow-hidden shadow-sm"
     >

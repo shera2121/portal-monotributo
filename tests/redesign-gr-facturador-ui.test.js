@@ -123,3 +123,36 @@ test('Todos los íconos de lucide-react importados en los archivos modificados e
     }
   }
 });
+
+test('Corrección visual móvil y Modo Noche WCAG AA: cabecera limpia, voz sin truncar, split-button y cobertura global', () => {
+  const app = leer('src/App.jsx');
+  assert.match(app, /MoreVertical/);
+  assert.match(app, /Menú rápido de cuenta/);
+  assert.match(app, /Sincronizar datos/);
+  assert.match(app, /Reiniciar demo/);
+  assert.match(app, /pb-36 lg:pb-12 pb-mobile-nav/);
+  assert.match(app, /data-logo-ring="true"/);
+
+  const voice = leer('src/components/VoiceInputButton.jsx');
+  assert.doesNotMatch(voice, /\$\{titulo\} \(mantené apretado\)/);
+  assert.match(voice, /dark:bg-\[#16222C\]/);
+  assert.match(voice, /dark:text-\[#F8FAFC\]/);
+
+  const facturar = leer('src/components/FacturarTab.jsx');
+  assert.match(facturar, /dark:text-\[#5EEAD4\]/);
+  assert.match(facturar, /flex flex-col gap-1\.5 text-xs/);
+  assert.match(facturar, /dark:bg-\[#16222C\] border-slate-200 dark:border-white\/12/);
+  assert.match(facturar, /border-l border-white\/20/);
+
+  const css = leer('src/index.css');
+  assert.match(css, /padding-bottom:\s*calc\(10rem \+ env\(safe-area-inset-bottom, 0px\)\)/);
+  assert.match(css, /\[data-paper-preview\]/);
+  assert.match(css, /\[data-logo-ring\]/);
+  assert.match(css, /#5EEAD4/);
+  assert.match(css, /#111C24/);
+  assert.match(css, /#16222C/);
+
+  const marca = leer('src/components/MarcaDisenoModal.jsx');
+  const paperCount = (marca.match(/data-paper-preview="true"/g) || []).length;
+  assert.equal(paperCount, 3, 'Las 3 plantillas de vista previa imprimible deben preservar papel blanco');
+});

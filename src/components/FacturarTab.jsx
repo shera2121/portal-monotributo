@@ -2224,16 +2224,16 @@ export default function FacturarTab({
               }`}
             >
               {agendaData.ultimasFacturas.length > 0 && (
-                <div className="flex items-stretch gap-1">
+                <div className="flex items-stretch rounded-xl overflow-hidden bg-petroleo dark:bg-[#16222C] border border-petroleo dark:border-white/15 shadow-sm">
                   <button
                     type="button"
                     onClick={() => handleRepetirFactura(agendaData.ultimasFacturas[0])}
                     title={`Repetir ${agendaData.ultimasFacturas[0].razonSocial} (${formatARS(
                       agendaData.ultimasFacturas[0].importeTotal
                     )})`}
-                    className="flex-1 min-w-0 py-2.5 px-3 rounded-xl bg-petroleo hover:bg-petroleo-dark text-white font-extrabold text-xs shadow-sm flex items-center justify-center gap-1.5 transition active:scale-[0.98]"
+                    className="flex-1 min-w-0 min-h-[44px] py-2.5 px-3 bg-transparent hover:bg-white/10 text-white dark:text-[#F8FAFC] font-extrabold text-xs flex items-center justify-center gap-1.5 transition active:scale-[0.99]"
                   >
-                    <Repeat className="w-3.5 h-3.5 shrink-0 text-hueso" />
+                    <Repeat className="w-3.5 h-3.5 shrink-0 text-hueso dark:text-[#5EEAD4]" />
                     <span className="truncate">Repetir última</span>
                   </button>
                   {agendaData.ultimasFacturas.length > 1 && (
@@ -2241,7 +2241,7 @@ export default function FacturarTab({
                       type="button"
                       onClick={() => setMostrarSelectorRecientes((p) => !p)}
                       aria-label="Elegir otra factura reciente"
-                      className="px-2 rounded-xl bg-petroleo-50 hover:bg-petroleo/15 text-petroleo border border-petroleo/25 text-[11px] font-black shrink-0"
+                      className="min-w-[36px] px-2.5 bg-transparent hover:bg-white/10 text-white dark:text-[#F8FAFC] border-l border-white/20 text-[11px] font-black shrink-0 transition"
                     >
                       ▾
                     </button>
@@ -2444,7 +2444,7 @@ export default function FacturarTab({
                   <button
                     type="button"
                     onClick={() => setMostrarDniOpcionalCF(true)}
-                    className="text-[11px] font-bold text-petroleo hover:text-ladrillo underline"
+                    className="text-[11px] font-bold text-petroleo dark:text-[#5EEAD4] hover:text-ladrillo dark:hover:text-[#FDBA74] underline text-left"
                   >
                     ¿Te pidió poner su DNI igual? Agregar DNI (opcional)
                   </button>
@@ -2747,13 +2747,13 @@ export default function FacturarTab({
               />
             </div>
 
-          {/* 5. Datos automáticos en 1 sola línea colapsada */}
-          <div className="bg-white dark:bg-night-card px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-white/10 space-y-2.5">
-            <div className="flex items-center justify-between gap-2 text-xs">
-              <span className="inline-flex items-center gap-1.5 font-bold text-slate-700 min-w-0">
-                <Calendar className="w-3.5 h-3.5 text-petroleo shrink-0" />
-                <span className="leading-snug">
-                  <strong className="text-petroleo">{concepto}</strong> ·{' '}
+          {/* 5. Datos automáticos en disposición vertical limpia */}
+          <div className="bg-white dark:bg-[#16222C] px-3.5 py-3 rounded-xl border border-slate-200 dark:border-white/12 space-y-2.5">
+            <div className="flex flex-col gap-1.5 text-xs">
+              <span className="inline-flex items-start gap-2 font-semibold text-slate-700 dark:text-[#CBD5E1] min-w-0">
+                <Calendar className="w-3.5 h-3.5 text-petroleo dark:text-[#5EEAD4] shrink-0 mt-0.5" />
+                <span className="leading-snug tabular-nums">
+                  <strong className="text-petroleo dark:text-[#F1F5F9]">{concepto}</strong> ·{' '}
                   {fecha === hoyIso ? `Hoy ${formatFechaAR(fecha)}` : formatFechaAR(fecha)}
                   {concepto !== 'Productos' ? ` · Período ${resumenPeriodoServicio}` : ''}
                 </span>
@@ -2761,7 +2761,7 @@ export default function FacturarTab({
               <button
                 type="button"
                 onClick={() => setMostrarCambioDatosAuto((prev) => !prev)}
-                className="text-[11px] font-extrabold text-petroleo hover:text-ladrillo underline shrink-0"
+                className="self-start text-[11px] font-extrabold text-petroleo dark:text-[#5EEAD4] hover:text-ladrillo dark:hover:text-[#FDBA74] underline text-left pl-5"
               >
                 {mostrarCambioDatosAuto ? 'Listo' : 'Cambiar fecha o tipo de venta (opcional)'}
               </button>
@@ -2851,9 +2851,9 @@ export default function FacturarTab({
 
           {/* 6. ¿Ya te pagaron? (incluye selector condicional de medio de pago / seña) */}
           {tipoComprobante === 'Factura C' ? (
-            <div className="rounded-2xl bg-white dark:bg-night-card border border-slate-200 dark:border-white/10 p-3.5 space-y-3">
-              <label className="text-xs font-extrabold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
-                <Wallet className="w-3.5 h-3.5 text-petroleo" />
+            <div className="rounded-2xl bg-white dark:bg-night-card border border-slate-200 dark:border-white/12 p-3.5 space-y-3">
+              <label className="text-xs font-extrabold text-slate-700 dark:text-[#F1F5F9] flex items-center gap-1.5">
+                <Wallet className="w-3.5 h-3.5 text-petroleo dark:text-[#5EEAD4]" />
                 ¿Ya te pagaron?
               </label>
               <div className="grid grid-cols-3 gap-1.5">
@@ -2873,14 +2873,14 @@ export default function FacturarTab({
                       }
                       if (errorForm) setErrorForm('');
                     }}
-                    className={`py-2 px-1.5 rounded-xl text-[11px] font-extrabold border-2 transition leading-tight ${
+                    className={`min-h-[44px] py-2 px-1.5 rounded-xl text-[11px] font-extrabold border-2 transition leading-tight ${
                       estadoPago === opt.value
                         ? opt.value === 'Cobrada'
-                          ? 'bg-emerald-50 border-emerald-600 text-emerald-800'
+                          ? 'bg-emerald-50 dark:bg-emerald-500/15 border-emerald-600 dark:border-emerald-400 text-emerald-800 dark:text-emerald-200'
                           : opt.value === 'Pendiente de Cobro'
-                            ? 'bg-amber-50 border-amber-500 text-amber-900'
-                            : 'bg-petroleo-50 border-petroleo text-petroleo'
-                        : 'bg-white border-slate-200 text-slate-600'
+                            ? 'bg-amber-50 dark:bg-amber-500/15 border-amber-500 dark:border-amber-400 text-amber-900 dark:text-amber-200'
+                            : 'bg-petroleo-50 dark:bg-[#E36414]/15 border-petroleo dark:border-[#E36414] text-petroleo dark:text-[#FDBA74]'
+                        : 'bg-white dark:bg-[#16222C] border-slate-200 dark:border-white/12 text-slate-600 dark:text-[#E2E8F0]'
                     }`}
                   >
                     {opt.label}

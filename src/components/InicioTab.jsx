@@ -238,40 +238,40 @@ export default function InicioTab({
         <button
           type="button"
           onClick={onIrASubirExtracto}
-          className="w-full py-2.5 px-3.5 rounded-2xl bg-white hover:bg-hueso/60 border border-slate-200 hover:border-petroleo/35 text-petroleo font-extrabold text-xs flex items-center justify-between gap-2 shadow-sm transition active:scale-[0.99]"
+          className="w-full min-h-[44px] py-2.5 px-3.5 rounded-2xl bg-white dark:bg-night-card hover:bg-hueso/60 dark:hover:bg-night-elevated border border-slate-200 dark:border-white/15 hover:border-petroleo/35 text-petroleo dark:text-[#F1F5F9] font-extrabold text-xs flex items-center justify-between gap-2 shadow-sm transition active:scale-[0.99]"
         >
           <span className="truncate">
             📄 Subir extracto Banco / Mercado Pago (PDF o CSV)
             {!permiteSubidaExtractos ? ` · ${minPlanExtractos.label}` : ''}
           </span>
-          <ArrowRight className="w-3.5 h-3.5 text-ladrillo shrink-0" />
+          <ArrowRight className="w-3.5 h-3.5 text-ladrillo dark:text-[#FB923C] shrink-0" />
         </button>
       )}
 
       {/* 3. TABLERO FINANCIERO MENSUAL: TU PLATA · [MES ACTUAL] */}
       <section
         aria-label="Tu plata este mes"
-        className="bg-white rounded-3xl shadow-sm border border-slate-200/90 p-4 sm:p-5 space-y-4"
+        className="bg-white dark:bg-night-card rounded-3xl shadow-sm border border-slate-200/90 dark:border-white/10 p-4 sm:p-5 space-y-4 transition-colors"
       >
         <div className="flex items-start justify-between gap-2 flex-wrap">
           <div>
-            <h2 className="text-base sm:text-lg font-black text-petroleo leading-tight">
+            <h2 className="text-base sm:text-lg font-black text-petroleo dark:text-[#F1F5F9] leading-tight">
               Tu plata · {resumenFinanciero.nombreMes}
             </h2>
-            <p className="text-[11px] text-slate-500 mt-0.5">
+            <p className="text-[11px] text-slate-500 dark:text-[#94A3B8] mt-0.5">
               Según los movimientos registrados este mes
             </p>
           </div>
           {resumenFinanciero.totalCobradoMes > 0 && (
-            <span className="text-[11px] font-extrabold bg-petroleo-50 text-petroleo border border-petroleo/20 px-2.5 py-1 rounded-full shrink-0 tabular-nums">
+            <span className="text-[11px] font-extrabold bg-petroleo-50 dark:bg-white/10 text-petroleo dark:text-[#5EEAD4] border border-petroleo/20 dark:border-white/15 px-2.5 py-1 rounded-full shrink-0 tabular-nums">
               Cobrado: {formatARS(resumenFinanciero.totalCobradoMes)}
             </span>
           )}
         </div>
 
         {resumenFinanciero.ingresoPrestamosMes > 0 && (
-          <div className="inline-flex items-center gap-1.5 text-[11px] font-extrabold bg-hueso/85 text-petroleo border border-hueso-border px-2.5 py-1 rounded-xl">
-            <Banknote className="w-3.5 h-3.5 text-ladrillo shrink-0" />
+          <div className="inline-flex items-center gap-1.5 text-[11px] font-extrabold bg-hueso/85 dark:bg-amber-500/15 text-petroleo dark:text-[#FBF8CC] border border-hueso-border dark:border-amber-400/30 px-2.5 py-1 rounded-xl">
+            <Banknote className="w-3.5 h-3.5 text-ladrillo dark:text-[#FB923C] shrink-0" />
             <span>
               Ingreso préstamo: +{formatARS(resumenFinanciero.ingresoPrestamosMes)} · No suma a Monotributo
             </span>
@@ -280,31 +280,31 @@ export default function InicioTab({
 
         {/* Grilla 2x2 en móvil, 4 columnas en PC con los 4 indicadores clave */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
-          <div className="rounded-2xl bg-[#F8FAFC] border border-slate-200 p-3 space-y-1">
-            <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase text-slate-500">
-              <Banknote className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+          <div className="rounded-2xl bg-[#F8FAFC] dark:bg-night-elevated border border-slate-200 dark:border-white/10 p-3 space-y-1">
+            <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase text-slate-500 dark:text-[#94A3B8]">
+              <Banknote className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
               Efectivo en caja
             </span>
-            <strong className="text-sm sm:text-base font-black text-petroleo block tabular-nums">
+            <strong className="text-sm sm:text-base font-black text-petroleo dark:text-[#F1F5F9] block tabular-nums">
               {formatARS(resumenFinanciero.efectivoEnCaja)}
             </strong>
             {resumenFinanciero.ingresoPrestamosEfectivo > 0 && (
-              <span className="text-[10px] font-bold text-petroleo/80 block leading-tight">
+              <span className="text-[10px] font-bold text-petroleo/80 dark:text-[#5EEAD4] block leading-tight tabular-nums">
                 Incluye +{formatARS(resumenFinanciero.ingresoPrestamosEfectivo)} de préstamo
               </span>
             )}
           </div>
 
-          <div className="rounded-2xl bg-[#F8FAFC] border border-slate-200 p-3 space-y-1">
-            <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase text-slate-500">
-              <Landmark className="w-3.5 h-3.5 text-petroleo shrink-0" />
+          <div className="rounded-2xl bg-[#F8FAFC] dark:bg-night-elevated border border-slate-200 dark:border-white/10 p-3 space-y-1">
+            <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase text-slate-500 dark:text-[#94A3B8]">
+              <Landmark className="w-3.5 h-3.5 text-petroleo dark:text-[#5EEAD4] shrink-0" />
               Banco / Billetera
             </span>
-            <strong className="text-sm sm:text-base font-black text-petroleo block tabular-nums">
+            <strong className="text-sm sm:text-base font-black text-petroleo dark:text-[#F1F5F9] block tabular-nums">
               {formatARS(resumenFinanciero.bancoBilletera)}
             </strong>
             {resumenFinanciero.ingresoPrestamosBanco > 0 && (
-              <span className="text-[10px] font-bold text-petroleo/80 block leading-tight">
+              <span className="text-[10px] font-bold text-petroleo/80 dark:text-[#5EEAD4] block leading-tight tabular-nums">
                 Incluye +{formatARS(resumenFinanciero.ingresoPrestamosBanco)} de préstamo
               </span>
             )}
@@ -313,16 +313,16 @@ export default function InicioTab({
           <button
             type="button"
             onClick={onIrACobros || onIrAVentas}
-            className="rounded-2xl bg-amber-50/70 hover:bg-amber-50 border border-amber-200 p-3 space-y-1 text-left transition active:scale-[0.99]"
+            className="rounded-2xl bg-amber-50/70 dark:bg-amber-500/10 hover:bg-amber-50 dark:hover:bg-amber-500/15 border border-amber-200 dark:border-amber-400/25 p-3 space-y-1 text-left transition active:scale-[0.99]"
           >
-            <span className="inline-flex items-center justify-between w-full text-[10px] font-extrabold uppercase text-amber-900">
+            <span className="inline-flex items-center justify-between w-full text-[10px] font-extrabold uppercase text-amber-900 dark:text-amber-200">
               <span className="inline-flex items-center gap-1">
-                <Clock className="w-3.5 h-3.5 text-ladrillo shrink-0" />
+                <Clock className="w-3.5 h-3.5 text-ladrillo dark:text-[#FB923C] shrink-0" />
                 Te deben
               </span>
               <ChevronRight className="w-3.5 h-3.5 opacity-70" />
             </span>
-            <strong className="text-sm sm:text-base font-black text-ladrillo-dark block tabular-nums">
+            <strong className="text-sm sm:text-base font-black text-ladrillo-dark dark:text-[#FDBA74] block tabular-nums">
               {formatARS(resumenFinanciero.teDeben)}
             </strong>
           </button>
@@ -330,16 +330,16 @@ export default function InicioTab({
           <button
             type="button"
             onClick={onIrAMisGastos || onIrAGastos}
-            className="rounded-2xl bg-[#F8FAFC] hover:bg-slate-100 border border-slate-200 p-3 space-y-1 text-left transition active:scale-[0.99]"
+            className="rounded-2xl bg-[#F8FAFC] dark:bg-night-elevated hover:bg-slate-100 dark:hover:bg-white/10 border border-slate-200 dark:border-white/10 p-3 space-y-1 text-left transition active:scale-[0.99]"
           >
-            <span className="inline-flex items-center justify-between w-full text-[10px] font-extrabold uppercase text-slate-600">
+            <span className="inline-flex items-center justify-between w-full text-[10px] font-extrabold uppercase text-slate-600 dark:text-[#CBD5E1]">
               <span className="inline-flex items-center gap-1">
-                <TrendingDown className="w-3.5 h-3.5 text-ladrillo shrink-0" />
+                <TrendingDown className="w-3.5 h-3.5 text-ladrillo dark:text-[#FB923C] shrink-0" />
                 Tus gastos
               </span>
               <ChevronRight className="w-3.5 h-3.5 opacity-70" />
             </span>
-            <strong className="text-sm sm:text-base font-black text-slate-900 block tabular-nums">
+            <strong className="text-sm sm:text-base font-black text-slate-900 dark:text-[#F1F5F9] block tabular-nums">
               {formatARS(resumenFinanciero.gastosMes)}
             </strong>
           </button>
@@ -456,7 +456,7 @@ export default function InicioTab({
                     <button
                       type="button"
                       onClick={() => setModalGastosFijosAbierto(true)}
-                      className="text-[11px] font-extrabold text-petroleo hover:text-ladrillo underline text-left"
+                      className="text-[11px] font-extrabold text-petroleo dark:text-[#5EEAD4] hover:text-ladrillo dark:hover:text-[#FDBA74] underline text-left"
                     >
                       + Agregar gastos fijos del mes (alquiler, luz, internet...)
                     </button>
