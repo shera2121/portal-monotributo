@@ -37,6 +37,7 @@ import {
 import {
   findMinPlanForFeature,
   isFeatureEnabled,
+  normalizeQuotaLimit,
   resolvePlanConfig,
   resolvePlanesComparativa
 } from '../utils/planFeatures.js';
@@ -173,7 +174,7 @@ export default function FacturarTab({
   const minPlanDiseno =
     minPlanDisenoProp || findMinPlanForFeature(planesComparativa, 'habilitaDisenoFactura');
   const minPlanVoz = findMinPlanForFeature(planesComparativa, 'habilitaDictadoVoz');
-  const limiteFacturasMes = planCfg.maxFacturasMes ?? null;
+  const limiteFacturasMes = normalizeQuotaLimit(planCfg.maxFacturasMes);
   const facturasMesActual = Number(planActivo?.usoActual?.facturasMes ?? 0);
   const limiteFacturasAlcanzado =
     limiteFacturasMes !== null && facturasMesActual >= Number(limiteFacturasMes);
@@ -966,7 +967,7 @@ export default function FacturarTab({
     // REGLA FISCAL: Las Notas de Crédito C (COD. 013) NUNCA son bloqueadas por Max_Facturas_Mes
     if (cbteInfo.cbteTipo !== 13 && limiteFacturasAlcanzado) {
       onAbrirUpgradePlan?.({
-        motivo: `Alcanzaste el límite mensual de ${limiteFacturasMes} facturas de tu ${planActivo?.nombre || 'Plan Básico'}.`,
+        motivo: `Alcanzaste el límite mensual de ${limiteFacturasMes} facturas de tu ${planCfg.nombreVisible || planActivo?.nombre || 'Plan Esencial'}.`,
         recursoBloqueado: 'Límite mensual de facturas'
       });
       return;
@@ -1869,7 +1870,7 @@ export default function FacturarTab({
         {planActivo && (
           <div className="flex items-center justify-between gap-2 px-1 text-[11px]">
             <span className="font-bold text-slate-600">
-              {planActivo.nombre || 'Plan Básico'} · Facturas del mes:{' '}
+              {planCfg.nombreVisible || planActivo.nombre || 'Plan Esencial'} · Facturas del mes:{' '}
               <strong className={limiteFacturasAlcanzado ? 'text-red-700' : 'text-petroleo'}>
                 {facturasMesActual} / {limiteFacturasMes === null ? 'Ilimitadas' : limiteFacturasMes}
               </strong>
@@ -1879,7 +1880,7 @@ export default function FacturarTab({
                 type="button"
                 onClick={() =>
                   onAbrirUpgradePlan({
-                    motivo: `Alcanzaste el límite mensual de ${limiteFacturasMes} facturas de tu ${planActivo?.nombre || 'Plan Básico'}.`,
+                    motivo: `Alcanzaste el límite mensual de ${limiteFacturasMes} facturas de tu ${planCfg.nombreVisible || planActivo?.nombre || 'Plan Esencial'}.`,
                     recursoBloqueado: 'Límite mensual de facturas'
                   })
                 }

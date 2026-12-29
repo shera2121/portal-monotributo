@@ -114,8 +114,12 @@ test('getPortalData (modo real) habilita acceso y aplica restricciones BASICO vs
     assert.equal(resBasico.cliente.planInfo.features.dictadoVoz, false);
     assert.equal(resBasico.cliente.planInfo.features.simulador, false);
     assert.equal(resBasico.cliente.planInfo.features.reclamoWhatsapp, false);
-    assert.equal(resBasico.cliente.planInfo.features.presupuestosMarca, false);
-    assert.equal(resBasico.cliente.planInfo.limites.maxFacturasMes, 10);
+    assert.equal(resBasico.cliente.planInfo.features.presupuestosMarca, true);
+    assert.equal(resBasico.cliente.planInfo.features.disenoFactura, false);
+    assert.equal(resBasico.cliente.planInfo.features.mercadoPago, false);
+    assert.equal(resBasico.cliente.planInfo.limites.maxFacturasMes, 30);
+    assert.equal(resBasico.cliente.planInfo.limites.maxGastosMes, 0);
+    assert.equal(resBasico.cliente.planInfo.limites.maxExtractosMes, 0);
 
     // 2. PLUS (recibido en root planPortal)
     globalThis.fetch = async () => ({
@@ -129,21 +133,45 @@ test('getPortalData (modo real) habilita acceso y aplica restricciones BASICO vs
     assert.equal(resPlus.cliente.planInfo.features.dictadoVoz, true);
     assert.equal(resPlus.cliente.planInfo.features.simulador, true);
     assert.equal(resPlus.cliente.planInfo.features.reclamoWhatsapp, true);
-    assert.equal(resPlus.cliente.planInfo.features.presupuestosMarca, false);
-    assert.equal(resPlus.cliente.planInfo.limites.maxFacturasMes, 40);
+    assert.equal(resPlus.cliente.planInfo.features.presupuestosMarca, true);
+    assert.equal(resPlus.cliente.planInfo.features.disenoFactura, true);
+    assert.equal(resPlus.cliente.planInfo.features.mercadoPago, true);
+    assert.equal(resPlus.cliente.planInfo.limites.maxFacturasMes, null);
+    assert.equal(resPlus.cliente.planInfo.limites.maxGastosMes, 60);
 
-    // 3. ELITE
+    // 3. ELITE (incluye alias Plan Integral)
+    for (const rawAlias of ['Plan Elite', 'Plan Integral', 'Plan Integral Estudio']) {
+      globalThis.fetch = async () => ({
+        ok: true,
+        json: async () => crearRespuestaBackendReal({ plan: rawAlias })
+      });
+      const resElite = await getPortalData({ cuit: '27301112223', pin: '7788' });
+      assert.equal(resElite.sinPlanHabilitado, undefined);
+      assert.equal(resElite.cliente.planInfo.codigo, 'ELITE');
+      assert.equal(resElite.cliente.planInfo.features.presupuestosMarca, true);
+      assert.equal(resElite.cliente.planInfo.features.mercadoPago, true);
+      assert.equal(resElite.cliente.planInfo.limites.maxFacturasMes, null);
+      assert.equal(resElite.cliente.planInfo.limites.maxGastosMes, null);
+      assert.equal(resElite.cliente.planInfo.limites.maxClientesAgenda, null);
+    }
+
+    // 4. Alias históricos de BASICO y PLUS
+    for (const rawBasico of ['Plan Esencial', 'Solo App']) {
+      globalThis.fetch = async () => ({
+        ok: true,
+        json: async () => crearRespuestaBackendReal({ planPortal: rawBasico })
+      });
+      const res = await getPortalData({ cuit: '27301112223', pin: '7788' });
+      assert.equal(res.cliente.planInfo.codigo, 'BASICO');
+      assert.equal(res.cliente.planInfo.features.mercadoPago, false);
+    }
     globalThis.fetch = async () => ({
       ok: true,
-      json: async () => crearRespuestaBackendReal({ plan: 'Plan Elite' })
+      json: async () => crearRespuestaBackendReal({ planPortal: 'App Full + Consultas' })
     });
-    const resElite = await getPortalData({ cuit: '27301112223', pin: '7788' });
-    assert.equal(resElite.sinPlanHabilitado, undefined);
-    assert.equal(resElite.cliente.planInfo.codigo, 'ELITE');
-    assert.equal(resElite.cliente.planInfo.features.presupuestosMarca, true);
-    assert.equal(resElite.cliente.planInfo.limites.maxFacturasMes, null);
-    assert.equal(resElite.cliente.planInfo.limites.maxGastosMes, null);
-    assert.equal(resElite.cliente.planInfo.limites.maxClientesAgenda, null);
+    const resAliasPlus = await getPortalData({ cuit: '27301112223', pin: '7788' });
+    assert.equal(resAliasPlus.cliente.planInfo.codigo, 'PLUS');
+    assert.equal(resAliasPlus.cliente.planInfo.features.mercadoPago, true);
   } finally {
     desactivarSesionDemoSessionStorage();
     globalThis.window = prevWindow;

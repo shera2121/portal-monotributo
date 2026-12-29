@@ -158,7 +158,7 @@ export default function LoginScreen({
     planBloqueadoInfo?.clienteNombre ? ` (${planBloqueadoInfo.clienteNombre})` : ''
   }${
     cuitSinPlanFormateado ? ` — CUIT ${cuitSinPlanFormateado}` : ''
-  }, y quisiera activar mi plan Básico o Plus en el Portal de Autogestión.`;
+  }, y quisiera activar mi Plan Esencial, Plus o Integral en el Portal de Autogestión.`;
   const urlWhatsappActivarPlan = `https://wa.me/${ESTUDIO_INFO.whatsappContacto || ''}?text=${encodeURIComponent(
     mensajeWhatsappActivarPlan
   )}`;
@@ -287,7 +287,7 @@ export default function LoginScreen({
                 <div className="rounded-2xl bg-hueso/70 border border-hueso-border p-4 text-center space-y-1.5">
                   <p className="text-xs sm:text-sm font-bold text-petroleo leading-relaxed">
                     {planBloqueadoInfo?.mensaje ||
-                      'Tu cuenta está registrada, pero aún no tenés un plan del Portal de Autogestión habilitado. Escribinos por WhatsApp para activar tu plan Básico o Plus.'}
+                      'Tu cuenta está registrada, pero aún no tenés un plan del Portal de Autogestión habilitado. Escribinos por WhatsApp para activar tu Plan Esencial, Plus o Integral.'}
                   </p>
                   <p className="text-[11px] text-slate-600 font-medium">
                     {ESTUDIO_INFO.nombreCompleto} ({ESTUDIO_INFO.razonSocial})

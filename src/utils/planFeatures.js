@@ -4,38 +4,53 @@
  * manteniendo un fallback local seguro cuando la sesión o el endpoint aún no lo envían.
  */
 
+export function normalizeQuotaLimit(val) {
+  if (val === null || val === undefined) return null;
+  if (typeof val === 'string') {
+    const s = val.trim();
+    if (!s || /ilimit/i.test(s)) return null;
+    const n = Number(s);
+    if (!Number.isFinite(n) || n < 0) return null;
+    return n === 0 ? 0 : Math.trunc(n);
+  }
+  const n = Number(val);
+  if (!Number.isFinite(n) || n < 0) return null;
+  return n === 0 ? 0 : Math.trunc(n);
+}
+
 export const DEFAULT_PLANES_COMPARATIVA = [
   {
     codigoPlan: 'BASICO',
-    nombreVisible: 'Plan Básico',
+    nombreVisible: 'Plan Esencial',
     activo: true,
     ordenVisual: 1,
     badgeDestacado: '',
-    honorarioMensualArs: 65000,
-    honorarioDescripcion: '$65.000/mes · Plan Básico',
-    descripcionCorta: 'Cumplimiento esencial con topes mensuales del portal.',
-    notaServiciosExtra: '',
+    honorarioMensualArs: 15000,
+    honorarioDescripcion: '$15.000/mes (1 al 5) · $18.000 lista · Plan Esencial',
+    descripcionCorta: '$15.000 del 1 al 5 · $18.000 lista · Facturación mensual esencial y presupuestos.',
+    notaServiciosExtra: 'Hasta 30 facturas/mes y presupuestos PDF. Sin conexión automática Mercado Pago ni carga de gastos OCR.',
     maxUnidadesExplotacion: 1,
-    maxFacturasMes: 10,
-    maxGastosMes: 15,
-    maxExtractosMes: 1,
+    maxFacturasMes: 30,
+    maxGastosMes: 0,
+    maxExtractosMes: 0,
     maxClientesAgenda: 20,
     habilitaSimuladorFacturacion: false,
-    habilitaCuadernoCaja: false,
+    habilitaCuadernoCaja: true,
     habilitaAgruparVentasDia: false,
-    habilitaPresupuestosPdf: false,
+    habilitaPresupuestosPdf: true,
     habilitaDisenoFactura: false,
+    habilitaMercadoPago: false,
     habilitaEvaluadorPrestamos: false,
     habilitaGastosFijos: true,
-    habilitaSubidaExtractos: true,
+    habilitaSubidaExtractos: false,
     habilitaLecturaIaGastos: false,
     habilitaDictadoVoz: false,
     habilitaAsistenteGrIa: true,
     habilitaModoPc: true,
     prioridadConsulta: 'ESTANDAR',
-    etiquetaPrioridad: 'Estándar (48h)',
+    etiquetaPrioridad: 'Estándar · 24–48 hs hábiles',
     slaHorasHabiles: 48,
-    canalesConsulta: 'Portal + WhatsApp estudio',
+    canalesConsulta: 'WhatsApp · Asistente GR',
     destacado: 'Ideal para arrancar ordenado'
   },
   {
@@ -44,12 +59,12 @@ export const DEFAULT_PLANES_COMPARATIVA = [
     activo: true,
     ordenVisual: 2,
     badgeDestacado: 'Más elegido',
-    honorarioMensualArs: 95000,
-    honorarioDescripcion: '$95.000/mes · Plan Plus',
-    descripcionCorta: 'Automatización IA, caja diaria, presupuestos PDF y simulador en tiempo real.',
-    notaServiciosExtra: 'Incluye lectura automática IA, dictado por voz, Cuaderno de Caja y presupuestos con tu marca.',
+    honorarioMensualArs: 45000,
+    honorarioDescripcion: '$45.000/mes (1 al 5) · $49.000 lista · Plan Plus',
+    descripcionCorta: '$45.000 del 1 al 5 · $49.000 lista · Fact. ilimitadas, Mercado Pago y gastos OCR.',
+    notaServiciosExtra: 'Facturación ilimitada, conexión automática Mercado Pago, carga de gastos OCR, presupuestos con marca y simulador.',
     maxUnidadesExplotacion: 2,
-    maxFacturasMes: 40,
+    maxFacturasMes: null,
     maxGastosMes: 60,
     maxExtractosMes: 4,
     maxClientesAgenda: 50,
@@ -58,6 +73,7 @@ export const DEFAULT_PLANES_COMPARATIVA = [
     habilitaAgruparVentasDia: true,
     habilitaPresupuestosPdf: true,
     habilitaDisenoFactura: true,
+    habilitaMercadoPago: true,
     habilitaEvaluadorPrestamos: true,
     habilitaGastosFijos: true,
     habilitaSubidaExtractos: true,
@@ -73,14 +89,14 @@ export const DEFAULT_PLANES_COMPARATIVA = [
   },
   {
     codigoPlan: 'ELITE',
-    nombreVisible: 'Plan Elite',
+    nombreVisible: 'Plan Integral',
     activo: true,
     ordenVisual: 3,
     badgeDestacado: 'Todo incluido',
-    honorarioMensualArs: 135000,
-    honorarioDescripcion: '$135.000/mes · Plan Elite',
-    descripcionCorta: 'Máxima capacidad operativa, presupuestos con marca y atención preferencial.',
-    notaServiciosExtra: 'Hasta 3 unidades de explotación y atención preferencial en el día.',
+    honorarioMensualArs: 0,
+    honorarioDescripcion: 'Consultar honorarios · Plan Integral',
+    descripcionCorta: 'Consultar honorarios · Fact. ilimitadas, acompañamiento integral del estudio y todos los módulos.',
+    notaServiciosExtra: 'Honorario personalizado. Control CCMA prioritario, recategorización semestral, seguimiento IIBB y todos los módulos App GR.',
     maxUnidadesExplotacion: 3,
     maxFacturasMes: null,
     maxGastosMes: null,
@@ -91,6 +107,7 @@ export const DEFAULT_PLANES_COMPARATIVA = [
     habilitaAgruparVentasDia: true,
     habilitaPresupuestosPdf: true,
     habilitaDisenoFactura: true,
+    habilitaMercadoPago: true,
     habilitaEvaluadorPrestamos: true,
     habilitaGastosFijos: true,
     habilitaSubidaExtractos: true,
@@ -112,6 +129,7 @@ export const FEATURE_LABELS_ES = {
   habilitaAgruparVentasDia: 'Agrupar ventas del día en 1 Factura C',
   habilitaPresupuestosPdf: 'Presupuestos PDF con marca',
   habilitaDisenoFactura: 'Diseño de comprobantes con tu logo y colores',
+  habilitaMercadoPago: 'Conexión automática con Mercado Pago',
   habilitaEvaluadorPrestamos: 'Evaluador de Préstamos / CFT',
   habilitaGastosFijos: 'Seguimiento de Gastos Fijos',
   habilitaSubidaExtractos: 'Subida y conciliación de extractos Banco / MP',
@@ -127,6 +145,7 @@ const LEGACY_FEATURE_KEY_MAP = {
   habilitaAgruparVentasDia: 'agruparVentasDia',
   habilitaPresupuestosPdf: 'presupuestosMarca',
   habilitaDisenoFactura: 'disenoFactura',
+  habilitaMercadoPago: 'mercadoPago',
   habilitaEvaluadorPrestamos: 'evaluadorPrestamos',
   habilitaGastosFijos: 'gastosFijos',
   habilitaSubidaExtractos: 'subidaExtractos',
@@ -136,20 +155,90 @@ const LEGACY_FEATURE_KEY_MAP = {
   habilitaModoPc: 'modoPc'
 };
 
-export function normalizePlanCode(rawCode, fallback = 'BASICO') {
-  const clean = String(rawCode || '')
+const LEGACY_VISIBLE_PLAN_NAMES = {
+  SOLO_APP: 'Plan Esencial',
+  PLAN_BASICO: 'Plan Esencial',
+  BASICO: 'Plan Esencial',
+  PLAN_ESENCIAL: 'Plan Esencial',
+  ESENCIAL: 'Plan Esencial',
+  APP_FULL_CONSULTAS: 'Plan Plus',
+  APP_FULL: 'Plan Plus',
+  PLAN_PLUS: 'Plan Plus',
+  PLUS: 'Plan Plus',
+  PLAN_INTEGRAL_ESTUDIO: 'Plan Integral',
+  PLAN_INTEGRAL: 'Plan Integral',
+  INTEGRAL: 'Plan Integral',
+  PLAN_ELITE: 'Plan Integral',
+  ELITE: 'Plan Integral'
+};
+
+function cleanToken(raw) {
+  return String(raw || '')
     .trim()
-    .toUpperCase();
+    .toUpperCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^A-Z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+}
+
+export function normalizePlanCode(rawCode, fallback = 'BASICO') {
+  const clean = cleanToken(rawCode);
+  if (!clean) return fallback;
+  if (clean === 'SIN_PLAN' || clean === 'SINPLAN' || clean === 'NO_ACTIVO' || clean === 'NINGUNO') {
+    return fallback === 'SIN_PLAN' || rawCode !== undefined ? 'SIN_PLAN' : fallback;
+  }
+  if (clean === 'PERSONALIZADO') {
+    return 'PERSONALIZADO';
+  }
   if (clean === 'BASICO' || clean === 'PLUS' || clean === 'ELITE') return clean;
-  if (clean.includes('ELITE')) return 'ELITE';
-  if (clean.includes('PLUS')) return 'PLUS';
-  if (clean.includes('BASIC')) return 'BASICO';
+  if (
+    clean === 'INTEGRAL' ||
+    clean === 'PLAN_INTEGRAL' ||
+    clean === 'PLAN_INTEGRAL_ESTUDIO' ||
+    clean === 'PLAN_ELITE' ||
+    clean.includes('ELITE') ||
+    clean.includes('INTEGRAL')
+  ) {
+    return 'ELITE';
+  }
+  if (
+    clean === 'PLAN_PLUS' ||
+    clean === 'APP_FULL' ||
+    clean === 'APP_FULL_CONSULTAS' ||
+    clean.includes('PLUS') ||
+    clean.includes('APP_FULL')
+  ) {
+    return 'PLUS';
+  }
+  if (
+    clean === 'ESENCIAL' ||
+    clean === 'PLAN_ESENCIAL' ||
+    clean === 'PLAN_BASICO' ||
+    clean === 'SOLO_APP' ||
+    clean.includes('BASIC') ||
+    clean.includes('ESENCIAL') ||
+    clean.includes('SOLO_APP')
+  ) {
+    return 'BASICO';
+  }
   return fallback;
+}
+
+export function normalizeVisiblePlanName(rawName, code = 'BASICO') {
+  const trimmed = String(rawName || '').trim();
+  const base = getDefaultPlanByCode(code);
+  if (!trimmed) return base.nombreVisible;
+  const tok = cleanToken(trimmed);
+  if (LEGACY_VISIBLE_PLAN_NAMES[tok]) {
+    return LEGACY_VISIBLE_PLAN_NAMES[tok];
+  }
+  return trimmed;
 }
 
 export function formatARSPlan(value) {
   const n = Number(value || 0);
-  if (!Number.isFinite(n) || n <= 0) return 'A confirmar';
+  if (!Number.isFinite(n) || n <= 0) return 'Consultar honorarios';
   return `$${n.toLocaleString('es-AR', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}/mes`;
 }
 
@@ -159,6 +248,13 @@ function getDefaultPlanByCode(code) {
     DEFAULT_PLANES_COMPARATIVA.find((p) => p.codigoPlan === norm) ||
     DEFAULT_PLANES_COMPARATIVA[0]
   );
+}
+
+function parseHonorarioMensual(rawVal, fallback) {
+  if (rawVal === undefined || rawVal === null || rawVal === '') return fallback;
+  const n = Number(rawVal);
+  if (!Number.isFinite(n) || n < 0) return fallback;
+  return n;
 }
 
 function formatCanalesConsultaText(raw, fallback = '') {
@@ -197,22 +293,30 @@ export function resolvePlanesComparativa(source) {
   return [...rawList]
     .map((item) => {
       const base = getDefaultPlanByCode(item?.codigoPlan || item?.codigo);
+      const code = normalizePlanCode(item?.codigoPlan || item?.codigo, base.codigoPlan);
       const disenoRaw = parseBooleanFlag(
         item?.habilitaDisenoFactura ?? item?.Habilita_Diseno_Factura
       );
       const presupRaw = parseBooleanFlag(
         item?.habilitaPresupuestosPdf ?? item?.Habilita_Presupuestos_PDF
       );
-      const nombreVisibleFinal = String(
-        item?.nombreVisible || item?.nombre || base.nombreVisible
-      ).trim();
-      const lecturaIaRaw = parseBooleanFlag(
-        item?.habilitaLecturaIaGastos ?? item?.lecturaIaGastos
+      const mercadoPagoRaw = parseBooleanFlag(
+        item?.habilitaMercadoPago ?? item?.Habilita_Mercado_Pago ?? item?.mercadoPago
       );
+      const lecturaIaRaw = parseBooleanFlag(
+        item?.habilitaLecturaIaGastos ??
+          item?.Habilita_Lectura_IA_Gastos ??
+          item?.lecturaIaGastos
+      );
+      const nombreVisibleFinal = normalizeVisiblePlanName(
+        item?.nombreVisible || item?.nombre || base.nombreVisible,
+        code
+      );
+      const rawHon = item?.honorarioMensualArs ?? item?.honorarioMensual;
       return {
         ...base,
         ...item,
-        codigoPlan: normalizePlanCode(item?.codigoPlan || item?.codigo, base.codigoPlan),
+        codigoPlan: code,
         nombreVisible: nombreVisibleFinal,
         habilitaDisenoFactura:
           disenoRaw !== undefined
@@ -220,11 +324,27 @@ export function resolvePlanesComparativa(source) {
             : presupRaw !== undefined
               ? presupRaw
               : base.habilitaDisenoFactura,
+        habilitaMercadoPago:
+          mercadoPagoRaw !== undefined ? mercadoPagoRaw : base.habilitaMercadoPago,
         habilitaLecturaIaGastos:
           lecturaIaRaw !== undefined ? lecturaIaRaw : base.habilitaLecturaIaGastos,
-        honorarioMensualArs:
-          Number(item?.honorarioMensualArs ?? item?.honorarioMensual ?? base.honorarioMensualArs) ||
-          base.honorarioMensualArs,
+        honorarioMensualArs: parseHonorarioMensual(rawHon, base.honorarioMensualArs),
+        maxFacturasMes:
+          item?.maxFacturasMes !== undefined
+            ? normalizeQuotaLimit(item.maxFacturasMes)
+            : base.maxFacturasMes,
+        maxGastosMes:
+          item?.maxGastosMes !== undefined
+            ? normalizeQuotaLimit(item.maxGastosMes)
+            : base.maxGastosMes,
+        maxExtractosMes:
+          item?.maxExtractosMes !== undefined
+            ? normalizeQuotaLimit(item.maxExtractosMes)
+            : base.maxExtractosMes,
+        maxClientesAgenda:
+          item?.maxClientesAgenda !== undefined
+            ? normalizeQuotaLimit(item.maxClientesAgenda)
+            : base.maxClientesAgenda,
         maxUnidadesExplotacion:
           Number(item?.maxUnidadesExplotacion ?? base.maxUnidadesExplotacion) ||
           base.maxUnidadesExplotacion,
@@ -260,29 +380,26 @@ export function resolvePlanConfig(source) {
   const fallback = getDefaultPlanByCode(code);
   const legacyFeatures = planInfo?.features || {};
   const legacyLimites = planInfo?.limites || {};
+  const rawHon =
+    rawConfig?.honorarioMensualArs ??
+    planInfo?.honorarioMensual ??
+    source?.honorarioMensual;
+  const honorarioResuelto = parseHonorarioMensual(rawHon, fallback.honorarioMensualArs);
 
   const merged = {
     ...fallback,
     ...(rawConfig && typeof rawConfig === 'object' ? rawConfig : {}),
     codigoPlan: code,
-    nombreVisible: rawConfig?.nombreVisible || planInfo?.nombre || fallback.nombreVisible,
-    honorarioMensualArs:
-      Number(
-        rawConfig?.honorarioMensualArs ??
-          planInfo?.honorarioMensual ??
-          source?.honorarioMensual ??
-          fallback.honorarioMensualArs
-      ) || fallback.honorarioMensualArs,
+    nombreVisible: normalizeVisiblePlanName(
+      rawConfig?.nombreVisible || planInfo?.nombre || fallback.nombreVisible,
+      code
+    ),
+    honorarioMensualArs: honorarioResuelto,
     honorarioDescripcion:
       source?.honorarioDescripcion ||
       planInfo?.honorarioDescripcion ||
       rawConfig?.honorarioDescripcion ||
-      formatARSPlan(
-        rawConfig?.honorarioMensualArs ??
-          planInfo?.honorarioMensual ??
-          source?.honorarioMensual ??
-          fallback.honorarioMensualArs
-      ),
+      formatARSPlan(honorarioResuelto),
     maxUnidadesExplotacion:
       Number(
         rawConfig?.maxUnidadesExplotacion ??
@@ -291,28 +408,28 @@ export function resolvePlanConfig(source) {
       ) || fallback.maxUnidadesExplotacion,
     maxFacturasMes:
       rawConfig?.maxFacturasMes !== undefined
-        ? rawConfig.maxFacturasMes
+        ? normalizeQuotaLimit(rawConfig.maxFacturasMes)
         : legacyLimites?.maxFacturasMes !== undefined
-          ? legacyLimites.maxFacturasMes
-          : fallback.maxFacturasMes,
+          ? normalizeQuotaLimit(legacyLimites.maxFacturasMes)
+          : normalizeQuotaLimit(fallback.maxFacturasMes),
     maxGastosMes:
       rawConfig?.maxGastosMes !== undefined
-        ? rawConfig.maxGastosMes
+        ? normalizeQuotaLimit(rawConfig.maxGastosMes)
         : legacyLimites?.maxGastosMes !== undefined
-          ? legacyLimites.maxGastosMes
-          : fallback.maxGastosMes,
+          ? normalizeQuotaLimit(legacyLimites.maxGastosMes)
+          : normalizeQuotaLimit(fallback.maxGastosMes),
     maxExtractosMes:
       rawConfig?.maxExtractosMes !== undefined
-        ? rawConfig.maxExtractosMes
+        ? normalizeQuotaLimit(rawConfig.maxExtractosMes)
         : legacyLimites?.maxExtractosMes !== undefined
-          ? legacyLimites.maxExtractosMes
-          : fallback.maxExtractosMes,
+          ? normalizeQuotaLimit(legacyLimites.maxExtractosMes)
+          : normalizeQuotaLimit(fallback.maxExtractosMes),
     maxClientesAgenda:
       rawConfig?.maxClientesAgenda !== undefined
-        ? rawConfig.maxClientesAgenda
+        ? normalizeQuotaLimit(rawConfig.maxClientesAgenda)
         : legacyLimites?.maxClientesAgenda !== undefined
-          ? legacyLimites.maxClientesAgenda
-          : fallback.maxClientesAgenda,
+          ? normalizeQuotaLimit(legacyLimites.maxClientesAgenda)
+          : normalizeQuotaLimit(fallback.maxClientesAgenda),
     prioridadConsulta: rawConfig?.prioridadConsulta || fallback.prioridadConsulta,
     etiquetaPrioridad: rawConfig?.etiquetaPrioridad || fallback.etiquetaPrioridad,
     slaHorasHabiles: Number(rawConfig?.slaHorasHabiles ?? fallback.slaHorasHabiles) || fallback.slaHorasHabiles,
@@ -331,9 +448,19 @@ export function resolvePlanConfig(source) {
               rawConfig?.Habilita_Diseno_Factura ??
               rawConfig?.permisos?.disenoFactura
           )
-        : cfgKey === 'habilitaLecturaIaGastos'
-          ? parseBooleanFlag(rawConfig?.habilitaLecturaIaGastos ?? rawConfig?.lecturaIaGastos)
-          : parseBooleanFlag(rawConfig?.[cfgKey]);
+        : cfgKey === 'habilitaMercadoPago'
+          ? parseBooleanFlag(
+              rawConfig?.habilitaMercadoPago ??
+                rawConfig?.Habilita_Mercado_Pago ??
+                rawConfig?.mercadoPago
+            )
+          : cfgKey === 'habilitaLecturaIaGastos'
+            ? parseBooleanFlag(
+                rawConfig?.habilitaLecturaIaGastos ??
+                  rawConfig?.Habilita_Lectura_IA_Gastos ??
+                  rawConfig?.lecturaIaGastos
+              )
+            : parseBooleanFlag(rawConfig?.[cfgKey]);
     const rawPresupFlag =
       cfgKey === 'habilitaDisenoFactura'
         ? parseBooleanFlag(rawConfig?.habilitaPresupuestosPdf ?? rawConfig?.Habilita_Presupuestos_PDF)

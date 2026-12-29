@@ -311,9 +311,15 @@ export default function VentasTab({
   });
   const planCfg = resolvePlanConfig({ ...(planInfo || {}), planInfo, cliente });
   const planesComparativa = resolvePlanesComparativa({ cliente, planInfo });
-  const permiteCuadernoCaja = isFeatureEnabled(planCfg, 'habilitaCuadernoCaja');
-  const permitePresupuestos = isFeatureEnabled(planCfg, 'habilitaPresupuestosPdf');
-  const permiteDisenoFactura = isFeatureEnabled(planCfg, 'habilitaDisenoFactura');
+  const permiteCuadernoCaja = isFeatureEnabled(planCfg, 'habilitaCuadernoCaja', {
+    esSesionDemo: isDemo
+  });
+  const permitePresupuestos = isFeatureEnabled(planCfg, 'habilitaPresupuestosPdf', {
+    esSesionDemo: isDemo
+  });
+  const permiteDisenoFactura = isFeatureEnabled(planCfg, 'habilitaDisenoFactura', {
+    esSesionDemo: isDemo
+  });
   const minPlanCaja = findMinPlanForFeature(planesComparativa, 'habilitaCuadernoCaja');
   const minPlanPresupuestos = findMinPlanForFeature(planesComparativa, 'habilitaPresupuestosPdf');
   const minPlanDiseno = findMinPlanForFeature(planesComparativa, 'habilitaDisenoFactura');

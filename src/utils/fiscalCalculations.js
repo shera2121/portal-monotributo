@@ -4,6 +4,8 @@ import {
   TOPE_MAXIMO_ANUAL,
   UMBRAL_ALERTA_PREVENTIVA_ART20
 } from '../data/escalasMonotributo.js';
+import { normalizeQuotaLimit } from './planFeatures.js';
+export { normalizeQuotaLimit };
 
 export const parseMontoSeguro = (val, fallback = 0) => {
   if (typeof val === 'number') return Number.isNaN(val) ? fallback : val;
@@ -509,11 +511,13 @@ export const extraerActividadCliente = (raw = {}) => {
 export const PLANES_CONFIG_DEFAULT = {
   BASICO: {
     codigo: 'BASICO',
-    nombre: 'Plan Básico',
-    limites: { maxFacturasMes: 10, maxGastosMes: 15, maxClientesAgenda: 10 },
+    nombre: 'Plan Esencial',
+    limites: { maxFacturasMes: 30, maxGastosMes: 0, maxExtractosMes: 0, maxClientesAgenda: 20 },
     features: {
       dictadoVoz: false,
-      presupuestosMarca: false,
+      presupuestosMarca: true,
+      disenoFactura: false,
+      mercadoPago: false,
       simulador: false,
       reclamoWhatsapp: false,
       lecturaIaGastos: false
@@ -522,10 +526,12 @@ export const PLANES_CONFIG_DEFAULT = {
   PLUS: {
     codigo: 'PLUS',
     nombre: 'Plan Plus',
-    limites: { maxFacturasMes: 40, maxGastosMes: 60, maxClientesAgenda: 50 },
+    limites: { maxFacturasMes: null, maxGastosMes: 60, maxExtractosMes: 4, maxClientesAgenda: 50 },
     features: {
       dictadoVoz: true,
-      presupuestosMarca: false,
+      presupuestosMarca: true,
+      disenoFactura: true,
+      mercadoPago: true,
       simulador: true,
       reclamoWhatsapp: true,
       lecturaIaGastos: true
@@ -533,11 +539,13 @@ export const PLANES_CONFIG_DEFAULT = {
   },
   ELITE: {
     codigo: 'ELITE',
-    nombre: 'Plan Elite',
-    limites: { maxFacturasMes: null, maxGastosMes: null, maxClientesAgenda: null },
+    nombre: 'Plan Integral',
+    limites: { maxFacturasMes: null, maxGastosMes: null, maxExtractosMes: null, maxClientesAgenda: null },
     features: {
       dictadoVoz: true,
       presupuestosMarca: true,
+      disenoFactura: true,
+      mercadoPago: true,
       simulador: true,
       reclamoWhatsapp: true,
       lecturaIaGastos: true
@@ -584,10 +592,11 @@ export function normalizarCodigoPlanStrict(valorRaw = '') {
     .toUpperCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
-    .replace(/^PLAN[\s_-]+/, '')
-    .replace(/\s+/g, '_');
+    .replace(/[^A-Z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .replace(/^PLAN_+/, '');
 
-  if (!limpio || limpio === 'S/D' || limpio === '-' || limpio === 'NONE' || limpio === 'NINGUNO' || limpio === 'NULL') {
+  if (!limpio || limpio === 'S_D' || limpio === 'NONE' || limpio === 'NINGUNO' || limpio === 'NULL') {
     return 'SIN_PLAN';
   }
   if (limpio === 'SIN_PLAN' || limpio === 'SINPLAN' || limpio === 'NO_ACTIVO') {
@@ -602,9 +611,35 @@ export function normalizarCodigoPlanStrict(valorRaw = '') {
   ) {
     return 'INACTIVO';
   }
-  if (limpio === 'ELITE' || limpio.startsWith('ELITE_')) return 'ELITE';
-  if (limpio === 'PLUS' || limpio.startsWith('PLUS_')) return 'PLUS';
-  if (limpio === 'BASICO' || limpio.startsWith('BASICO_')) return 'BASICO';
+  if (limpio === 'PERSONALIZADO') return 'PERSONALIZADO';
+  if (
+    limpio === 'ELITE' ||
+    limpio.startsWith('ELITE_') ||
+    limpio === 'INTEGRAL' ||
+    limpio.startsWith('INTEGRAL_') ||
+    limpio.includes('INTEGRAL')
+  ) {
+    return 'ELITE';
+  }
+  if (
+    limpio === 'PLUS' ||
+    limpio.startsWith('PLUS_') ||
+    limpio === 'APP_FULL' ||
+    limpio.startsWith('APP_FULL_') ||
+    limpio.includes('APP_FULL')
+  ) {
+    return 'PLUS';
+  }
+  if (
+    limpio === 'BASICO' ||
+    limpio.startsWith('BASICO_') ||
+    limpio === 'ESENCIAL' ||
+    limpio.startsWith('ESENCIAL_') ||
+    limpio === 'SOLO_APP' ||
+    limpio.startsWith('SOLO_APP_')
+  ) {
+    return 'BASICO';
+  }
   return limpio;
 }
 
@@ -668,22 +703,28 @@ export function normalizarPlanInfo(rawPlanInfo = null, rawCliente = {}) {
     limites: {
       maxFacturasMes:
         limSrc.maxFacturasMes !== undefined
-          ? limSrc.maxFacturasMes
+          ? normalizeQuotaLimit(limSrc.maxFacturasMes)
           : planConfigRaw?.maxFacturasMes !== undefined
-            ? planConfigRaw.maxFacturasMes
-            : base.limites.maxFacturasMes,
+            ? normalizeQuotaLimit(planConfigRaw.maxFacturasMes)
+            : normalizeQuotaLimit(base.limites.maxFacturasMes),
       maxGastosMes:
         limSrc.maxGastosMes !== undefined
-          ? limSrc.maxGastosMes
+          ? normalizeQuotaLimit(limSrc.maxGastosMes)
           : planConfigRaw?.maxGastosMes !== undefined
-            ? planConfigRaw.maxGastosMes
-            : base.limites.maxGastosMes,
+            ? normalizeQuotaLimit(planConfigRaw.maxGastosMes)
+            : normalizeQuotaLimit(base.limites.maxGastosMes),
+      maxExtractosMes:
+        limSrc.maxExtractosMes !== undefined
+          ? normalizeQuotaLimit(limSrc.maxExtractosMes)
+          : planConfigRaw?.maxExtractosMes !== undefined
+            ? normalizeQuotaLimit(planConfigRaw.maxExtractosMes)
+            : normalizeQuotaLimit(base.limites.maxExtractosMes),
       maxClientesAgenda:
         limSrc.maxClientesAgenda !== undefined
-          ? limSrc.maxClientesAgenda
+          ? normalizeQuotaLimit(limSrc.maxClientesAgenda)
           : planConfigRaw?.maxClientesAgenda !== undefined
-            ? planConfigRaw.maxClientesAgenda
-            : base.limites.maxClientesAgenda
+            ? normalizeQuotaLimit(planConfigRaw.maxClientesAgenda)
+            : normalizeQuotaLimit(base.limites.maxClientesAgenda)
     },
     usoActual: {
       periodo: String(usoSrc.periodo || getPeriodoActual()),
@@ -710,7 +751,13 @@ export function normalizarPlanInfo(rawPlanInfo = null, rawCliente = {}) {
             ? planConfigRaw.habilitaDisenoFactura
             : typeof planConfigRaw?.habilitaPresupuestosPdf === 'boolean'
               ? planConfigRaw.habilitaPresupuestosPdf
-              : base.features.presupuestosMarca,
+              : base.features.disenoFactura,
+      mercadoPago:
+        featSrc.mercadoPago !== undefined
+          ? Boolean(featSrc.mercadoPago)
+          : typeof planConfigRaw?.habilitaMercadoPago === 'boolean'
+            ? planConfigRaw.habilitaMercadoPago
+            : base.features.mercadoPago,
       simulador:
         featSrc.simulador !== undefined
           ? Boolean(featSrc.simulador)

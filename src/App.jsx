@@ -640,7 +640,7 @@ function ClientPortalApp() {
       titulo: infoPlan?.titulo || 'Portal de Autogestión pendiente de activación',
       mensaje:
         infoPlan?.mensaje ||
-        'Tu cuenta está registrada, pero aún no tenés un plan del Portal de Autogestión habilitado. Escribinos por WhatsApp para activar tu plan Básico o Plus.'
+        'Tu cuenta está registrada, pero aún no tenés un plan del Portal de Autogestión habilitado. Escribinos por WhatsApp para activar tu Plan Esencial, Plus o Integral.'
     });
   };
 
@@ -2336,7 +2336,7 @@ function ClientPortalApp() {
                     Cat. {clienteActual.Categoria_Actual || 'A'}
                   </span>
                   <span className="text-[10px] font-bold text-slate-500 truncate">
-                    {clienteActual?.planInfo?.nombre || 'Plan Básico'}
+                    {clienteActual?.planInfo?.nombre || 'Plan Esencial'}
                   </span>
                 </div>
                 <p className="text-xs font-black text-slate-900 truncate pt-0.5">

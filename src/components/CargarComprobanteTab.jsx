@@ -47,6 +47,7 @@ import { parsearDictadoComprobante } from '../utils/voiceParser.js';
 import {
   findMinPlanForFeature,
   isFeatureEnabled,
+  normalizeQuotaLimit,
   resolvePlanConfig,
   resolvePlanesComparativa
 } from '../utils/planFeatures.js';
@@ -95,11 +96,11 @@ export default function CargarComprobanteTab({
   const minPlanIa = findMinPlanForFeature(planesComparativa, 'habilitaLecturaIaGastos');
   const minPlanVoz = findMinPlanForFeature(planesComparativa, 'habilitaDictadoVoz');
   const minPlanExtractos = findMinPlanForFeature(planesComparativa, 'habilitaSubidaExtractos');
-  const limiteGastosMes = planCfg.maxGastosMes ?? null;
+  const limiteGastosMes = normalizeQuotaLimit(planCfg.maxGastosMes);
   const gastosMesActual = Number(planActivo?.usoActual?.gastosMes ?? 0);
   const limiteGastosAlcanzado =
     !modoDemo && limiteGastosMes !== null && gastosMesActual >= Number(limiteGastosMes);
-  const limiteExtractosMes = planCfg.maxExtractosMes ?? null;
+  const limiteExtractosMes = normalizeQuotaLimit(planCfg.maxExtractosMes);
   const extractosMesActual = Number(planActivo?.usoActual?.extractosMes ?? 0);
   const limiteExtractosAlcanzado =
     !modoDemo && limiteExtractosMes !== null && extractosMesActual >= Number(limiteExtractosMes);
@@ -917,7 +918,10 @@ export default function CargarComprobanteTab({
 
     if (esModoConciliacion && limiteExtractosAlcanzado) {
       onAbrirUpgradePlan?.({
-        motivo: `Alcanzaste el límite mensual de ${limiteExtractosMes} extractos Banco / MP de tu ${planCfg.nombreVisible || 'plan actual'}.`,
+        motivo:
+          limiteExtractosMes === 0
+            ? `La subida de extractos Banco / MP no está incluida en tu ${planCfg.nombreVisible || 'Plan Esencial'}.`
+            : `Alcanzaste el límite mensual de ${limiteExtractosMes} extractos Banco / MP de tu ${planCfg.nombreVisible || 'plan actual'}.`,
         recursoBloqueado: 'Límite mensual de extractos'
       });
       return;
@@ -925,7 +929,10 @@ export default function CargarComprobanteTab({
 
     if (limiteGastosAlcanzado && !esModoConciliacion) {
       onAbrirUpgradePlan?.({
-        motivo: `Alcanzaste el límite mensual de ${limiteGastosMes} gastos de tu ${planActivo?.nombre || 'Plan Básico'}.`,
+        motivo:
+          limiteGastosMes === 0
+            ? `La carga de gastos con OCR no está incluida en tu ${planCfg.nombreVisible || 'Plan Esencial'}.`
+            : `Alcanzaste el límite mensual de ${limiteGastosMes} gastos de tu ${planCfg.nombreVisible || planActivo?.nombre || 'Plan Esencial'}.`,
         recursoBloqueado: 'Límite mensual de carga de gastos'
       });
       return;

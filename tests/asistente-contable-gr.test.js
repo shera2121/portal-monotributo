@@ -257,7 +257,7 @@ test('construirContextoAsistenteApp arma snapshot completo con plan, cupos, hono
   // Preguntas reales sobre datos visibles responden exacto con derivarEstudio: false
   const rPlan = responderConsultaAsistente('¿cuál es mi plan?', { contextoApp });
   assert.equal(rPlan.derivarEstudio, false);
-  assert.match(rPlan.texto, /Plan Básico/);
+  assert.match(rPlan.texto, /Plan Esencial/);
   assert.match(rPlan.texto, /0 de 10 facturas/);
   assert.match(rPlan.texto, /11 de 15 gastos/);
 

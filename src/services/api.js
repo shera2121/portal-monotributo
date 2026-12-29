@@ -103,7 +103,7 @@ const APPS_SCRIPT_STORAGE_KEY = 'gr_apps_script_url';
 const TITULO_SUSPENSION_CLIENTES =
   'Suspensión temporal. Comunicate con GR Estudio Impositivo Digital para regularizar tu situación.';
 const MENSAJE_PLAN_NO_HABILITADO =
-  'Tu cuenta está registrada, pero aún no tenés un plan del Portal de Autogestión habilitado. Escribinos por WhatsApp para activar tu plan Básico o Plus.';
+  'Tu cuenta está registrada, pero aún no tenés un plan del Portal de Autogestión habilitado. Escribinos por WhatsApp para activar tu Plan Esencial, Plus o Integral.';
 
 /**
  * Valida en modo real (isDemo === false) que el contribuyente tenga un plan del Portal activo

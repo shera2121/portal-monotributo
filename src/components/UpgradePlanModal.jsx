@@ -5,15 +5,20 @@ import { cleanCUIT, formatCUIT } from '../utils/fiscalCalculations.js';
 import {
   formatARSPlan,
   normalizePlanCode,
+  normalizeQuotaLimit,
   resolvePlanConfig,
   resolvePlanesComparativa
 } from '../utils/planFeatures.js';
 
-function formatearCupo(val, singular, plural) {
-  if (val === null || val === undefined || Number(val) <= 0) {
-    return `${plural} ilimitados`;
+function formatearCupo(val, singular, plural, textoCero = null) {
+  const norm = normalizeQuotaLimit(val);
+  if (norm === null) {
+    return plural === 'facturas ARCA' ? 'Fact. ilimitadas' : `${plural} ilimitados`;
   }
-  return `Hasta ${val} ${Number(val) === 1 ? singular : plural}`;
+  if (norm === 0) {
+    return textoCero || `Sin ${plural}`;
+  }
+  return `Hasta ${norm} ${norm === 1 ? singular : plural}`;
 }
 
 export function buildPlanBulletsDynamic(plan) {
@@ -25,17 +30,22 @@ export function buildPlanBulletsDynamic(plan) {
       : `Hasta ${uMax} unidades de explotación`
   );
   bullets.push(
-    `${formatearCupo(plan.maxFacturasMes, 'factura ARCA', 'facturas ARCA')}/mes · ${formatearCupo(plan.maxGastosMes, 'gasto', 'gastos')}/mes`
+    `${formatearCupo(plan.maxFacturasMes, 'factura ARCA', 'facturas ARCA')}/mes · ${formatearCupo(plan.maxGastosMes, 'gasto OCR', 'gastos OCR', 'Sin gastos OCR')}`
   );
-  bullets.push(`${formatearCupo(plan.maxExtractosMes, 'extracto Banco/MP', 'extractos Banco/MP')}/mes`);
+  bullets.push(
+    `${formatearCupo(plan.maxExtractosMes, 'extracto Banco/MP', 'extractos Banco/MP', 'Sin extractos Banco/MP')}/mes`
+  );
 
   const modulos = [];
+  if (plan.habilitaMercadoPago) modulos.push('Mercado Pago');
   if (plan.habilitaLecturaIaGastos) modulos.push('Lectura IA');
   if (plan.habilitaDictadoVoz) modulos.push('Dictado voz');
   if (plan.habilitaSimuladorFacturacion) modulos.push('Simulador');
   if (plan.habilitaCuadernoCaja) modulos.push('Cuaderno Caja');
-  if (plan.habilitaPresupuestosPdf || plan.habilitaDisenoFactura) {
+  if (plan.habilitaDisenoFactura) {
     modulos.push('Presupuestos PDF y diseño');
+  } else if (plan.habilitaPresupuestosPdf) {
+    modulos.push('Presupuestos PDF');
   }
   if (plan.habilitaEvaluadorPrestamos) modulos.push('Evaluador CFT');
   if (plan.habilitaGastosFijos) modulos.push('Gastos Fijos');
@@ -74,7 +84,7 @@ export default function UpgradePlanModal({
 
   const planCfgActual = resolvePlanConfig(planActual || cliente);
   const codigoActual = normalizePlanCode(planActual?.codigo || planCfgActual.codigoPlan, 'BASICO');
-  const nombrePlanActual = planActual?.nombre || planCfgActual.nombreVisible || 'Plan Básico';
+  const nombrePlanActual = planActual?.nombre || planCfgActual.nombreVisible || 'Plan Esencial';
   const planesComparativa = resolvePlanesComparativa({ cliente, planInfo: planActual });
   const nombreCliente = String(cliente?.Cliente || cliente?.nombre || 'Cliente').trim();
   const cuitLimpio = cleanCUIT(cliente?.CUIT || '');

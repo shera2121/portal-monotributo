@@ -11,6 +11,7 @@ import {
 } from './medioPagoMono.js';
 import {
   FEATURE_LABELS_ES,
+  normalizeQuotaLimit,
   resolvePlanConfig,
   resolvePlanesComparativa
 } from './planFeatures.js';
@@ -74,20 +75,11 @@ export function construirContextoAsistenteApp({
   // Plan y cupos del mes (enriquecido dinámicamente desde Config_Planes_Monotributo)
   const planCfg = resolvePlanConfig({ ...(planSrc || {}), planInfo: planSrc, cliente });
   const planesComparativa = resolvePlanesComparativa({ cliente, planInfo: planSrc });
-  const nombrePlan = String(planCfg.nombreVisible || planSrc?.nombre || 'Plan Básico').trim();
+  const nombrePlan = String(planCfg.nombreVisible || planSrc?.nombre || 'Plan Esencial').trim();
   const codigoPlan = String(planCfg.codigoPlan || planSrc?.codigo || 'BASICO').trim().toUpperCase();
-  const maxFacturasMes =
-    planCfg.maxFacturasMes !== undefined && planCfg.maxFacturasMes !== null
-      ? Number(planCfg.maxFacturasMes)
-      : null;
-  const maxGastosMes =
-    planCfg.maxGastosMes !== undefined && planCfg.maxGastosMes !== null
-      ? Number(planCfg.maxGastosMes)
-      : null;
-  const maxExtractosMes =
-    planCfg.maxExtractosMes !== undefined && planCfg.maxExtractosMes !== null
-      ? Number(planCfg.maxExtractosMes)
-      : null;
+  const maxFacturasMes = normalizeQuotaLimit(planCfg.maxFacturasMes);
+  const maxGastosMes = normalizeQuotaLimit(planCfg.maxGastosMes);
+  const maxExtractosMes = normalizeQuotaLimit(planCfg.maxExtractosMes);
   const maxUnidadesExplotacion = Math.max(1, Number(planCfg.maxUnidadesExplotacion || 1));
   const unidadesActuales = Math.max(1, listaUnidades.length || 1);
   const facturasUsadas = Math.max(0, Number(planSrc?.usoActual?.facturasMes ?? 0));
@@ -225,7 +217,11 @@ export function construirContextoAsistenteApp({
       maxGastosMes,
       gastosRestantes,
       cupoGastosTexto:
-        maxGastosMes !== null ? `${gastosUsados}/${maxGastosMes}` : `${gastosUsados} (Ilimitado)`,
+        maxGastosMes === 0
+          ? 'No incluido (0/mes)'
+          : maxGastosMes !== null
+            ? `${gastosUsados}/${maxGastosMes}`
+            : `${gastosUsados} (Ilimitado)`,
       extractosUsados,
       maxExtractosMes,
       prioridadConsulta: planCfg.prioridadConsulta,

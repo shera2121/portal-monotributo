@@ -32,7 +32,8 @@ import {
   cleanCUIT,
   formatARS,
   formatCUIT,
-  normalizarTextoSinAcentos
+  normalizarTextoSinAcentos,
+  normalizeQuotaLimit
 } from '../utils/fiscalCalculations.js';
 
 const FORM_INICIAL = {
@@ -57,7 +58,7 @@ export default function ClientesTab({
 }) {
   const cuitContribuyente = cleanCUIT(cliente?.CUIT || '');
   const planActivo = planInfo || cliente?.planInfo || null;
-  const maxClientesAgenda = planActivo?.limites?.maxClientesAgenda ?? null;
+  const maxClientesAgenda = normalizeQuotaLimit(planActivo?.limites?.maxClientesAgenda);
   const [agendaRemota, setAgendaRemota] = useState(() =>
     leerAgendaCacheLocal(cuitContribuyente)
   );
@@ -134,7 +135,7 @@ export default function ClientesTab({
   const abrirNuevoContacto = () => {
     if (limiteAgendaAlcanzado) {
       onAbrirUpgradePlan?.({
-        motivo: `Alcanzaste el tope de ${maxClientesAgenda} clientes en agenda incluidos en tu ${planActivo?.nombre || 'Plan Básico'}.`,
+        motivo: `Alcanzaste el tope de ${maxClientesAgenda} clientes en agenda incluidos en tu ${planActivo?.nombre || 'Plan Esencial'}.`,
         recursoBloqueado: 'Límite de clientes en agenda'
       });
       return;

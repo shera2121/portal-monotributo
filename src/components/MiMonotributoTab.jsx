@@ -48,6 +48,7 @@ import {
   findMinPlanForFeature,
   getMaxUnidadesPlan,
   isFeatureEnabled,
+  normalizeQuotaLimit,
   resolvePlanConfig,
   resolvePlanesComparativa
 } from '../utils/planFeatures.js';
@@ -169,9 +170,9 @@ export default function MiMonotributoTab({
   const planesComparativa = resolvePlanesComparativa({ cliente, planInfo: planActivo });
   const simuladorPermitido = isFeatureEnabled(planCfg, 'habilitaSimuladorFacturacion', { esSesionDemo });
   const minPlanSimulador = findMinPlanForFeature(planesComparativa, 'habilitaSimuladorFacturacion');
-  const maxFacturasMes = planCfg.maxFacturasMes ?? null;
-  const maxGastosMes = planCfg.maxGastosMes ?? null;
-  const maxExtractosMes = planCfg.maxExtractosMes ?? null;
+  const maxFacturasMes = normalizeQuotaLimit(planCfg.maxFacturasMes);
+  const maxGastosMes = normalizeQuotaLimit(planCfg.maxGastosMes);
+  const maxExtractosMes = normalizeQuotaLimit(planCfg.maxExtractosMes);
   const maxUnidadesPlan = getMaxUnidadesPlan(planCfg);
   const unidadesExcedidasPlan = unidades.length > maxUnidadesPlan;
   const facturasMesUso = Number(planActivo?.usoActual?.facturasMes ?? 0);
@@ -1260,7 +1261,7 @@ export default function MiMonotributoTab({
                   <Crown className="w-4 h-4 text-ladrillo shrink-0" />
                   <div className="min-w-0">
                     <span className="text-xs font-black text-petroleo block truncate">
-                      {planCfg.nombreVisible || planActivo.nombre || 'Plan Básico'}
+                      {planCfg.nombreVisible || planActivo.nombre || 'Plan Esencial'}
                     </span>
                     <span className="text-[11px] font-semibold text-slate-600 block truncate">
                       {planCfg.honorarioDescripcion}
@@ -1298,13 +1299,13 @@ export default function MiMonotributoTab({
                 <div className="rounded-xl bg-[#F8FAFC] border border-slate-200 px-3 py-2">
                   <span className="text-[10px] font-bold text-slate-500 block">Gastos del mes</span>
                   <strong className="font-black text-petroleo">
-                    {gastosMesUso} / {maxGastosMes === null ? 'Ilimitados' : maxGastosMes}
+                    {gastosMesUso} / {maxGastosMes === null ? 'Ilimitados' : maxGastosMes === 0 ? '0 (sin OCR)' : maxGastosMes}
                   </strong>
                 </div>
                 <div className="rounded-xl bg-[#F8FAFC] border border-slate-200 px-3 py-2">
                   <span className="text-[10px] font-bold text-slate-500 block">Extractos/mes</span>
                   <strong className="font-black text-petroleo">
-                    {extractosMesUso} / {maxExtractosMes === null ? 'Ilimitados' : maxExtractosMes}
+                    {extractosMesUso} / {maxExtractosMes === null ? 'Ilimitados' : maxExtractosMes === 0 ? '0 (no incl.)' : maxExtractosMes}
                   </strong>
                 </div>
                 <div

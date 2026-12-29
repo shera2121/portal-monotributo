@@ -117,8 +117,14 @@ export default function CajaRapidaPanel({
 }) {
   const planCfg = resolvePlanConfig({ ...(planInfo || {}), planInfo, cliente });
   const planesComparativa = resolvePlanesComparativa({ cliente, planInfo });
-  const permiteAgruparDia = isFeatureEnabled(planCfg, 'habilitaAgruparVentasDia');
+  const permiteAgruparDia = isFeatureEnabled(planCfg, 'habilitaAgruparVentasDia', {
+    esSesionDemo: isDemo
+  });
+  const permiteMercadoPago = isFeatureEnabled(planCfg, 'habilitaMercadoPago', {
+    esSesionDemo: isDemo
+  });
   const minPlanAgrupar = findMinPlanForFeature(planesComparativa, 'habilitaAgruparVentasDia');
+  const minPlanMercadoPago = findMinPlanForFeature(planesComparativa, 'habilitaMercadoPago');
   const [subTab, setSubTab] = useState(subTabInicial === 'pendientes' ? 'pendientes' : 'caja');
   const [importeStr, setImporteStr] = useState('');
   const [medioCobro, setMedioCobro] = useState('Efectivo');
@@ -756,29 +762,68 @@ export default function CajaRapidaPanel({
       </section>
 
       {/* MERCADO PAGO OAUTH — BANDEJA DE COBROS POR REVISAR (SOLO LECTURA) */}
-      <ErrorBoundary
-        compacto
-        nombreModulo="Mercado Pago"
-        resetKey={`mp-${cliente?.CUIT || 'cli'}-${mpRefreshNonce}`}
-      >
-        <MercadoPagoCajaCard
-          cliente={cliente}
-          sesionPin={sesionPin}
-          unidadActiva={unidadActiva}
-          movimientos={movimientos}
-          ventas={ventas}
-          permiteDisenoFactura={permiteDisenoFactura}
-          refreshNonce={mpRefreshNonce}
-          isDemo={isDemo}
-          queuedMpPaymentIds={queuedMpPaymentIds}
-          onFacturarCobroMp={onFacturarCobroMp}
-          onFacturarCobrosMpAgrupados={onFacturarCobrosMpAgrupados}
-          onPasarCobroMpACaja={onPasarCobroMpACaja}
-          onDuplicarFactura={onDuplicarFactura}
-          onAnularFacturaMp={onAnularFacturaMp}
-          onToast={onToast}
-        />
-      </ErrorBoundary>
+      {permiteMercadoPago ? (
+        <ErrorBoundary
+          compacto
+          nombreModulo="Mercado Pago"
+          resetKey={`mp-${cliente?.CUIT || 'cli'}-${mpRefreshNonce}`}
+        >
+          <MercadoPagoCajaCard
+            cliente={cliente}
+            sesionPin={sesionPin}
+            unidadActiva={unidadActiva}
+            movimientos={movimientos}
+            ventas={ventas}
+            permiteDisenoFactura={permiteDisenoFactura}
+            refreshNonce={mpRefreshNonce}
+            isDemo={isDemo}
+            queuedMpPaymentIds={queuedMpPaymentIds}
+            onFacturarCobroMp={onFacturarCobroMp}
+            onFacturarCobrosMpAgrupados={onFacturarCobrosMpAgrupados}
+            onPasarCobroMpACaja={onPasarCobroMpACaja}
+            onDuplicarFactura={onDuplicarFactura}
+            onAnularFacturaMp={onAnularFacturaMp}
+            onToast={onToast}
+          />
+        </ErrorBoundary>
+      ) : (
+        <section className="rounded-2xl bg-white dark:bg-night-card border border-slate-200/90 dark:border-white/10 p-3.5 shadow-sm flex items-start justify-between gap-3 flex-wrap">
+          <div className="flex items-start gap-2.5 min-w-0 flex-1">
+            <div className="w-9 h-9 rounded-xl bg-petroleo-50 dark:bg-white/10 border border-petroleo/15 flex items-center justify-center shrink-0">
+              <Lock className="w-4 h-4 text-petroleo dark:text-hueso" />
+            </div>
+            <div className="min-w-0 space-y-1">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h4 className="text-xs font-black text-petroleo dark:text-white leading-tight">
+                  Conexión automática con Mercado Pago
+                </h4>
+                <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+                  {minPlanMercadoPago.label}
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                Tu {planCfg.nombreVisible || 'Plan Esencial'} incluye Caja Rápida manual y
+                Presupuestos PDF. Para sincronizar automáticamente tus cobros de Mercado Pago y
+                facturarlos en un toque, pasate a {minPlanMercadoPago.nombreVisible || 'Plan Plus'}.
+              </p>
+            </div>
+          </div>
+          {onAbrirUpgradePlan && (
+            <button
+              type="button"
+              onClick={() =>
+                onAbrirUpgradePlan({
+                  motivo: `La conexión automática con Mercado Pago está ${minPlanMercadoPago.label.toLowerCase()}. Tu ${planCfg.nombreVisible || 'Plan Esencial'} mantiene 100 % operativos Caja Rápida manual y Presupuestos PDF.`,
+                  recursoBloqueado: 'Conexión automática con Mercado Pago'
+                })
+              }
+              className="py-2 px-3 rounded-xl bg-ladrillo hover:bg-ladrillo-dark text-white font-extrabold text-[11px] shadow-sm transition shrink-0"
+            >
+              Mejorar a {minPlanMercadoPago.nombreVisible || 'Plan Plus'}
+            </button>
+          )}
+        </section>
+      )}
 
       {/* SUB-PESTAÑAS CAJA DEL DÍA | PENDIENTES (FIADOS) */}
       <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 dark:bg-night-card rounded-2xl border border-slate-200/70 dark:border-white/10">

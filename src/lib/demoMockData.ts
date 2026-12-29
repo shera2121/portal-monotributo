@@ -308,11 +308,12 @@ export function crearDatosDemoCategoriaC() {
       planPortal: 'ELITE',
       planInfo: {
         codigo: 'ELITE',
-        nombre: 'Plan Elite (Demo sin restricciones)',
+        nombre: 'Plan Integral (Demo sin restricciones)',
         estadoCuenta: 'Activo',
         limites: {
           maxFacturasMes: null,
           maxGastosMes: null,
+          maxExtractosMes: null,
           maxClientesAgenda: null
         },
         usoActual: {
@@ -323,6 +324,8 @@ export function crearDatosDemoCategoriaC() {
         features: {
           dictadoVoz: true,
           presupuestosMarca: true,
+          disenoFactura: true,
+          mercadoPago: true,
           simulador: true,
           reclamoWhatsapp: true,
           lecturaIaGastos: true

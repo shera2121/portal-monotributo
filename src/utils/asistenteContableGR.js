@@ -1,6 +1,7 @@
 import { ESTUDIO_INFO, PRECIO_UNITARIO_MAXIMO_BIENES, TOPE_CONSUMIDOR_FINAL } from '../config.js';
 import { normalizarTelefonoWhatsAppAR } from './agendaClientes.js';
 import { formatARS, formatCUIT } from './fiscalCalculations.js';
+import { normalizeQuotaLimit } from './planFeatures.js';
 
 export const WHATSAPP_ESTUDIO_DEFAULT = '5493874071920';
 export const STORAGE_BURBUJA_ASISTENTE_KEY = 'gr_asistente_burbuja_oculta';
@@ -311,20 +312,24 @@ export const BASE_CONOCIMIENTO_ASISTENTE = [
       'cupo del mes',
       'limite del plan'
     ],
-    palabrasClave: ['plan', 'cupo', 'cupos', 'quedan', 'restantes', 'basico', 'plus', 'elite'],
+    palabrasClave: ['plan', 'cupo', 'cupos', 'quedan', 'restantes', 'basico', 'esencial', 'plus', 'elite', 'integral'],
     pesoExtra: 4,
     responder: ({ contextoApp, cliente }) => {
       const plan = contextoApp?.plan || null;
-      const planNombre = plan?.nombre || cliente?.planInfo?.nombre || 'Plan Básico';
+      const planNombre = plan?.nombre || cliente?.planInfo?.nombre || 'Plan Esencial';
       if (plan) {
+        const maxF = normalizeQuotaLimit(plan.maxFacturasMes);
+        const maxG = normalizeQuotaLimit(plan.maxGastosMes);
         const factTxt =
-          plan.maxFacturasMes !== null
-            ? `${plan.facturasUsadas} de ${plan.maxFacturasMes} facturas (te quedan ${plan.facturasRestantes})`
+          maxF !== null
+            ? `${plan.facturasUsadas} de ${maxF} facturas (te quedan ${plan.facturasRestantes})`
             : `${plan.facturasUsadas} facturas usadas (ilimitadas en tu plan)`;
         const gastosTxt =
-          plan.maxGastosMes !== null
-            ? `${plan.gastosUsados} de ${plan.maxGastosMes} gastos (te quedan ${plan.gastosRestantes})`
-            : `${plan.gastosUsados} gastos cargados (ilimitados en tu plan)`;
+          maxG === 0
+            ? 'carga de gastos OCR no incluida en tu plan'
+            : maxG !== null
+              ? `${plan.gastosUsados} de ${maxG} gastos (te quedan ${plan.gastosRestantes})`
+              : `${plan.gastosUsados} gastos cargados (ilimitados en tu plan)`;
         return `Tenés activo el ${planNombre}. Este mes llevás ${factTxt} y ${gastosTxt}.`;
       }
       return `Tenés activo el ${planNombre}. Podés revisar tus cupos usados del mes desde "Mi Monotributo → Cuota / VEP" o al pie de la pantalla.`;
@@ -537,7 +542,7 @@ export const BASE_CONOCIMIENTO_ASISTENTE = [
     palabrasClave: ['voz', 'dictar', 'dictado', 'microfono', 'hablar', 'audio'],
     pesoExtra: 2,
     responder: () =>
-      'En Factura C (Plan Plus o Demo), mantené apretado el botón de micrófono mientras hablás (ej: "Factura por servicios de reparación 120 mil pesos por transferencia") y soltalo para enviarlo a la IA. Si preferís un toque corto, tocá "Listo · Enviar a la IA" cuando termines de dictar para que complete el formulario.',
+      'En Factura C (Plan Plus, Plan Integral o Demo), mantené apretado el botón de micrófono mientras hablás (ej: "Factura por servicios de reparación 120 mil pesos por transferencia") y soltalo para enviarlo a la IA. Si preferís un toque corto, tocá "Listo · Enviar a la IA" cuando termines de dictar para que complete el formulario.',
     accion: { label: 'Probar en Factura C', tipo: 'nav', payload: { tab: 'ventas', subTab: 'facturar' } }
   },
   {
@@ -599,7 +604,7 @@ export const BASE_CONOCIMIENTO_ASISTENTE = [
     ],
     palabrasClave: ['foto', 'fotos', 'archivo', 'archivos', 'ticket', 'tickets', 'comprobante', 'boleta'],
     responder: () =>
-      'Podés subir fotos sacadas desde la cámara, imágenes de galería o archivos PDF (y extractos en CSV). En Plan Plus la IA lee fecha, importe y datos fiscales automáticamente; en Plan Básico sacás la foto o subís el PDF y completás solo lo necesario. Todo queda respaldado para GR Estudio.',
+      'Podés subir fotos sacadas desde la cámara, imágenes de galería o archivos PDF (y extractos en CSV). En Plan Plus y Plan Integral la IA lee fecha, importe y datos fiscales automáticamente; en Plan Esencial podés pasarte a Plan Plus para habilitar la lectura IA de gastos y la carga de extractos. Todo queda respaldado para GR Estudio.',
     accion: { label: 'Ir a Cargar gasto', tipo: 'nav', payload: { tab: 'gastos', subTab: 'cargar' } }
   },
   {
