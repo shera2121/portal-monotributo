@@ -872,6 +872,26 @@ export default function MercadoPagoCajaCard({
                                 resuelto
                               })
                             }
+                            onTicketTermico={() =>
+                              setVisorModal({
+                                cobroId: cobro.id,
+                                formatoInicial: 'TICKET_80',
+                                comprobante: {
+                                  ...(resuelto.factura || {}),
+                                  descripcion:
+                                    resuelto.factura?.descripcion ||
+                                    cobro.descripcion ||
+                                    'Cobro Mercado Pago',
+                                  concepto:
+                                    resuelto.factura?.concepto ||
+                                    resuelto.factura?.descripcion ||
+                                    cobro.descripcion ||
+                                    'Servicios'
+                                },
+                                notaCredito: resuelto.notaCredito,
+                                resuelto
+                              })
+                            }
                             onDescargarPdf={() =>
                               handleDescargarComprobante(cobro.id, resuelto.factura)
                             }
@@ -1118,6 +1138,10 @@ export default function MercadoPagoCajaCard({
 
       <ComprobantePreviewModal
         abierto={Boolean(visorModal)}
+        cliente={cliente}
+        permiteDisenoFactura={permiteDisenoFactura}
+        isDemo={String(cliente?.CUIT || '').replace(/\D/g, '') === '20000000000'}
+        formatoInicial={visorModal?.formatoInicial || null}
         comprobante={visorModal?.comprobante || null}
         notaCredito={visorModal?.notaCredito || null}
         ocupado={Boolean(visorModal?.cobroId && procesandoId === visorModal.cobroId)}

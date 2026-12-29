@@ -8,6 +8,7 @@ import {
   Eye,
   FileText,
   MessageCircle,
+  Printer,
   X
 } from 'lucide-react';
 import { esNotaDeCreditoComprobante } from '../utils/flujoComercial.js';
@@ -40,6 +41,8 @@ export default function ComprobanteActionMenu({
   onVer,
   onDescargarPdf,
   onCompartirWhatsApp,
+  onTicketTermico = null,
+  labelTicketTermico = 'Ticket térmico',
   onDuplicar,
   onAnular,
   onVerNc,
@@ -220,6 +223,25 @@ export default function ComprobanteActionMenu({
             </span>
           </span>
         </button>
+
+        {Boolean(onTicketTermico) && (
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => ejecutar(onTicketTermico)}
+            className={`${rowCls} rounded-xl text-[#E36414] dark:text-[#FBF8CC] hover:bg-orange-50 dark:hover:bg-white/5`}
+          >
+            <span className="w-8 h-8 rounded-xl bg-orange-50 dark:bg-white/10 flex items-center justify-center shrink-0">
+              <Printer className="w-4 h-4 text-[#E36414] dark:text-[#FBF8CC] shrink-0" />
+            </span>
+            <span className="flex-1 min-w-0">
+              <span>{labelTicketTermico}</span>
+              <span className="block text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                Rollo 58 mm u 80 mm (B/N)
+              </span>
+            </span>
+          </button>
+        )}
 
         {!esNc && Boolean(onDuplicar) && (
           <button

@@ -15,6 +15,7 @@ export const DEMO_DB_SESSION_KEY = 'gr_portal_demo_db_session_v1';
 export const DEMO_FACTURAS_DRAFTS_KEY = 'gr_portal_demo_facturas_drafts_v1';
 export const DEMO_FACTURAS_QUEUE_KEY = 'gr_portal_demo_facturas_queue_v1';
 export const DEMO_ARCA_HIST_KEY = 'gr_portal_demo_arca_hist_v1';
+export const DEMO_FORMATO_COMPROBANTE_KEY = 'gr_portal_demo_formato_v1';
 
 export const DEMO_RESERVED_CREDENTIALS = {
   cuit: '20000000000',
@@ -103,6 +104,8 @@ export function desactivarSesionDemoSessionStorage(): void {
     st.removeItem(DEMO_FACTURAS_DRAFTS_KEY);
     st.removeItem(DEMO_FACTURAS_QUEUE_KEY);
     st.removeItem(DEMO_ARCA_HIST_KEY);
+    st.removeItem(`${DEMO_ARCA_HIST_KEY}_meta`);
+    st.removeItem(DEMO_FORMATO_COMPROBANTE_KEY);
   } catch {
     // Ignorar
   }

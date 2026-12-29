@@ -18,6 +18,11 @@ import {
   obtenerTextoContrasteHex,
   redimensionarLogoCliente
 } from '../utils/marcaDiseno.js';
+import {
+  FORMATO_COMPROBANTE,
+  guardarPreferenciaFormatoComprobante,
+  leerPreferenciaFormatoComprobante
+} from '../utils/comprobanteTicket.js';
 import LoadingOverlay from './LoadingOverlay.jsx';
 
 function hexToRgba(hex, alpha = 0.08) {
@@ -405,6 +410,9 @@ export default function MarcaDisenoModal({
     estilo: normalizarEstiloPlantilla(disenoInicial?.estilo)
   }));
   const [modoPreview, setModoPreview] = useState('factura');
+  const [prefFormato, setPrefFormato] = useState(() =>
+    leerPreferenciaFormatoComprobante(cliente?.CUIT)
+  );
   const [procesandoLogo, setProcesandoLogo] = useState(false);
   const [errorLogo, setErrorLogo] = useState('');
 
@@ -449,6 +457,7 @@ export default function MarcaDisenoModal({
       });
       return;
     }
+    guardarPreferenciaFormatoComprobante(cliente?.CUIT, prefFormato);
     onGuardar?.({
       ...borrador,
       estilo: normalizarEstiloPlantilla(borrador.estilo)
@@ -806,6 +815,50 @@ export default function MarcaDisenoModal({
                     </option>
                   ))}
                 </select>
+              </div>
+              <div className="sm:col-span-2 pt-2 border-t border-slate-200/80 space-y-2">
+                <label className="block text-[10px] font-extrabold uppercase tracking-wider text-petroleo">
+                  Formato de comprobante e impresora térmica
+                </label>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {[
+                    { id: FORMATO_COMPROBANTE.A4, label: 'PDF A4' },
+                    { id: FORMATO_COMPROBANTE.TICKET_80, label: 'Ticket 80 mm' },
+                    { id: FORMATO_COMPROBANTE.TICKET_58, label: 'Ticket 58 mm' }
+                  ].map((opt) => {
+                    const activo = prefFormato.formato === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() =>
+                          setPrefFormato((prev) => ({ ...prev, formato: opt.id }))
+                        }
+                        className={`py-2 px-2 rounded-xl border text-[11px] font-extrabold transition ${
+                          activo
+                            ? 'bg-petroleo text-hueso border-petroleo'
+                            : 'bg-white text-slate-600 border-slate-200 hover:border-petroleo/40'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <label className="inline-flex items-center gap-2 text-[11px] font-semibold text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={prefFormato.mostrarLogoEnTicket !== false}
+                    onChange={(e) =>
+                      setPrefFormato((prev) => ({
+                        ...prev,
+                        mostrarLogoEnTicket: e.target.checked
+                      }))
+                    }
+                    className="rounded border-slate-300 accent-[#0F4C5C]"
+                  />
+                  <span>Mostrar logo en ticket térmico (escala de grises)</span>
+                </label>
               </div>
             </div>
           </div>

@@ -18,6 +18,7 @@ import {
   Lock,
   MapPin,
   Palette,
+  Printer,
   Receipt,
   RefreshCw,
   Repeat,
@@ -2116,6 +2117,13 @@ export default function FacturarTab({
                           onVer={() =>
                             setVisorComprobante({ comprobante: vEmitida, estadoAnul: estadoAnulEmit })
                           }
+                          onTicketTermico={() =>
+                            setVisorComprobante({
+                              comprobante: vEmitida,
+                              estadoAnul: estadoAnulEmit,
+                              formatoInicial: 'TICKET_80'
+                            })
+                          }
                           onDescargarPdf={() =>
                             descargarBlob(ultimaFacturaEmitida.blob, ultimaFacturaEmitida.filename)
                           }
@@ -2134,7 +2142,21 @@ export default function FacturarTab({
                           onAnular={() => onAnularFactura?.(vEmitida)}
                         />
                       </div>
-                      <div className="flex items-center justify-between gap-2 pt-0.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setVisorComprobante({
+                              comprobante: vEmitida,
+                              estadoAnul: estadoAnulEmit,
+                              formatoInicial: 'TICKET_80'
+                            })
+                          }
+                          className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#E36414] dark:text-[#FBF8CC] hover:underline py-1"
+                        >
+                          <Printer className="w-3.5 h-3.5 shrink-0" />
+                          <span>Imprimir / PDF Ticket (58/80 mm)</span>
+                        </button>
                         <button
                           type="button"
                           onClick={() => setUltimaFacturaEmitida(null)}
@@ -3251,6 +3273,13 @@ export default function FacturarTab({
                         puedeAnular={!esNc && estadoAnul.puedeAnular && Boolean(onAnularFactura)}
                         compact
                         onVer={() => setVisorComprobante({ comprobante: v, estadoAnul })}
+                        onTicketTermico={() =>
+                          setVisorComprobante({
+                            comprobante: v,
+                            estadoAnul,
+                            formatoInicial: 'TICKET_80'
+                          })
+                        }
                         onDescargarPdf={() => handleVerDescargarPdfVenta(v)}
                         onCompartirWhatsApp={() => handleCompartirPdfVenta(v)}
                         onDuplicar={
@@ -3597,6 +3626,10 @@ export default function FacturarTab({
       {/* MODAL VISTA PREVIA VISUAL IN-APP (nunca descarga al abrir) */}
       <ComprobantePreviewModal
         abierto={Boolean(visorComprobante)}
+        cliente={cliente}
+        permiteDisenoFactura={permiteDisenoFactura}
+        isDemo={String(cliente?.CUIT || '').replace(/\D/g, '') === '20000000000'}
+        formatoInicial={visorComprobante?.formatoInicial || null}
         comprobante={
           visorComprobante?.comprobante
             ? {

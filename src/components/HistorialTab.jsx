@@ -1153,6 +1153,13 @@ export default function HistorialTab({
                       puedeAnular={!esNotaCredito && estadoAnul.puedeAnular && Boolean(onAnularFactura)}
                       compact
                       onVer={() => setVisorFactura({ comprobante: item, estadoAnul })}
+                      onTicketTermico={() =>
+                        setVisorFactura({
+                          comprobante: item,
+                          estadoAnul,
+                          formatoInicial: 'TICKET_80'
+                        })
+                      }
                       onDescargarPdf={() => handleDescargarPdf({ ...item, _solapa: 'ventas' })}
                       onCompartirWhatsApp={() => handleCompartirVentaWhatsApp(item)}
                       onDuplicar={
@@ -1285,6 +1292,10 @@ export default function HistorialTab({
       {/* MODAL VISTA PREVIA VISUAL DE FACTURA / NC C (no descarga al abrir) */}
       <ComprobantePreviewModal
         abierto={Boolean(visorFactura)}
+        cliente={cliente}
+        permiteDisenoFactura={permiteDisenoFactura}
+        isDemo={String(cliente?.CUIT || '').replace(/\D/g, '') === '20000000000'}
+        formatoInicial={visorFactura?.formatoInicial || null}
         comprobante={
           visorFactura?.comprobante
             ? {

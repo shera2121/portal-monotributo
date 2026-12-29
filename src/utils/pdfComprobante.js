@@ -36,7 +36,7 @@ function sumarDiasFechaISO(isoFecha, dias) {
   return `${y}-${m}-${d}`;
 }
 
-function resolverMetadatosArca(tipoComprobante = 'Factura C', arcaData = {}) {
+export function resolverMetadatosArca(tipoComprobante = 'Factura C', arcaData = {}) {
   const t = String(tipoComprobante || 'Factura C').toLowerCase();
   if (arcaData.letra && arcaData.codigoTipo) {
     return {
@@ -56,7 +56,7 @@ function resolverMetadatosArca(tipoComprobante = 'Factura C', arcaData = {}) {
   return { letra: 'C', codigo: '011', codigoNum: 11, titulo: 'FACTURA' };
 }
 
-function parsearPtoVtaYNro(numeroStr = '', puntoVentaFallback = 1) {
+export function parsearPtoVtaYNro(numeroStr = '', puntoVentaFallback = 1) {
   const pvFallback = Math.max(1, Number(String(puntoVentaFallback || '1').replace(/\D/g, '')) || 1);
   const m = String(numeroStr || '').match(/(\d{1,5})\s*-\s*(\d{1,8})/);
   if (m) {
@@ -97,7 +97,7 @@ function codificarBase64Utf8(str) {
   }
 }
 
-async function generarQrArcaDataUrl({
+export async function generarQrArcaDataUrl({
   fechaISO,
   cuitEmisor,
   ptoVta,
