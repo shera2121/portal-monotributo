@@ -1246,15 +1246,17 @@ function ClientPortalApp() {
 
   const clienteConHistorial12m = useMemo(() => {
     if (!clienteActual) return null;
-    if (!Array.isArray(historialArcaImportado) || historialArcaImportado.length === 0) {
+    const tieneListaUnificada =
+      (Array.isArray(historialArcaImportado) && historialArcaImportado.length > 0) ||
+      (Array.isArray(ventasUnificadas) && ventasUnificadas.length > 0);
+    if (!tieneListaUnificada) {
       return clienteActual;
     }
+    // Usar el total neto real recalculado de los últimos 12 meses (sin Math.max que ocultaría bajas por NC C)
     const resumen12m = calcularResumen12MesesUnificado(ventasUnificadas);
-    const baseSheet = Number(clienteActual.Total_Ventas_Facturadas) || 0;
-    const totalAjustado = Math.max(baseSheet, resumen12m.total12Meses);
     return {
       ...clienteActual,
-      Total_Ventas_Facturadas: totalAjustado
+      Total_Ventas_Facturadas: resumen12m.total12Meses
     };
   }, [clienteActual, historialArcaImportado, ventasUnificadas]);
 

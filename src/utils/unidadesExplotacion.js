@@ -5,6 +5,7 @@ import {
   TOPE_MAXIMO_ANUAL,
   UMBRAL_ALERTA_PREVENTIVA_ART20
 } from '../data/escalasMonotributo.js';
+import { esDentroUltimos12Meses as esDentroUltimos12MesesArca } from './historialArca.js';
 import {
   cleanCUIT,
   esActividadVentaCosasMuebles,
@@ -297,26 +298,36 @@ export function calcularReglasCruzadasMixtas({
     Number(v?.cbteTipo) === 13 ||
     /nota\s+de\s+cr[eé]dito|\bnc\b/i.test(String(v?.tipoComprobante || ''));
   const normNroCompMix = (raw = '') => {
-    const m = String(raw || '').match(/(\d{1,5})\s*-\s*(\d{1,8})/);
+    const m = String(raw || '').match(/(\d{1,5})\s*[-/]\s*(\d{1,8})/);
     if (!m) return '';
     return `${String(Number(m[1]) || 1).padStart(5, '0')}-${String(Number(m[2]) || 0).padStart(8, '0')}`;
   };
 
-  // Pre-escanear Facturas C ya marcadas como Anulada para evitar doble resta en 12 meses
-  const facturasYaAnuladasSet = new Set();
+  // Pre-escanear facturas con NC C emitida asociada (evita doble resta sin perder anulaciones manuales)
+  const facturasConNcEmitidaMix = new Set();
   listaVentasMix.forEach((v) => {
-    if (!v || typeof v !== 'object') return;
-    if (esNotaCreditoMix(v)) return;
+    if (!v || typeof v !== 'object' || !esNotaCreditoMix(v)) return;
     const estLow = String(v.estado || '').toLowerCase();
-    if (!estLow.includes('anulad')) return;
-    const nroFmt = normNroCompMix(v.numeroComprobante || '');
-    if (nroFmt) facturasYaAnuladasSet.add(nroFmt);
+    const tieneCae = Boolean(String(v.cae || '').trim()) || estLow.includes('emitida');
+    if (
+      !tieneCae &&
+      (estLow.includes('pendiente') || estLow.includes('solicitad') || estLow.includes('rechaz') || estLow.includes('cancelad'))
+    ) {
+      return;
+    }
+    const refRaw = `${v.facturaAsociada || ''} ${v.observacion || ''} ${v.descripcion || ''}`;
+    const refFmt = normNroCompMix(refRaw);
+    if (refFmt) facturasConNcEmitidaMix.add(refFmt);
   });
 
   listaVentasMix.forEach((v) => {
     if (!v || typeof v !== 'object') return;
     const estLow = String(v.estado || '').toLowerCase();
-    if (estLow.includes('duplicado') || estLow.includes('anulad')) return;
+    if (estLow.includes('duplicado') || estLow.includes('rechaz')) return;
+    // Aplicar ventana móvil de últimos 12 meses (calendario Salta UTC-3)
+    const fechaRaw = v.fecha || v.fechaEmision || '';
+    if (fechaRaw && !esDentroUltimos12MesesArca(fechaRaw)) return;
+
     const rawImp = parseMontoSeguro(v.importe ?? v.total, 0);
     const esNc = esNotaCreditoMix(v);
 
@@ -326,12 +337,9 @@ export function calcularReglasCruzadasMixtas({
       if (!tieneCae && (estLow.includes('pendiente') || estLow.includes('solicitad') || estLow.includes('rechaz') || estLow.includes('cancelad'))) {
         return;
       }
-      // Si la Factura C original ya fue excluida por estado Anulada, no volver a restar la NC C
-      const refRaw = `${v.facturaAsociada || ''} ${v.observacion || ''} ${v.descripcion || ''}`;
-      const refFmt = normNroCompMix(refRaw);
-      if (refFmt && facturasYaAnuladasSet.has(refFmt)) {
-        return;
-      }
+    } else if (estLow.includes('anulad')) {
+      const nroFmt = normNroCompMix(v.numeroComprobante || v.numeroFormateado || '');
+      if (!nroFmt || !facturasConNcEmitidaMix.has(nroFmt)) return;
     }
 
     const monto = esNc ? -Math.abs(rawImp) : rawImp;

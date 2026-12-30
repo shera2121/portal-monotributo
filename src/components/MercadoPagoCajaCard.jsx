@@ -1109,6 +1109,11 @@ export default function MercadoPagoCajaCard({
                     Bruto facturable (Neto: {formatARS(totalesSeleccion.neto)})
                   </p>
                 )}
+                {totalesSeleccion.bruto >= 10_000_000 && (
+                  <p className="text-[10px] font-extrabold text-amber-200 leading-tight mt-0.5">
+                    ⚠️ Supera $10.000.000: ARCA exige identificar DNI o CUIT del comprador.
+                  </p>
+                )}
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
                 <button

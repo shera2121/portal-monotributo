@@ -39,16 +39,43 @@ export function normalizarFechaIsoArca(raw) {
   return '';
 }
 
+function getArgentinaIsoDateArca(d) {
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Argentina/Salta',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).formatToParts(d);
+    const y = parts.find((p) => p.type === 'year')?.value;
+    const m = parts.find((p) => p.type === 'month')?.value;
+    const day = parts.find((p) => p.type === 'day')?.value;
+    if (y && m && day) return `${y}-${m}-${day}`;
+  } catch {
+    // fallback UTC-3
+  }
+  return new Date(d.getTime() - 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
 export function getVentana12MesesArca(fechaRef = new Date()) {
   const ref = fechaRef instanceof Date ? fechaRef : new Date(fechaRef);
-  const hasta = new Date(Date.UTC(ref.getUTCFullYear(), ref.getUTCMonth(), ref.getUTCDate()));
+  const hastaIso = getArgentinaIsoDateArca(ref);
+  const [y, m, day] = hastaIso.split('-').map((n) => Number.parseInt(n, 10));
+  const hasta = new Date(Date.UTC(y, m - 1, day));
   const desde = new Date(hasta.getTime());
   desde.setUTCFullYear(desde.getUTCFullYear() - 1);
   desde.setUTCDate(desde.getUTCDate() + 1);
   return {
     periodoDesde: toIsoDateOnly(desde),
-    periodoHasta: toIsoDateOnly(hasta)
+    periodoHasta: hastaIso
   };
+}
+
+export function esDentroUltimos12Meses(fechaRaw, fechaRef = new Date()) {
+  const iso = normalizarFechaIsoArca(fechaRaw);
+  if (!iso) return false;
+  const { periodoDesde, periodoHasta } = getVentana12MesesArca(fechaRef);
+  return iso >= periodoDesde && iso <= periodoHasta;
 }
 
 export function esNotaCreditoTipo(comprobante) {
@@ -62,15 +89,22 @@ export function esNotaCreditoTipo(comprobante) {
 export function resolverCbteTipoVenta(venta) {
   const explicit = Number(venta?.cbteTipo);
   if (Number.isInteger(explicit) && explicit > 0) return explicit;
+  const rawTxt = String(venta?.tipoComprobante || venta?.tipoDescripcion || '').trim();
+  const numPrefix = rawTxt.match(/^\s*(\d{1,3})(?:\s*[-–/:]\s*|\s*$)/);
+  if (numPrefix) {
+    const parsedCode = Number.parseInt(numPrefix[1], 10);
+    if (Number.isInteger(parsedCode) && parsedCode > 0) return parsedCode;
+  }
   const txt = `${venta?.tipoComprobante || ''} ${venta?.tipoDescripcion || ''}`.toLowerCase();
   if (txt.includes('crédito') || txt.includes('credito') || /\bnc\s*c\b/.test(txt)) return 13;
   if (txt.includes('débito') || txt.includes('debito') || /\bnd\s*c\b/.test(txt)) return 12;
+  if (txt.includes('recibo') && /\bc\b/.test(txt)) return 15;
   return 11;
 }
 
 export function parsearPtoVtaYNroVenta(venta) {
   const rawNro = String(venta?.numeroFormateado || venta?.numeroComprobante || venta?.cbteNro || '').trim();
-  const match = rawNro.match(/(\d{1,5})\s*-\s*(\d{1,8})/);
+  const match = rawNro.match(/(\d{1,5})\s*[-/]\s*(\d{1,8})/);
   if (match) {
     return {
       ptoVta: Number.parseInt(match[1], 10) || 0,
@@ -117,7 +151,9 @@ export function normalizarComprobanteArcaParaApp(item) {
       ? 'Nota de Crédito C'
       : cbteTipo === 12
         ? 'Nota de Débito C'
-        : 'Factura C';
+        : cbteTipo === 15
+          ? 'Recibo C'
+          : 'Factura C';
   const concepto =
     item.conceptoCodigo === 1
       ? 'Productos'
@@ -184,6 +220,7 @@ export function fusionarVentasConHistorialArca(ventasApp = [], historialImportad
 
   const result = [];
   const indexByKey = new Map();
+  const indexByCae = new Map();
 
   for (const v of appList) {
     if (!v || typeof v !== 'object') continue;
@@ -195,18 +232,29 @@ export function fusionarVentasConHistorialArca(ventasApp = [], historialImportad
       copy.claveCanonica = copy.claveCanonica || clave;
       indexByKey.set(clave, idx);
     }
+    const cae14 = String(copy.cae || '').replace(/\D/g, '');
+    if (cae14.length === 14) {
+      indexByCae.set(cae14, idx);
+    }
   }
 
   for (const raw of histList) {
     const norm = normalizarComprobanteArcaParaApp(raw);
     if (!norm) continue;
     const clave = norm.claveCanonica || construirClaveCanonicaVenta(cuit, norm);
+    const cae14 = String(norm.cae || '').replace(/\D/g, '');
 
-    if (clave && indexByKey.has(clave)) {
-      const existingIdx = indexByKey.get(clave);
+    const existingIdx =
+      (clave && indexByKey.has(clave) ? indexByKey.get(clave) : undefined) ??
+      (cae14.length === 14 && indexByCae.has(cae14) ? indexByCae.get(cae14) : undefined);
+
+    if (existingIdx !== undefined) {
       const existing = result[existingIdx];
       // Solo completar CAE / Vto CAE si faltaban en el registro rico de la app
-      if (!existing.cae && norm.cae) existing.cae = norm.cae;
+      if (!existing.cae && norm.cae) {
+        existing.cae = norm.cae;
+        if (cae14.length === 14) indexByCae.set(cae14, existingIdx);
+      }
       if (!existing.vtoCae && norm.vtoCae) {
         existing.vtoCae = norm.vtoCae;
         existing.caeVto = norm.caeVto;
@@ -217,6 +265,7 @@ export function fusionarVentasConHistorialArca(ventasApp = [], historialImportad
     const idx = result.length;
     result.push(norm);
     if (clave) indexByKey.set(clave, idx);
+    if (cae14.length === 14) indexByCae.set(cae14, idx);
   }
 
   return result.sort((a, b) => {
@@ -231,27 +280,40 @@ export function fusionarVentasConHistorialArca(ventasApp = [], historialImportad
 }
 
 /**
- * Calcula el total neto de los últimos 12 meses sobre ventas unificadas.
- * - Facturas C y Notas de Débito C SUMAN.
- * - Notas de Crédito C RESTAN (evitando doble resta si la factura asociada ya está Anulada).
+ * Calcula el total neto de los últimos 12 meses sobre ventas unificadas (calendario Salta UTC-3).
+ * Regla contable exacta sin doble resta:
+ * - Toda Factura C / ND C / Recibo C emitida suma (+X).
+ * - Toda Nota de Crédito C emitida (con CAE o estado Emitida) resta (-X).
+ * - Una Factura marcada como "Anulada" solo se excluye si NO existe una NC C emitida asociada a ella
+ *   (si existe la NC C emitida, FC suma +X y NC resta -X -> neto exacto 0, evitando doble resta).
  */
 export function calcularResumen12MesesUnificado(ventasUnificadas = [], fechaRef = new Date()) {
   const { periodoDesde, periodoHasta } = getVentana12MesesArca(fechaRef);
   const lista = Array.isArray(ventasUnificadas) ? ventasUnificadas : [];
 
   const normNro = (raw) => {
-    const m = String(raw || '').match(/(\d{1,5})\s*-\s*(\d{1,8})/);
+    const m = String(raw || '').match(/(\d{1,5})\s*[-/]\s*(\d{1,8})/);
     if (!m) return '';
     return `${m[1].padStart(5, '0')}-${m[2].padStart(8, '0')}`;
   };
 
-  const facturasAnuladasSet = new Set();
+  // Pre-escanear facturas que tienen una Nota de Crédito C emitida asociada
+  const facturasConNcEmitidaSet = new Set();
   for (const v of lista) {
-    if (!v || esNotaCreditoTipo(v)) continue;
-    if (String(v.estado || '').toLowerCase().includes('anulad')) {
-      const k = normNro(v.numeroComprobante || v.numeroFormateado);
-      if (k) facturasAnuladasSet.add(k);
+    if (!v || typeof v !== 'object' || !esNotaCreditoTipo(v)) continue;
+    const estLow = String(v.estado || '').toLowerCase();
+    const tieneCae = Boolean(String(v.cae || '').trim()) || estLow.includes('emitida');
+    if (
+      !tieneCae &&
+      (estLow.includes('pendiente') ||
+        estLow.includes('solicitad') ||
+        estLow.includes('rechaz') ||
+        estLow.includes('cancelad'))
+    ) {
+      continue;
     }
+    const refFmt = normNro(`${v.facturaAsociada || ''} ${v.observacion || ''} ${v.descripcion || ''}`);
+    if (refFmt) facturasConNcEmitidaSet.add(refFmt);
   }
 
   let total12Meses = 0;
@@ -261,7 +323,7 @@ export function calcularResumen12MesesUnificado(ventasUnificadas = [], fechaRef 
   for (const v of lista) {
     if (!v || typeof v !== 'object') continue;
     const estLow = String(v.estado || '').toLowerCase();
-    if (estLow.includes('duplicado') || estLow.includes('anulad') || estLow.includes('rechaz')) {
+    if (estLow.includes('duplicado') || estLow.includes('rechaz')) {
       continue;
     }
     const fecha = normalizarFechaIsoArca(v.fecha || v.fechaEmision || '');
@@ -270,11 +332,18 @@ export function calcularResumen12MesesUnificado(ventasUnificadas = [], fechaRef 
     const esNc = esNotaCreditoTipo(v);
     if (esNc) {
       const tieneCae = Boolean(String(v.cae || '').trim()) || estLow.includes('emitida');
-      if (!tieneCae && (estLow.includes('pendiente') || estLow.includes('solicitad') || estLow.includes('cancelad'))) {
+      if (
+        !tieneCae &&
+        (estLow.includes('pendiente') || estLow.includes('solicitad') || estLow.includes('cancelad'))
+      ) {
         continue;
       }
-      const refFmt = normNro(`${v.facturaAsociada || ''} ${v.observacion || ''} ${v.descripcion || ''}`);
-      if (refFmt && facturasAnuladasSet.has(refFmt)) continue;
+    } else if (estLow.includes('anulad')) {
+      // Excluir factura marcada como "Anulada" SOLO si NO existe NC C emitida asociada
+      const nroFac = normNro(v.numeroComprobante || v.numeroFormateado);
+      if (!nroFac || !facturasConNcEmitidaSet.has(nroFac)) {
+        continue;
+      }
     }
 
     const imp = Math.abs(parseMontoSeguro(v.importe ?? v.importePesos ?? v.total, 0));

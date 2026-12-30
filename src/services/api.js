@@ -1862,7 +1862,7 @@ export async function uploadReceipt({
  * GET https://centro-contro-lgr.vercel.app/api/portal/receptor?cuit=... (proxy autenticado server-side)
  * Nunca envía secretos de puente-arca-estudio desde el navegador.
  */
-export async function consultarReceptorArca(cuitRaw, { signal } = {}) {
+export async function consultarReceptorArca(cuitRaw, { signal, cuit, pin } = {}) {
   const cuitLimpio = cleanCUIT(cuitRaw);
   if (!/^\d{11}$/.test(cuitLimpio)) {
     return {
@@ -1908,11 +1908,19 @@ export async function consultarReceptorArca(cuitRaw, { signal } = {}) {
   const msgFallbackAmigable =
     'No pudimos traer los datos automáticos de ARCA. Completá el nombre y la condición fiscal a mano y seguí sin problema.';
 
+  const portalCuitHeader = cleanCUIT(cuit || '');
+  const portalPinHeader = String(pin || '').trim();
+  const reqHeaders = { Accept: 'application/json' };
+  if (portalCuitHeader.length === 11 && portalPinHeader) {
+    reqHeaders['X-Portal-Cuit'] = portalCuitHeader;
+    reqHeaders['X-Portal-Pin'] = portalPinHeader;
+  }
+
   try {
     const url = `${endpointBase}?cuit=${encodeURIComponent(cuitLimpio)}`;
     const res = await fetch(url, {
       method: 'GET',
-      headers: { Accept: 'application/json' },
+      headers: reqHeaders,
       signal: controller.signal
     });
 
@@ -3849,6 +3857,8 @@ export async function updateMpPaymentState({
   action = 'SET_STATE',
   cae = '',
   cbteNro = '',
+  facturaAsociada = '',
+  caeFactura = '',
   requestId = '',
   motivo = '',
   referenciaComprobante = '',
@@ -3865,13 +3875,41 @@ export async function updateMpPaymentState({
         .filter(Boolean)
     )
   );
+  const targetId = normalizedIds[0] || String(paymentId || '').trim();
   const hasBatch = Array.isArray(paymentIds) && paymentIds.length > 0;
+  const facturaAsociadaClean = String(
+    facturaAsociada || creditNote?.facturaAsociada || ''
+  ).trim();
+  const caeFacturaClean = String(caeFactura || '').trim();
 
   if (estaEnModoDemo() || isDemo === true) {
     const demo = leerEstadoMpDemo();
     const list = Array.isArray(demo.payments) ? demo.payments : crearCobrosInicialesMpDemo();
-    const targetId = normalizedIds[0] || String(paymentId || '').trim();
-    const existing = list.find((p) => String(p.id) === targetId);
+    // Si llega REGISTER_CREDIT_NOTE desde Historial/Facturar sin paymentIds, resolver por índice inverso simulado
+    let demoTargetIds = [...normalizedIds];
+    if (
+      actionUp === 'REGISTER_CREDIT_NOTE' &&
+      demoTargetIds.length === 0 &&
+      (facturaAsociadaClean || caeFacturaClean)
+    ) {
+      demoTargetIds = list
+        .filter(
+          (p) =>
+            p.estado === 'FACTURADO' &&
+            ((facturaAsociadaClean &&
+              (String(p.cbteNro || '').trim() === facturaAsociadaClean ||
+                String(p.invoice?.cbteNro || '').trim() === facturaAsociadaClean)) ||
+              (caeFacturaClean &&
+                (String(p.cae || '').trim() === caeFacturaClean ||
+                  String(p.invoice?.cae || '').trim() === caeFacturaClean)))
+        )
+        .map((p) => String(p.id));
+      if (demoTargetIds.length === 0) {
+        return { ok: true, demo: true, count: 0, paymentStates: [] };
+      }
+    }
+    const demoTargetId = demoTargetIds[0] || targetId;
+    const existing = list.find((p) => String(p.id) === demoTargetId);
 
     if (actionUp === 'REGISTER_CREDIT_NOTE') {
       if (!existing || existing.estado !== 'FACTURADO') {
@@ -3883,7 +3921,7 @@ export async function updateMpPaymentState({
         };
       }
       // Expandir hermanos si la factura era agrupada
-      const groupSet = new Set(normalizedIds);
+      const groupSet = new Set(demoTargetIds);
       for (const idItem of Array.from(groupSet)) {
         const found = list.find((p) => String(p.id) === idItem);
         if (Array.isArray(found?.invoice?.mpPaymentIds)) {
@@ -4146,6 +4184,8 @@ export async function updateMpPaymentState({
       ...(actionUp === 'SET_STATE' ? { state } : {}),
       cae: cae || undefined,
       cbteNro: cbteNro || undefined,
+      ...(facturaAsociadaClean ? { facturaAsociada: facturaAsociadaClean } : {}),
+      ...(caeFacturaClean ? { caeFactura: caeFacturaClean } : {}),
       requestId: requestId || undefined,
       motivo: motivo || undefined,
       referenciaComprobante: referenciaComprobante || undefined,

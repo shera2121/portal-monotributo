@@ -85,9 +85,11 @@ import {
   formatCUIT,
   formatFechaAR,
   formatearImporteInputAR,
+  getHoyArgentinaISO,
   getHoyISO,
   getMesAnioActualTexto,
   getRangoMesActual,
+  getRangoMesActualArgentina,
   parseImporteInputAR
 } from '../utils/fiscalCalculations.js';
 import {
@@ -411,7 +413,11 @@ export default function FacturarTab({
       setConsultandoPadron(true);
       setEstadoPadron(null);
 
-      const res = await consultarReceptorArca(digitos, { signal: controller.signal });
+      const res = await consultarReceptorArca(digitos, {
+        signal: controller.signal,
+        cuit: cliente?.CUIT || '',
+        pin: sesionPin || ''
+      });
       if (res?.aborted) return;
 
       setConsultandoPadron(false);
@@ -707,9 +713,24 @@ export default function FacturarTab({
 
   const handleRepetirFactura = (fac) => {
     if (!fac) return;
+    const hoyArg = getHoyArgentinaISO();
+    const rangoArg = getRangoMesActualArgentina();
+
+    // Limpiar explícitamente cualquier contexto heredado (MP, caja, presupuesto, borrador, ítems)
+    setMpPaymentIdsOrigen([]);
+    setMovimientosVinculadosIds([]);
+    setPresupuestoOrigen(null);
+    setBorradorEditandoId('');
+    setItemsFactura([]);
+    setAvisoMpAgrupado('');
+    setAvisoDuplicada('');
+
     setTipoComprobante('Factura C');
     setFacturaAsociada('');
-    setFecha(getHoyISO());
+    setFecha(hoyArg);
+    setFechaDesde(rangoArg.inicio);
+    setFechaHasta(rangoArg.fin);
+    setFechaVtoPago(rangoArg.fin);
     aplicarReceptorDesdeAgenda(fac);
 
     const conceptoNuevo = forzarServiciosArca
@@ -1927,6 +1948,7 @@ export default function FacturarTab({
         >
           <PresupuestosPanel
             cliente={cliente}
+            sesionPin={sesionPin}
             diseno={leerDisenoEfectivoCliente(cliente?.CUIT, cliente, permiteDisenoFactura)}
             ventas={ventas}
             anulacionesMapa={anulacionesMapa}

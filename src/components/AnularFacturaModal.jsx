@@ -193,6 +193,7 @@ export default function AnularFacturaModal({
         onAnulacionCompletada?.({
           tipo: 'EMITIDA',
           mpPaymentId: factura?._mpPaymentId || '',
+          mpPaymentIds: Array.isArray(factura?._mpPaymentIds) ? factura._mpPaymentIds : [],
           numeroFactura: payload.facturaAsociada,
           caeFactura: factura.cae || '',
           ncNumero,
@@ -208,6 +209,7 @@ export default function AnularFacturaModal({
       onAnulacionCompletada?.({
         tipo: 'PEDIDA',
         mpPaymentId: factura?._mpPaymentId || '',
+        mpPaymentIds: Array.isArray(factura?._mpPaymentIds) ? factura._mpPaymentIds : [],
         numeroFactura: payload.facturaAsociada,
         caeFactura: factura.cae || '',
         requestId: inicio.requestId,
@@ -245,6 +247,7 @@ export default function AnularFacturaModal({
       onAnulacionCompletada?.({
         tipo: 'PEDIDA',
         mpPaymentId: factura?._mpPaymentId || '',
+        mpPaymentIds: Array.isArray(factura?._mpPaymentIds) ? factura._mpPaymentIds : [],
         numeroFactura: payload.facturaAsociada,
         caeFactura: factura.cae || '',
         requestId: inicio.requestId,

@@ -201,25 +201,41 @@ export const extraerVtoCae = (obj) => {
   return '';
 };
 
-export const getHoyISO = () => {
-  const d = new Date();
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
+export const getHoyArgentinaISO = (fechaRef = new Date()) => {
+  const ref = fechaRef instanceof Date ? fechaRef : new Date(fechaRef);
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Argentina/Salta',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).formatToParts(ref);
+    const y = parts.find((p) => p.type === 'year')?.value;
+    const m = parts.find((p) => p.type === 'month')?.value;
+    const d = parts.find((p) => p.type === 'day')?.value;
+    if (y && m && d) return `${y}-${m}-${d}`;
+  } catch {
+    // fallback UTC-3 fijo
+  }
+  return new Date(ref.getTime() - 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
 };
 
-export const getPeriodoActual = () => getHoyISO().slice(0, 7);
-
-export const getRangoMesActual = () => {
-  const d = new Date();
-  const y = d.getFullYear();
-  const m = d.getMonth();
-  const inicio = `${y}-${String(m + 1).padStart(2, '0')}-01`;
-  const ultimoDia = new Date(y, m + 1, 0).getDate();
-  const fin = `${y}-${String(m + 1).padStart(2, '0')}-${String(ultimoDia).padStart(2, '0')}`;
+export const getRangoMesActualArgentina = (fechaRef = new Date()) => {
+  const hoyIso = getHoyArgentinaISO(fechaRef);
+  const [yStr, mStr] = hoyIso.split('-');
+  const y = Number.parseInt(yStr, 10);
+  const m = Number.parseInt(mStr, 10);
+  const inicio = `${yStr}-${mStr}-01`;
+  const ultimoDia = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const fin = `${yStr}-${mStr}-${String(ultimoDia).padStart(2, '0')}`;
   return { inicio, fin };
 };
+
+export const getHoyISO = () => getHoyArgentinaISO();
+
+export const getPeriodoActual = () => getHoyArgentinaISO().slice(0, 7);
+
+export const getRangoMesActual = () => getRangoMesActualArgentina();
 
 const CATEGORIAS_VALIDAS = new Set(['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K']);
 

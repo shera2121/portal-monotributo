@@ -74,6 +74,7 @@ function crearItemVacio() {
 
 export default function PresupuestosPanel({
   cliente,
+  sesionPin = '',
   diseno,
   ventas = [],
   anulacionesMapa = {},
@@ -168,7 +169,11 @@ export default function PresupuestosPanel({
       ultimoCuitPresRef.current = digitos;
       setConsultandoCuitPres(true);
       setAvisoPadronPres(null);
-      const res = await consultarReceptorArca(digitos, { signal: controller.signal });
+      const res = await consultarReceptorArca(digitos, {
+        signal: controller.signal,
+        cuit: cliente?.CUIT || '',
+        pin: sesionPin || ''
+      });
       if (res?.aborted) return;
       setConsultandoCuitPres(false);
       if (res?.ok && res.razonSocial) {

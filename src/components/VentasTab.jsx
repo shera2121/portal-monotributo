@@ -417,17 +417,21 @@ export default function VentasTab({
       )
     );
 
-    if (mpIdsVinculados.length > 0 && cuitCli) {
+    // Notificar a Mercado Pago tanto si vienen mpPaymentIds explícitos como por índice inverso (cbteNro/cae)
+    // para garantizar rollback a PENDIENTE al anular con NC C desde cualquier pantalla (Historial, Facturar, Caja)
+    if (cuitCli && (mpIdsVinculados.length > 0 || (info.tipo === 'EMITIDA' && nroFac))) {
       const ncNroFmt = String(info.ncNumero || '').trim();
       const pvNc = Number((ncNroFmt.match(/^(\d{1,5})-/) || [])[1]) || Number(facturaAAnular?.puntoVenta) || 1;
-      const esAnulacionAgrupada = mpIdsVinculados.length >= 2 && info.tipo === 'EMITIDA';
+      const debeReabrirPorNc = info.tipo === 'EMITIDA';
       updateMpPaymentState({
         cuit: cuitCli,
         pin: sesionPin,
-        paymentId: mpIdsVinculados[0],
+        paymentId: mpIdsVinculados[0] || '',
         paymentIds: mpIdsVinculados,
+        facturaAsociada: nroFac,
+        caeFactura: info.caeFactura || facturaAAnular?.cae || '',
         action: 'REGISTER_CREDIT_NOTE',
-        reopenOnCreditNote: esAnulacionAgrupada,
+        reopenOnCreditNote: debeReabrirPorNc,
         creditNote: {
           cbteTipo: 13,
           tipoComprobante: 'Nota de Crédito C',
@@ -446,16 +450,23 @@ export default function VentasTab({
       })
         .then((resMp) => {
           if (resMp && resMp.ok === false) {
-            onToast?.(resMp.error || 'No se pudo vincular la Nota de Crédito al cobro de Mercado Pago.', 'error');
-          } else if (esAnulacionAgrupada) {
+            if (mpIdsVinculados.length > 0) {
+              onToast?.(resMp.error || 'No se pudo vincular la Nota de Crédito al cobro de Mercado Pago.', 'error');
+            }
+          } else if (debeReabrirPorNc && Number(resMp?.count || 0) > 0) {
+            const cant = Number(resMp.count);
             onToast?.(
-              `Nota de Crédito emitida: los ${mpIdsVinculados.length} cobros de Mercado Pago volvieron a Pendientes.`,
+              cant === 1
+                ? 'Nota de Crédito emitida: el cobro de Mercado Pago volvió a Pendientes.'
+                : `Nota de Crédito emitida: los ${cant} cobros de Mercado Pago volvieron a Pendientes.`,
               'success'
             );
           }
         })
         .catch(() => {
-          onToast?.('No se pudo vincular la Nota de Crédito al cobro de Mercado Pago.', 'error');
+          if (mpIdsVinculados.length > 0) {
+            onToast?.('No se pudo vincular la Nota de Crédito al cobro de Mercado Pago.', 'error');
+          }
         })
         .finally(() => {
           setMpRefreshNonce((n) => n + 1);
