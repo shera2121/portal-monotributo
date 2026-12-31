@@ -33,9 +33,14 @@ import {
   DEFAULT_MP_API_BASE_URL,
   PORTAL_FACTURAS_API_BASE_URL,
   DEFAULT_PORTAL_FACTURAS_API_BASE_URL,
+  CORE_API_URL,
   USE_MOCK_DATA,
   DEMO_CREDENTIALS
 } from '../config.js';
+import {
+  aplicarEstadoCoreAPortalData,
+  fetchEstadoCoreCliente
+} from '../utils/coreEstadoMerge.js';
 import {
   generarClientRequestId,
   guardarBorradoresDemo,
@@ -1231,26 +1236,43 @@ export async function getPortalData({ cuit, pin, urlParams = null, urlManual = n
 
   // Caso A: Link privado firmado desde Telegram (?cuit=...&chat_id=...&exp=...&sig=...)
   if (urlParams?.sigParam && urlParams?.chatIdParam && urlParams?.expParam) {
+    const cuitObj = urlParams.cuitParam || cuitLimpio;
+    const pinObj = urlParams.chatIdParam;
     const qFirmado = new URLSearchParams({
       action: 'getPortalData',
-      cuit: urlParams.cuitParam || cuitLimpio,
-      pin: urlParams.chatIdParam,
-      chat_id: urlParams.chatIdParam,
+      cuit: cuitObj,
+      pin: pinObj,
+      chat_id: pinObj,
       exp: urlParams.expParam,
       sig: urlParams.sigParam
     });
-    const res = await fetch(`${urlBase}${sep}${qFirmado.toString()}`, {
-      redirect: 'follow',
-      cache: 'no-store'
-    });
+    const [res, coreRes] = await Promise.all([
+      fetch(`${urlBase}${sep}${qFirmado.toString()}`, {
+        redirect: 'follow',
+        cache: 'no-store'
+      }),
+      fetchEstadoCoreCliente({ cuit: cuitObj, pin: pinObj, coreApiUrl: CORE_API_URL })
+    ]);
     const json = await res.json();
+    if (coreRes?.ok && coreRes.data?.cliente?.acceso_pwa_suspendido) {
+      return {
+        suspendido: true,
+        estado: 'Suspendido',
+        titulo: TITULO_SUSPENSION_CLIENTES,
+        motivo: '',
+        cuit: cleanCUIT(cuitObj)
+      };
+    }
     const suspFirmado = detectarSuspensionAcceso(json, json?.cliente || null);
     if (suspFirmado) return suspFirmado;
     const normalizado = normalizarRespuestaPortal(json, urlParams.cuitParam, urlParams.chatIdParam);
     if (normalizado) {
-      const bloqueoPlanFirmado = detectarPlanNoHabilitado(json, normalizado.cliente);
+      const fusionado = coreRes?.ok
+        ? aplicarEstadoCoreAPortalData(normalizado, coreRes.data)
+        : normalizado;
+      const bloqueoPlanFirmado = detectarPlanNoHabilitado(fusionado, fusionado.cliente);
       if (bloqueoPlanFirmado) return bloqueoPlanFirmado;
-      return normalizado;
+      return fusionado;
     }
     throw new Error(json?.error || 'El enlace privado expiró o no es válido.');
   }
@@ -1266,11 +1288,24 @@ export async function getPortalData({ cuit, pin, urlParams = null, urlManual = n
     chat_id: pinLimpio
   });
 
-  const res = await fetch(`${urlBase}${sep}${qNuevo.toString()}`, {
-    redirect: 'follow',
-    cache: 'no-store'
-  });
+  const [res, coreRes] = await Promise.all([
+    fetch(`${urlBase}${sep}${qNuevo.toString()}`, {
+      redirect: 'follow',
+      cache: 'no-store'
+    }),
+    fetchEstadoCoreCliente({ cuit: cuitLimpio, pin: pinLimpio, coreApiUrl: CORE_API_URL })
+  ]);
   const data = await res.json();
+
+  if (coreRes?.ok && coreRes.data?.cliente?.acceso_pwa_suspendido) {
+    return {
+      suspendido: true,
+      estado: 'Suspendido',
+      titulo: TITULO_SUSPENSION_CLIENTES,
+      motivo: '',
+      cuit: cuitLimpio
+    };
+  }
 
   // Verificar suspensión/baja ANTES de evaluar errores genéricos
   const suspServidor = detectarSuspensionAcceso(data, data?.cliente || null);
@@ -1280,7 +1315,10 @@ export async function getPortalData({ cuit, pin, urlParams = null, urlManual = n
   const codigoErrBackend = normalizarCodigoPlanStrict(
     data?.errorCode || data?.codigo || data?.code || ''
   );
-  if (codigoErrBackend === 'INACTIVO' || codigoErrBackend === 'SIN_PLAN') {
+  if (
+    (!coreRes?.ok || coreRes.data?.cliente?.plan_codigo === 'SIN_PLAN') &&
+    (codigoErrBackend === 'INACTIVO' || codigoErrBackend === 'SIN_PLAN')
+  ) {
     const bloqueoErr = detectarPlanNoHabilitado(data, data?.cliente || { CUIT: cuitLimpio });
     if (bloqueoErr) return bloqueoErr;
   }
@@ -1291,12 +1329,22 @@ export async function getPortalData({ cuit, pin, urlParams = null, urlManual = n
 
   const normalizado = normalizarRespuestaPortal(data, cuitLimpio, pinLimpio);
   if (normalizado) {
-    const bloqueoPlan = detectarPlanNoHabilitado(data, normalizado.cliente);
+    const fusionado = coreRes?.ok
+      ? aplicarEstadoCoreAPortalData(normalizado, coreRes.data)
+      : normalizado;
+    const bloqueoPlan = detectarPlanNoHabilitado(fusionado, fusionado.cliente);
     if (bloqueoPlan) return bloqueoPlan;
-    return normalizado;
+    return fusionado;
   }
 
   throw new Error('No encontramos un contribuyente donde coincidan ese CUIT y PIN de acceso. Verificá tus datos con el estudio.');
+}
+
+export async function obtenerEstadoCoreCliente({ cuit, pin, token = '' }) {
+  if (estaEnModoDemo()) {
+    return { ok: false, skipped: true, demo: true };
+  }
+  return fetchEstadoCoreCliente({ cuit, pin, token, coreApiUrl: CORE_API_URL });
 }
 
 /**

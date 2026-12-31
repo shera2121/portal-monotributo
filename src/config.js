@@ -91,6 +91,15 @@ export const PORTAL_FACTURAS_API_BASE_URL = String(
 ).replace(/\/+$/, '');
 
 /**
+ * 2H. URL BASE DE GR ESTUDIO CORE (Centro de Control Vercel -> Supabase SSOT)
+ * Fuente autoritativa de Planes, Tarifas, Prórrogas, Overrides, Honorarios y Mora.
+ */
+export const DEFAULT_CORE_API_URL = 'https://centro-contro-lgr.vercel.app';
+export const CORE_API_URL = String(
+  metaEnv.VITE_CORE_API_URL || DEFAULT_CORE_API_URL
+).replace(/\/+$/, '');
+
+/**
  * 3. MODO DE FACTURACIÓN DIRECTA CON ARCA (SEGURIDAD)
  * MANTENER EN false: Por seguridad contable, todas las solicitudes de
  * Facturas C y Notas de Crédito C ingresan con estado "Solicitada"

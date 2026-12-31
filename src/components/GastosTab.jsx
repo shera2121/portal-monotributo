@@ -7,15 +7,9 @@ import {
 } from 'lucide-react';
 import {
   formatARS,
-  getPeriodoActual,
-  normalizarTextoSinAcentos,
-  parseMontoSeguro
+  getPeriodoActual
 } from '../utils/fiscalCalculations.js';
-import {
-  esBienDeUsoGasto,
-  esGastoComputableArt20IncK,
-  esGastoPersonalArt20IncE
-} from '../utils/ocrMapper.js';
+import { calcularResumenMensualGastos } from '../utils/gastosResumen.js';
 import CargarComprobanteTab from './CargarComprobanteTab.jsx';
 import HistorialTab from './HistorialTab.jsx';
 import SelectorUnidadesBar from './SelectorUnidadesBar.jsx';
@@ -64,45 +58,10 @@ export default function GastosTab({
 
   const periodoActual = getPeriodoActual();
 
-  const resumenMensual = useMemo(() => {
-    const delMes = (Array.isArray(comprasGastos) ? comprasGastos : []).filter((g) => {
-      if (!g || typeof g !== 'object') return false;
-      const p = g.periodo || String(g.fecha || '').slice(0, 7);
-      return p === periodoActual;
-    });
-
-    let totalMercaderia = 0;
-    let totalOperativos = 0;
-    let totalPersonales = 0;
-    let totalBienesDeUso = 0;
-
-    delMes.forEach((g) => {
-      const imp = parseMontoSeguro(g.importe ?? g.total, 0);
-      if (!(imp > 0)) return;
-      if (esGastoPersonalArt20IncE(g)) {
-        totalPersonales += imp;
-        return;
-      }
-      if (esBienDeUsoGasto(g)) {
-        totalBienesDeUso += imp;
-        return;
-      }
-      if (!esGastoComputableArt20IncK(g)) return;
-      const txt = normalizarTextoSinAcentos(g.categoriaGasto || g.clasificacion || '');
-      const esMercaderia =
-        txt.includes('mercader') || txt.includes('compra / proveedor') || txt.includes('compra/proveedor');
-      if (esMercaderia) totalMercaderia += imp;
-      else totalOperativos += imp;
-    });
-
-    return {
-      totalMercaderia: Math.round(totalMercaderia * 100) / 100,
-      totalOperativos: Math.round(totalOperativos * 100) / 100,
-      totalPersonales: Math.round(totalPersonales * 100) / 100,
-      totalBienesDeUso: Math.round(totalBienesDeUso * 100) / 100,
-      totalMes: Math.round((totalMercaderia + totalOperativos) * 100) / 100
-    };
-  }, [comprasGastos, periodoActual]);
+  const resumenMensual = useMemo(
+    () => calcularResumenMensualGastos(comprasGastos, periodoActual),
+    [comprasGastos, periodoActual]
+  );
 
   return (
     <div className="space-y-4">

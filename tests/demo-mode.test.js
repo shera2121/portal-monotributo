@@ -114,7 +114,7 @@ test('Regresión: salir de Modo Demo (incluso con gr_portal_demo_session_v1 resi
   const prevWindow = globalThis.window;
   const prevFetch = globalThis.fetch;
   let fetchCalls = 0;
-  let lastUrl = '';
+  const calledUrls = [];
 
   const sessionStore = createMemoryStorage();
   const localStore = createMemoryStorage();
@@ -124,7 +124,7 @@ test('Regresión: salir de Modo Demo (incluso con gr_portal_demo_session_v1 resi
   };
   globalThis.fetch = async (url) => {
     fetchCalls += 1;
-    lastUrl = String(url);
+    calledUrls.push(String(url));
     return {
       ok: true,
       status: 200,
@@ -161,8 +161,11 @@ test('Regresión: salir de Modo Demo (incluso con gr_portal_demo_session_v1 resi
       cuit: '20900000015',
       pin: '4829'
     });
-    assert.equal(fetchCalls, 1, 'Debe consultar al backend real en vez de quedar atrapado en Demo');
-    assert.match(lastUrl, /cuit=20900000015/);
+    assert.ok(fetchCalls >= 1, 'Debe consultar al backend real en vez de quedar atrapado en Demo');
+    assert.ok(
+      calledUrls.some((u) => /cuit=20900000015/.test(u)),
+      'Debe consultar el endpoint real con el CUIT del contribuyente'
+    );
     assert.equal(realData.cliente.CUIT, '20900000015');
     assert.equal(Boolean(realData.isDemo), false);
     assert.equal(sessionStore.getItem('gr_portal_demo_session_v1'), null);
