@@ -66,7 +66,8 @@ import {
 } from '../utils/flujoComercial.js';
 import {
   compartirComprobantePorWhatsApp,
-  descargarPdfComprobanteDesdeVenta
+  descargarPdfComprobanteDesdeVenta,
+  obtenerBlobPdfComprobante
 } from '../utils/facturaPdfActions.js';
 import {
   MSG_EN_COLA_ARCA,
@@ -1000,117 +1001,19 @@ export default function FacturarTab({
   };
 
   const generarPdfBrandedFactura = async (v, itemsExplicito = null) => {
-    const disenoActual = leerDisenoEfectivoCliente(cliente?.CUIT, cliente, permiteDisenoFactura);
-    const metaGuardada = leerMetaFacturaLocal(cliente?.CUIT, {
-      cae: v.cae,
-      numeroComprobante: v.numeroComprobante,
-      id: v.id
-    });
-    const itemsGuardados =
-      itemsExplicito && itemsExplicito.length > 0
-        ? itemsExplicito
-        : Array.isArray(v.items) && v.items.length > 0
-          ? v.items
-          : leerItemsFacturaLocal(cliente?.CUIT, {
-              cae: v.cae,
-              numeroComprobante: v.numeroComprobante,
-              id: v.id
-            });
-
-    const itemsFinal =
-      itemsGuardados && itemsGuardados.length > 0
-        ? itemsGuardados
-        : [
-            {
-              descripcion: v.descripcion || v.tipoComprobante || 'Servicios profesionales',
-              cantidad: 1,
-              precioUnitario: Number(v.importe) || 0
-            }
-          ];
-
-    const docDigGuardado = String(
-      v.receptorDocumento ||
-        (v.docNro > 0 ? v.docNro : '') ||
-        metaGuardada?.receptorDocumento ||
-        (metaGuardada?.docNro > 0 ? metaGuardada.docNro : '') ||
-        ''
-    ).replace(/\D/g, '');
-
-    const docTipoFinal =
-      Number(v.docTipo || metaGuardada?.docTipo) ||
-      (docDigGuardado.length === 11
-        ? 80
-        : docDigGuardado.length >= 7 && docDigGuardado.length <= 8
-          ? 96
-          : 99);
-    const docNroFinal =
-      docTipoFinal === 99
-        ? 0
-        : Number(docDigGuardado || v.docNro || metaGuardada?.docNro || 0);
-
-    const nombreCandidato = String(v.receptorNombre || '').trim();
-    const nombreFinal =
-      nombreCandidato && !(docTipoFinal === 80 && /^consumidor final$/i.test(nombreCandidato))
-        ? nombreCandidato
-        : metaGuardada?.receptorNombre ||
-          (docTipoFinal === 80 && docDigGuardado
-            ? `CUIT ${formatCUIT(docDigGuardado)}`
-            : v.receptorTipo || 'Consumidor Final');
-
-    const condIvaDescFinal =
-      v.condicionIvaTexto ||
-      v.condicionIvaDescripcion ||
-      v.condicionIva ||
-      metaGuardada?.condicionIvaDescripcion ||
-      (docTipoFinal === 80 ? 'Responsable Monotributo' : 'Consumidor Final');
-    const condIvaIdFinal =
-      v.condicionIvaReceptorId || metaGuardada?.condicionIvaReceptorId || (docTipoFinal === 99 ? 5 : null);
-
-    const conceptoFinal = v.concepto || metaGuardada?.concepto || 'Servicios';
-    const conceptoCodigoFinal =
-      Number(v.conceptoCodigo || metaGuardada?.conceptoCodigo) ||
-      (conceptoFinal === 'Productos' ? 1 : 2);
-    const vtoCaeFinal = extraerVtoCae(v) || extraerVtoCae(metaGuardada) || '';
-
-    return generarComprobantePDF({
-      tipo: 'FACTURA',
+    const itemConItems =
+      itemsExplicito && itemsExplicito.length > 0 ? { ...v, items: itemsExplicito } : v;
+    return obtenerBlobPdfComprobante({
+      item: itemConItems,
       cliente,
-      receptor: {
-        nombre: nombreFinal,
-        documento: docNroFinal > 0 ? String(docNroFinal) : '',
-        domicilio: v.receptorDomicilio || metaGuardada?.receptorDomicilio || '',
-        condicionIva: condIvaDescFinal,
-        condicionIvaReceptorId: condIvaIdFinal
-      },
-      items: itemsFinal,
-      observaciones: v.observacion || '',
-      arcaData: {
-        tipoComprobante: v.tipoComprobante || 'Factura C',
-        cbteTipo: v.cbteTipo || metaGuardada?.cbteTipo || resolverCbteTipoMonotributo(v.tipoComprobante).cbteTipo,
-        numeroComprobante: v.numeroComprobante || '00001-00000001',
-        puntoVenta: v.puntoVenta || cliente?.Punto_Venta || 1,
-        fecha: v.fecha || getHoyISO(),
-        concepto: conceptoFinal,
-        conceptoCodigo: conceptoCodigoFinal,
-        fechaDesde: v.fechaDesde || metaGuardada?.fechaDesde || '',
-        fechaHasta: v.fechaHasta || metaGuardada?.fechaHasta || '',
-        condicionVenta: v.condicionVenta || metaGuardada?.condicionVenta || '',
-        condicionIvaReceptorId: condIvaIdFinal,
-        condicionIvaTexto: condIvaDescFinal,
-        condicionIvaDescripcion: condIvaDescFinal,
-        docTipo: docTipoFinal,
-        docNro: docNroFinal,
-        cae: v.cae || metaGuardada?.cae || '',
-        vtoCae: vtoCaeFinal,
-        caeVto: vtoCaeFinal
-      },
-      diseno: disenoActual
+      permiteDisenoFactura,
+      download: false
     });
   };
 
   const handleVerDescargarPdfVenta = async (v) => {
     setErrorPdf('');
-    setOverlayMsg('Generando factura con tu diseño...');
+    setOverlayMsg('Obteniendo comprobante PDF...');
     try {
       const { filename } = await descargarPdfComprobanteDesdeVenta({
         item: v,

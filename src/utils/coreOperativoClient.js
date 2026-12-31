@@ -142,6 +142,7 @@ export async function fetchPdfRealPedidoCore({
   pin,
   token = '',
   download = false,
+  fallbackFilename = '',
   coreApiUrl,
   fetchImpl = typeof fetch === 'function' ? fetch : null
 } = {}) {
@@ -168,10 +169,28 @@ export async function fetchPdfRealPedidoCore({
         error: json?.error || `No se pudo descargar el PDF real (HTTP ${res.status}).`
       };
     }
-    const blob = await res.blob();
+    const contentType = String(res.headers?.get?.('content-type') || '').toLowerCase();
+    if (contentType && !contentType.includes('pdf') && !contentType.includes('octet-stream')) {
+      return {
+        ok: false,
+        status: 502,
+        errorCode: 'INVALID_PDF_CONTENT_TYPE',
+        error: `El servidor no devolvió un archivo PDF válido (${contentType}).`
+      };
+    }
+    const rawBlob = await res.blob();
+    const blob =
+      rawBlob && typeof Blob !== 'undefined' && rawBlob instanceof Blob
+        ? rawBlob.type === 'application/pdf'
+          ? rawBlob
+          : new Blob([rawBlob], { type: 'application/pdf' })
+        : rawBlob;
     const disp = res.headers?.get?.('content-disposition') || '';
-    const mName = disp.match(/filename="?([^"]+)"?/i);
-    const filename = mName ? mName[1] : `Comprobante_${String(pedidoId).slice(0, 8)}.pdf`;
+    const mName = disp.match(/filename="?([^";]+)"?/i);
+    const filename =
+      (mName && mName[1]) ||
+      fallbackFilename ||
+      `Comprobante_${String(pedidoId).slice(0, 8)}.pdf`;
     return { ok: true, status: 200, blob, filename };
   } catch (err) {
     return {
@@ -197,7 +216,11 @@ export function mapearPedidoCoreAVentaPwa(p = {}) {
           ? 'Anulada'
           : 'Rechazada';
 
-  const tienePdfReal = Boolean(p.tiene_pdf_real || p.pdf_drive_id || p.pdf_url_real);
+  const pdfDriveId = String(p.pdf_drive_id || '').trim();
+  const pdfUrlReal =
+    String(p.pdf_url_real || '').trim() ||
+    (pdfDriveId ? `https://drive.google.com/file/d/${pdfDriveId}/view?usp=sharing` : '');
+  const tienePdfReal = Boolean(p.tiene_pdf_real || pdfDriveId || pdfUrlReal);
   const numeroFormateado =
     p.numero_formateado ||
     (p.pto_vta && p.nro_comprobante
@@ -206,6 +229,7 @@ export function mapearPedidoCoreAVentaPwa(p = {}) {
 
   return {
     id: p.id,
+    corePedidoId: p.id,
     pedidoCoreId: p.id,
     origen: p.origen || 'MANUAL_PLAN_B',
     esManualPlanB: (p.origen || 'MANUAL_PLAN_B') === 'MANUAL_PLAN_B',
@@ -216,7 +240,9 @@ export function mapearPedidoCoreAVentaPwa(p = {}) {
     cbteTipo: esNc ? 13 : 11,
     numeroComprobante: numeroFormateado,
     puntoVenta: p.pto_vta || null,
+    ptoVta: p.pto_vta || null,
     cbteNro: p.nro_comprobante || null,
+    nroComprobante: p.nro_comprobante || null,
     cae: p.cae || '',
     caeVto: p.cae_vto || '',
     vtoCae: p.cae_vto || '',
@@ -229,9 +255,9 @@ export function mapearPedidoCoreAVentaPwa(p = {}) {
     facturaAsociada: p.factura_asociada || '',
     estado: estadoVisible,
     estadoCore: estCore,
-    pdfDriveId: p.pdf_drive_id || '',
-    pdfUrl: p.pdf_url_real || '',
-    pdfUrlReal: p.pdf_url_real || '',
+    pdfDriveId,
+    pdfUrl: pdfUrlReal,
+    pdfUrlReal,
     pdfProxyPath: p.pdf_proxy_path || (tienePdfReal && p.id ? `/api/portal/core/pedidos/${p.id}/pdf` : ''),
     tienePdfReal,
     mpPaymentId: p.mp_payment_id || '',

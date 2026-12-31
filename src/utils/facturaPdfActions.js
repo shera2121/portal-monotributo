@@ -13,6 +13,7 @@ import {
 } from './fiscalCalculations.js';
 import { compartirDocumento, descargarBlob } from './documentHelpers.js';
 import { fetchPdfRealPedidoCore } from './coreOperativoClient.js';
+import { leerJsonSeguro } from './storage.js';
 import {
   esNotaDeCreditoComprobante,
   extraerFacturaAsociadaDeVenta
@@ -52,14 +53,41 @@ export function construirUrlWhatsAppComprobante(item = {}, cliente = null) {
   return `https://wa.me/?text=${encodeURIComponent(texto)}`;
 }
 
+const SESSION_STORAGE_KEY = 'gr_portal_session_v2';
+export const MENSAJE_ERROR_PDF_DRIVE =
+  'No se pudo descargar el PDF original desde Drive. Reintentá.';
+
+function resolverCredencialesCoreCliente(sesion = null, cliente = null) {
+  const guardada = leerJsonSeguro(SESSION_STORAGE_KEY, null);
+  const cuit = String(sesion?.cuit || cliente?.CUIT || guardada?.cuit || '')
+    .replace(/\D/g, '');
+  const pin = String(
+    sesion?.pin || cliente?.PIN || cliente?.Chat_ID || guardada?.pin || ''
+  ).trim();
+  const token = String(sesion?.token || '').trim();
+  return { cuit, pin, token };
+}
+
+function construirNombreArchivoReal(item = {}) {
+  const esNc = esNotaDeCreditoComprobante(item) || Number(item?.cbteTipo) === 13;
+  const prefix = esNc ? 'NC_C' : 'Factura_C';
+  const nroFmt =
+    String(item?.numeroComprobante || '').trim() ||
+    (item?.ptoVta && item?.nroComprobante
+      ? `${String(item.ptoVta).padStart(5, '0')}-${String(item.nroComprobante).padStart(8, '0')}`
+      : '') ||
+    String(item?.corePedidoId || item?.pedidoCoreId || item?.id || 'comprobante').slice(0, 12);
+  return `${prefix}_${nroFmt.replace(/[^a-zA-Z0-9-_]/g, '_')}.pdf`;
+}
+
 /**
- * Regla estricta Fase 3 (fin de `_Diseñada.pdf` con numeración ficticia):
+ * Regla estricta Fase 3 / Hotfix 3.1 (fin de `_Diseñada.pdf` con numeración ficticia):
  * - Si el pedido tiene `pdfDriveId` / `pdfUrlReal` / `pdfProxyPath` (todas las facturas
  *   `MANUAL_PLAN_B` despachadas por el estudio): usar SIEMPRE el PDF real desde Drive/proxy.
  * - Si el pedido está `PENDIENTE` (o no tiene PDF real ni CAE+número reales emitidos por ARCA):
  *   bloquear la generación local y mostrar "Pendiente de emisión por el estudio".
  * - Solo habilitar el generador local A4/Ticket para comprobantes `WSFE_AUTO` con `cae`
- *   y `numeroComprobante` reales.
+ *   y `numeroComprobante` reales (jamás rellenar con `00001-00000001`).
  */
 export function resolverAccionPdfComprobante(item = {}) {
   const estCore = String(item?.estadoCore || item?.estado || '').trim().toUpperCase();
@@ -71,7 +99,7 @@ export function resolverAccionPdfComprobante(item = {}) {
 
   const pdfUrlReal = String(item?.pdfUrlReal || item?.pdfUrl || '').trim();
   const pdfDriveId = String(item?.pdfDriveId || item?.pdf_drive_id || '').trim();
-  const pedidoCoreId = String(item?.pedidoCoreId || item?.id || '').trim();
+  const pedidoCoreId = String(item?.corePedidoId || item?.pedidoCoreId || item?.id || '').trim();
   const pdfProxyPath = String(
     item?.pdfProxyPath ||
       ((pdfDriveId || pdfUrlReal) && pedidoCoreId ? `/api/portal/core/pedidos/${pedidoCoreId}/pdf` : '')
@@ -112,9 +140,63 @@ export function resolverAccionPdfComprobante(item = {}) {
 }
 
 /**
+ * Punto único y obligatorio para obtener el Blob PDF de cualquier Factura C / NC C:
+ * - Para `PDF_REAL_DRIVE`: descarga vía `fetch` autenticado a `/api/portal/core/pedidos/[id]/pdf`.
+ *   Ante cualquier fallo devuelve error claro (FAIL-CLOSED, NUNCA cae a `_Diseñada.pdf`).
+ * - Para `PENDIENTE_ESTUDIO`: bloquea con mensaje claro.
+ * - Para `GENERADOR_LOCAL_WSFE`: invoca `generarPdfComprobanteDesdeVenta` (solo con CAE + número reales).
+ */
+export async function obtenerBlobPdfComprobante({
+  item = {},
+  cliente = null,
+  permiteDisenoFactura = false,
+  sesion = null,
+  download = false,
+  fetchImpl = undefined,
+  coreApiUrl = undefined
+}) {
+  const accion = resolverAccionPdfComprobante(item);
+  if (accion.modo === 'PENDIENTE_ESTUDIO') {
+    throw new Error(accion.mensaje);
+  }
+
+  if (accion.modo === 'PDF_REAL_DRIVE') {
+    const creds = resolverCredencialesCoreCliente(sesion, cliente);
+    if (!accion.pedidoId || creds.cuit.length !== 11 || (!creds.pin && !creds.token)) {
+      throw new Error(MENSAJE_ERROR_PDF_DRIVE);
+    }
+    const realRes = await fetchPdfRealPedidoCore({
+      pedidoId: accion.pedidoId,
+      cuit: creds.cuit,
+      pin: creds.pin,
+      token: creds.token,
+      download,
+      fallbackFilename: construirNombreArchivoReal(item),
+      coreApiUrl,
+      ...(fetchImpl ? { fetchImpl } : {})
+    });
+    if (!realRes.ok || !realRes.blob) {
+      throw new Error(MENSAJE_ERROR_PDF_DRIVE);
+    }
+    return {
+      blob: realRes.blob,
+      filename: realRes.filename || construirNombreArchivoReal(item),
+      source: 'PDF_REAL_DRIVE'
+    };
+  }
+
+  const { blob, filename } = await generarPdfComprobanteDesdeVenta({
+    item,
+    cliente,
+    permiteDisenoFactura
+  });
+  return { blob, filename, source: 'GENERADOR_LOCAL_WSFE' };
+}
+
+/**
  * Reutiliza generarComprobantePDF con el diseño personalizado y QR ARCA del cliente.
  * Soporta tanto Factura C (COD. 011) como Nota de Crédito C (COD. 013).
- * Prohibido generar `_Diseñada.pdf` para pedidos pendientes o sin CAE/número real.
+ * Prohibido generar `_Diseñada.pdf` para pedidos pendientes, `PDF_REAL_DRIVE` o sin CAE/número real.
  */
 export async function generarPdfComprobanteDesdeVenta({
   item = {},
@@ -124,6 +206,9 @@ export async function generarPdfComprobanteDesdeVenta({
   const accion = resolverAccionPdfComprobante(item);
   if (accion.modo === 'PENDIENTE_ESTUDIO') {
     throw new Error(accion.mensaje);
+  }
+  if (accion.modo === 'PDF_REAL_DRIVE') {
+    throw new Error(MENSAJE_ERROR_PDF_DRIVE);
   }
   const diseno = leerDisenoEfectivoCliente(cliente?.CUIT, cliente, permiteDisenoFactura);
   const metaGuardada = leerMetaFacturaLocal(cliente?.CUIT, {
@@ -141,7 +226,10 @@ export async function generarPdfComprobanteDesdeVenta({
         });
 
   const esNc = esNotaDeCreditoComprobante(item) || Number(item?.cbteTipo) === 13;
-  const nroFinal = String(item.numeroComprobante || item.cbteNro || '00001-00000001').trim();
+  const nroFinal = String(item.numeroComprobante || item.cbteNro || '').trim();
+  if (!nroFinal) {
+    throw new Error('Falta número de comprobante real para generar el PDF.');
+  }
   const ptoVtaFinal =
     Number(item.puntoVenta || item.ptoVta) ||
     Number((nroFinal.match(/^(\d{1,5})-/) || [])[1]) ||
@@ -256,48 +344,60 @@ export async function descargarPdfComprobanteDesdeVenta({
   fetchImpl = undefined,
   coreApiUrl = undefined
 }) {
-  const accion = resolverAccionPdfComprobante(item);
-  if (accion.modo === 'PENDIENTE_ESTUDIO') {
-    throw new Error(accion.mensaje);
-  }
-
-  if (accion.modo === 'PDF_REAL_DRIVE') {
-    const cuit = sesion?.cuit || cliente?.CUIT || '';
-    const pin = sesion?.pin || cliente?.PIN || cliente?.Chat_ID || '';
-    if (accion.pedidoId && cuit && pin) {
-      const realRes = await fetchPdfRealPedidoCore({
-        pedidoId: accion.pedidoId,
-        cuit,
-        pin,
-        download: true,
-        coreApiUrl,
-        ...(fetchImpl ? { fetchImpl } : {})
-      });
-      if (realRes.ok && realRes.blob) {
-        descargarBlob(realRes.blob, realRes.filename);
-        return { filename: realRes.filename, source: 'PDF_REAL_DRIVE' };
-      }
-    }
-    if (accion.pdfUrlReal && typeof window !== 'undefined' && typeof window.open === 'function') {
-      window.open(accion.pdfUrlReal, '_blank', 'noopener,noreferrer');
-      return { filename: 'Comprobante_ARCA.pdf', source: 'PDF_REAL_DRIVE_URL', url: accion.pdfUrlReal };
-    }
-    throw new Error('No se pudo descargar el PDF real del comprobante desde Google Drive.');
-  }
-
-  const { blob, filename } = await generarPdfComprobanteDesdeVenta({
+  const { blob, filename, source } = await obtenerBlobPdfComprobante({
     item,
     cliente,
-    permiteDisenoFactura
+    permiteDisenoFactura,
+    sesion,
+    download: true,
+    fetchImpl,
+    coreApiUrl
   });
   descargarBlob(blob, filename);
-  return { filename, source: 'GENERADOR_LOCAL_WSFE' };
+  return { filename, source };
+}
+
+export async function verPdfComprobanteDesdeVenta({
+  item = {},
+  cliente = null,
+  permiteDisenoFactura = false,
+  sesion = null,
+  fetchImpl = undefined,
+  coreApiUrl = undefined
+}) {
+  const { blob, filename, source } = await obtenerBlobPdfComprobante({
+    item,
+    cliente,
+    permiteDisenoFactura,
+    sesion,
+    download: false,
+    fetchImpl,
+    coreApiUrl
+  });
+  if (typeof window !== 'undefined' && typeof URL !== 'undefined' && URL.createObjectURL) {
+    const url = URL.createObjectURL(blob);
+    const win = window.open(url, '_blank', 'noopener,noreferrer');
+    if (win) {
+      setTimeout(() => {
+        try {
+          URL.revokeObjectURL(url);
+        } catch {
+          // Ignorar
+        }
+      }, 60_000);
+      return { opened: true, filename, source };
+    }
+    URL.revokeObjectURL(url);
+  }
+  descargarBlob(blob, filename);
+  return { opened: false, filename, source };
 }
 
 /**
  * Comparte el PDF por Web Share API (móvil/PWA) cuando el navegador admite archivos;
  * si no lo admite, abre enlace wa.me con el resumen del comprobante, monto y CAE.
- * Para comprobantes con PDF real en Drive, descarga ese PDF real sin invocar `_Diseñada.pdf`.
+ * Para comprobantes con PDF real en Drive, descarga ese PDF real de forma fail-closed
+ * sin invocar jamás `_Diseñada.pdf`.
  */
 export async function compartirComprobantePorWhatsApp({
   item = {},
@@ -307,50 +407,21 @@ export async function compartirComprobantePorWhatsApp({
   fetchImpl = undefined,
   coreApiUrl = undefined
 }) {
-  const accion = resolverAccionPdfComprobante(item);
-  if (accion.modo === 'PENDIENTE_ESTUDIO') {
-    throw new Error(accion.mensaje);
-  }
-
   const esNc = esNotaDeCreditoComprobante(item) || Number(item?.cbteTipo) === 13;
   const titulo = `${item.tipoComprobante || (esNc ? 'Nota de Crédito C' : 'Factura C')} ${
     item.numeroComprobante || item.cbteNro || ''
   }`.trim();
   const texto = construirTextoResumenWhatsApp(item, cliente);
 
-  let blob = null;
-  let filename = `${titulo.replace(/[^a-zA-Z0-9-_]/g, '_')}.pdf`;
-
-  if (accion.modo === 'PDF_REAL_DRIVE') {
-    const cuit = sesion?.cuit || cliente?.CUIT || '';
-    const pin = sesion?.pin || cliente?.PIN || cliente?.Chat_ID || '';
-    if (accion.pedidoId && cuit && pin) {
-      const realRes = await fetchPdfRealPedidoCore({
-        pedidoId: accion.pedidoId,
-        cuit,
-        pin,
-        download: false,
-        coreApiUrl,
-        ...(fetchImpl ? { fetchImpl } : {})
-      });
-      if (realRes.ok && realRes.blob) {
-        blob = realRes.blob;
-        filename = realRes.filename;
-      }
-    }
-  } else {
-    try {
-      const resPdf = await generarPdfComprobanteDesdeVenta({
-        item,
-        cliente,
-        permiteDisenoFactura
-      });
-      blob = resPdf.blob;
-      filename = resPdf.filename;
-    } catch {
-      blob = null;
-    }
-  }
+  const { blob, filename, source } = await obtenerBlobPdfComprobante({
+    item,
+    cliente,
+    permiteDisenoFactura,
+    sesion,
+    download: false,
+    fetchImpl,
+    coreApiUrl
+  });
 
   try {
     if (
@@ -362,7 +433,7 @@ export async function compartirComprobantePorWhatsApp({
       const file = new File([blob], filename, { type: blob.type || 'application/pdf' });
       if (typeof navigator.canShare === 'function' && navigator.canShare({ files: [file] })) {
         await navigator.share({ title: titulo, text: texto, files: [file] });
-        return { shared: true, method: 'native-file', filename };
+        return { shared: true, method: 'native-file', filename, source };
       }
     }
   } catch (err) {
@@ -374,7 +445,7 @@ export async function compartirComprobantePorWhatsApp({
   const waUrl = construirUrlWhatsAppComprobante(item, cliente);
   if (typeof window !== 'undefined' && typeof window.open === 'function') {
     window.open(waUrl, '_blank', 'noopener,noreferrer');
-    return { shared: true, method: 'whatsapp-url', waUrl, filename };
+    return { shared: true, method: 'whatsapp-url', waUrl, filename, source };
   }
 
   return compartirDocumento({ titulo, texto, blob, nombreArchivo: filename });

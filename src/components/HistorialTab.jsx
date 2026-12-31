@@ -33,16 +33,14 @@ import {
   obtenerEstadoAnulacionFactura
 } from '../utils/flujoComercial.js';
 import {
-  leerDisenoEfectivoCliente,
-  leerItemsFacturaLocal,
-  leerMetaFacturaLocal
-} from '../utils/marcaDiseno.js';
-import { generarComprobantePDF } from '../utils/pdfComprobante.js';
-import {
   esBienDeUsoGasto,
   esGastoPersonalArt20IncE
 } from '../utils/ocrMapper.js';
-import { compartirComprobantePorWhatsApp } from '../utils/facturaPdfActions.js';
+import {
+  compartirComprobantePorWhatsApp,
+  descargarPdfComprobanteDesdeVenta,
+  obtenerBlobPdfComprobante
+} from '../utils/facturaPdfActions.js';
 import ComprobanteActionMenu from './ComprobanteActionMenu.jsx';
 import ComprobantePreviewModal from './ComprobantePreviewModal.jsx';
 import LoadingOverlay from './LoadingOverlay.jsx';
@@ -278,111 +276,12 @@ export default function HistorialTab({
     };
   };
 
-  const generarPdfFacturaEstilizado = async (item) => {
-    const diseno = leerDisenoEfectivoCliente(cliente?.CUIT, cliente, permiteDisenoFactura);
-    const metaGuardada = leerMetaFacturaLocal(cliente?.CUIT, {
-      cae: item.cae,
-      numeroComprobante: item.numeroComprobante,
-      id: item.id
-    });
-    const itemsGuardados =
-      Array.isArray(item.items) && item.items.length > 0
-        ? item.items
-        : leerItemsFacturaLocal(cliente?.CUIT, {
-            cae: item.cae,
-            numeroComprobante: item.numeroComprobante,
-            id: item.id
-          });
-
-    const itemsFinal =
-      itemsGuardados && itemsGuardados.length > 0
-        ? itemsGuardados
-        : [
-            {
-              descripcion: item.descripcion || item.tipoComprobante || 'Servicios profesionales',
-              cantidad: 1,
-              precioUnitario: Number(item.importe) || 0
-            }
-          ];
-
-    const docDig = String(
-      item.receptorDocumento ||
-        (item.docNro > 0 ? item.docNro : '') ||
-        metaGuardada?.receptorDocumento ||
-        (metaGuardada?.docNro > 0 ? metaGuardada.docNro : '') ||
-        ''
-    ).replace(/\D/g, '');
-    const docTipoFinal =
-      Number(item.docTipo || metaGuardada?.docTipo) ||
-      (docDig.length === 11 ? 80 : docDig.length >= 7 && docDig.length <= 8 ? 96 : 99);
-    const docNroFinal =
-      docTipoFinal === 99 ? 0 : Number(docDig || item.docNro || metaGuardada?.docNro || 0);
-
-    const nombreItem = String(item.receptorNombre || '').trim();
-    const nombreFinal =
-      nombreItem && !(docTipoFinal === 80 && /^consumidor final$/i.test(nombreItem))
-        ? nombreItem
-        : metaGuardada?.receptorNombre ||
-          (docTipoFinal === 80 && docDig
-            ? `CUIT ${formatCUIT(docDig)}`
-            : item.receptorTipo || 'Consumidor Final');
-
-    const condIvaRec =
-      item.condicionIvaTexto ||
-      item.condicionIvaDescripcion ||
-      item.condicionIva ||
-      metaGuardada?.condicionIvaDescripcion ||
-      (docTipoFinal === 80 ? 'Responsable Monotributo' : 'Consumidor Final');
-    const condIvaIdRec =
-      item.condicionIvaReceptorId || metaGuardada?.condicionIvaReceptorId || (docTipoFinal === 99 ? 5 : null);
-
-    const conceptoFinal = item.concepto || metaGuardada?.concepto || 'Servicios';
-    const conceptoCodigoFinal =
-      Number(item.conceptoCodigo || metaGuardada?.conceptoCodigo) ||
-      (conceptoFinal === 'Productos' ? 1 : 2);
-    const vtoCaeFinal = extraerVtoCae(item) || extraerVtoCae(metaGuardada) || '';
-
-    return generarComprobantePDF({
-      tipo: 'FACTURA',
+  const generarPdfFacturaEstilizado = async (item, { download = false } = {}) => {
+    return obtenerBlobPdfComprobante({
+      item,
       cliente,
-      receptor: {
-        nombre: nombreFinal,
-        documento: docNroFinal > 0 ? String(docNroFinal) : '',
-        domicilio: item.receptorDomicilio || metaGuardada?.receptorDomicilio || '',
-        condicionIva: condIvaRec,
-        condicionIvaReceptorId: condIvaIdRec
-      },
-      items: itemsFinal,
-      observaciones: item.esImportadoArca
-        ? [
-            item.observacion || '',
-            `Comprobante importado desde ${item.badgeOrigen || 'ARCA'} (constancia visual de referencia).`
-          ]
-            .filter(Boolean)
-            .join(' · ')
-        : item.observacion || '',
-      arcaData: {
-        tipoComprobante: item.tipoComprobante || 'Factura C',
-        cbteTipo: item.cbteTipo || metaGuardada?.cbteTipo || null,
-        numeroComprobante: item.numeroComprobante || '00001-00000001',
-        facturaAsociada: item.facturaAsociada || extraerFacturaAsociadaDeVenta(item) || '',
-        puntoVenta: item.puntoVenta || cliente?.Punto_Venta || 1,
-        fecha: item.fecha,
-        concepto: conceptoFinal,
-        conceptoCodigo: conceptoCodigoFinal,
-        fechaDesde: item.fechaDesde || metaGuardada?.fechaDesde || '',
-        fechaHasta: item.fechaHasta || metaGuardada?.fechaHasta || '',
-        condicionVenta: item.condicionVenta || metaGuardada?.condicionVenta || '',
-        condicionIvaReceptorId: condIvaIdRec,
-        condicionIvaTexto: condIvaRec,
-        condicionIvaDescripcion: condIvaRec,
-        docTipo: docTipoFinal,
-        docNro: docNroFinal,
-        cae: item.cae || metaGuardada?.cae || '',
-        vtoCae: vtoCaeFinal,
-        caeVto: vtoCaeFinal
-      },
-      diseno
+      permiteDisenoFactura,
+      download
     });
   };
 
@@ -407,16 +306,21 @@ export default function HistorialTab({
       if (!Number.isNaN(n)) importe = n;
     }
 
+    const pdfUrlDoc = doc?.pdfUrl || doc?.urlDescarga || doc?.urlVista || '';
+
     return {
       id: doc.id,
+      corePedidoId: doc.corePedidoId || doc.pedidoCoreId || '',
       tipoComprobante: /cr[eé]dito|\bnc\b/i.test(texto) ? 'Nota de Crédito C' : 'Factura C',
-      numeroComprobante: nroDoc || '00001-00000001',
+      numeroComprobante: nroDoc || '',
       puntoVenta: cliente?.Punto_Venta || 1,
       fecha: doc.fecha,
       receptorNombre: 'Consumidor Final',
       descripcion: limpiarFechasLargasEnTexto(doc.detalle || doc.tipo || 'Servicios'),
       importe,
-      cae: caeDoc
+      cae: caeDoc,
+      pdfUrl: pdfUrlDoc,
+      pdfUrlReal: pdfUrlDoc
     };
   };
 
@@ -426,11 +330,14 @@ export default function HistorialTab({
       tipoSolapa === 'ventas' || (tipoSolapa !== 'compras' && esDocumentoFacturaONc(item));
 
     setErrorPdf('');
-    setOverlayMsg('Generando comprobante PDF...');
+    setOverlayMsg('Descargando comprobante PDF...');
     try {
       if (esVentaOFactura) {
-        const { blob, filename } = await generarPdfFacturaEstilizado(item);
-        descargarBlob(blob, filename);
+        const { filename } = await descargarPdfComprobanteDesdeVenta({
+          item,
+          cliente,
+          permiteDisenoFactura
+        });
         onToast(`Factura descargada: ${filename}`);
         return;
       }

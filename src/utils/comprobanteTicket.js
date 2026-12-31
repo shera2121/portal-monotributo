@@ -12,7 +12,11 @@ import { descargarBlob } from './documentHelpers.js';
 import {
   construirTextoResumenWhatsApp,
   construirUrlWhatsAppComprobante,
-  generarPdfComprobanteDesdeVenta
+  descargarPdfComprobanteDesdeVenta,
+  generarPdfComprobanteDesdeVenta,
+  obtenerBlobPdfComprobante,
+  resolverAccionPdfComprobante,
+  verPdfComprobanteDesdeVenta
 } from './facturaPdfActions.js';
 import {
   esNotaDeCreditoComprobante,
@@ -821,30 +825,15 @@ export async function compartirTicketTermicoDesdeVenta(params) {
 export async function imprimirComprobanteA4DesdeVenta({
   item = {},
   cliente = null,
-  permiteDisenoFactura = false
+  permiteDisenoFactura = false,
+  sesion = null
 }) {
-  const { blob, filename } = await generarPdfComprobanteDesdeVenta({
+  return verPdfComprobanteDesdeVenta({
     item,
     cliente,
-    permiteDisenoFactura
+    permiteDisenoFactura,
+    sesion
   });
-  if (typeof window !== 'undefined' && typeof URL !== 'undefined' && URL.createObjectURL) {
-    const url = URL.createObjectURL(blob);
-    const win = window.open(url, '_blank', 'noopener,noreferrer');
-    if (win) {
-      setTimeout(() => {
-        try {
-          URL.revokeObjectURL(url);
-        } catch {
-          // Ignorar
-        }
-      }, 60_000);
-      return { opened: true, filename };
-    }
-    URL.revokeObjectURL(url);
-  }
-  descargarBlob(blob, filename);
-  return { opened: false, filename };
 }
 
 export async function descargarComprobanteSegunFormato({
@@ -852,8 +841,18 @@ export async function descargarComprobanteSegunFormato({
   item = {},
   cliente = null,
   permiteDisenoFactura = false,
-  mostrarLogoEnTicket = true
+  mostrarLogoEnTicket = true,
+  sesion = null
 }) {
+  const accion = resolverAccionPdfComprobante(item);
+  if (accion.modo === 'PDF_REAL_DRIVE' || accion.modo === 'PENDIENTE_ESTUDIO') {
+    return descargarPdfComprobanteDesdeVenta({
+      item,
+      cliente,
+      permiteDisenoFactura,
+      sesion
+    });
+  }
   if (formato === FORMATO_COMPROBANTE.TICKET_58 || formato === FORMATO_COMPROBANTE.TICKET_80) {
     return descargarTicketTermicoDesdeVenta({
       item,
@@ -863,13 +862,12 @@ export async function descargarComprobanteSegunFormato({
       mostrarLogoEnTicket
     });
   }
-  const { blob, filename } = await generarPdfComprobanteDesdeVenta({
+  return descargarPdfComprobanteDesdeVenta({
     item,
     cliente,
-    permiteDisenoFactura
+    permiteDisenoFactura,
+    sesion
   });
-  descargarBlob(blob, filename);
-  return { filename };
 }
 
 export async function imprimirComprobanteSegunFormato({
@@ -877,8 +875,18 @@ export async function imprimirComprobanteSegunFormato({
   item = {},
   cliente = null,
   permiteDisenoFactura = false,
-  mostrarLogoEnTicket = true
+  mostrarLogoEnTicket = true,
+  sesion = null
 }) {
+  const accion = resolverAccionPdfComprobante(item);
+  if (accion.modo === 'PDF_REAL_DRIVE' || accion.modo === 'PENDIENTE_ESTUDIO') {
+    return verPdfComprobanteDesdeVenta({
+      item,
+      cliente,
+      permiteDisenoFactura,
+      sesion
+    });
+  }
   if (formato === FORMATO_COMPROBANTE.TICKET_58 || formato === FORMATO_COMPROBANTE.TICKET_80) {
     return imprimirTicketTermicoDesdeVenta({
       item,
@@ -888,5 +896,5 @@ export async function imprimirComprobanteSegunFormato({
       mostrarLogoEnTicket
     });
   }
-  return imprimirComprobanteA4DesdeVenta({ item, cliente, permiteDisenoFactura });
+  return imprimirComprobanteA4DesdeVenta({ item, cliente, permiteDisenoFactura, sesion });
 }
