@@ -1223,16 +1223,20 @@ function ClientPortalApp() {
         ? prev
         : listaU.find((u) => u.esPrincipal)?.id || listaU[0]?.id || 'U-1'
     );
-    setMovimientosCuaderno(
-      leerMovimientosCuaderno(clienteActual.CUIT, { isDemo: esSesionDemo })
-    );
+    if (!esSesionDemo && Array.isArray(portalData?.cajaCoreMovimientos)) {
+      setMovimientosCuaderno(portalData.cajaCoreMovimientos);
+    } else {
+      setMovimientosCuaderno(
+        leerMovimientosCuaderno(clienteActual.CUIT, { isDemo: esSesionDemo })
+      );
+    }
     setPrestamosActivos(
       leerPrestamosCliente(clienteActual.CUIT, { isDemo: esSesionDemo })
     );
     setGastosFijos(
       leerGastosFijosCliente(clienteActual.CUIT, { isDemo: esSesionDemo })
     );
-  }, [clienteActual, esSesionDemo]);
+  }, [clienteActual, esSesionDemo, portalData?.cajaCoreMovimientos]);
 
   const unidadActiva = useMemo(
     () => unidades.find((u) => u.id === unidadActivaId) || unidades[0] || null,
@@ -1552,8 +1556,19 @@ function ClientPortalApp() {
       cuit: sesion?.cuit || clienteActual.CUIT,
       pin: sesion?.pin || '',
       payload: nuevo,
-      isDemo: esSesionDemo
-    }).catch(() => {});
+      isDemo: esSesionDemo,
+      usarCoreCaja: !esSesionDemo
+    })
+      .then((resCore) => {
+        if (resCore?.movimiento?.id) {
+          setMovimientosCuaderno((prev) =>
+            prev.map((m) =>
+              m.id === nuevo.id ? { ...m, id: resCore.movimiento.id, coreId: resCore.movimiento.id } : m
+            )
+          );
+        }
+      })
+      .catch(() => {});
     return nuevo;
   };
 
@@ -1571,7 +1586,8 @@ function ClientPortalApp() {
         cuit: sesion?.cuit || clienteActual.CUIT,
         pin: sesion?.pin || '',
         payload: { ...res.movimiento, accionCuaderno: 'COBRO_FIADO' },
-        isDemo: esSesionDemo
+        isDemo: esSesionDemo,
+        usarCoreCaja: !esSesionDemo
       }).catch(() => {});
     }
     return res;

@@ -42,6 +42,21 @@ import {
   fetchEstadoCoreCliente
 } from '../utils/coreEstadoMerge.js';
 import {
+  actualizarCajaMovimientoCore,
+  anularGastoCore,
+  aplicarGastosCoreAPortalData,
+  aplicarPedidosCoreAPortalData,
+  crearCajaMovimientoCore,
+  crearGastoCore,
+  crearPedidoCore,
+  fetchCajaCore,
+  fetchGastosCore,
+  fetchPdfRealPedidoCore,
+  fetchPedidosCore,
+  mapearCajaCoreAMovimientosCuaderno,
+  mapearMedioCuadernoACore
+} from '../utils/coreOperativoClient.js';
+import {
   generarClientRequestId,
   guardarBorradoresDemo,
   guardarColaArcaDemo,
@@ -1246,12 +1261,15 @@ export async function getPortalData({ cuit, pin, urlParams = null, urlManual = n
       exp: urlParams.expParam,
       sig: urlParams.sigParam
     });
-    const [res, coreRes] = await Promise.all([
+    const [res, coreRes, pedCoreRes, gasCoreRes, cajaCoreRes] = await Promise.all([
       fetch(`${urlBase}${sep}${qFirmado.toString()}`, {
         redirect: 'follow',
         cache: 'no-store'
       }),
-      fetchEstadoCoreCliente({ cuit: cuitObj, pin: pinObj, coreApiUrl: CORE_API_URL })
+      fetchEstadoCoreCliente({ cuit: cuitObj, pin: pinObj, coreApiUrl: CORE_API_URL }),
+      fetchPedidosCore({ cuit: cuitObj, pin: pinObj, coreApiUrl: CORE_API_URL }),
+      fetchGastosCore({ cuit: cuitObj, pin: pinObj, coreApiUrl: CORE_API_URL }),
+      fetchCajaCore({ cuit: cuitObj, pin: pinObj, coreApiUrl: CORE_API_URL })
     ]);
     const json = await res.json();
     if (coreRes?.ok && coreRes.data?.cliente?.acceso_pwa_suspendido) {
@@ -1267,9 +1285,22 @@ export async function getPortalData({ cuit, pin, urlParams = null, urlManual = n
     if (suspFirmado) return suspFirmado;
     const normalizado = normalizarRespuestaPortal(json, urlParams.cuitParam, urlParams.chatIdParam);
     if (normalizado) {
-      const fusionado = coreRes?.ok
+      let fusionado = coreRes?.ok
         ? aplicarEstadoCoreAPortalData(normalizado, coreRes.data)
         : normalizado;
+      if (pedCoreRes?.ok && Array.isArray(pedCoreRes.data?.pedidos)) {
+        fusionado = aplicarPedidosCoreAPortalData(fusionado, pedCoreRes.data.pedidos);
+      }
+      if (gasCoreRes?.ok && Array.isArray(gasCoreRes.data?.gastos)) {
+        fusionado = aplicarGastosCoreAPortalData(fusionado, gasCoreRes.data);
+      }
+      if (cajaCoreRes?.ok && Array.isArray(cajaCoreRes.data?.movimientos)) {
+        fusionado = {
+          ...fusionado,
+          cajaCoreMovimientos: mapearCajaCoreAMovimientosCuaderno(cajaCoreRes.data.movimientos),
+          cajaCoreResumen: cajaCoreRes.data.resumen || null
+        };
+      }
       const bloqueoPlanFirmado = detectarPlanNoHabilitado(fusionado, fusionado.cliente);
       if (bloqueoPlanFirmado) return bloqueoPlanFirmado;
       return fusionado;
@@ -1288,12 +1319,15 @@ export async function getPortalData({ cuit, pin, urlParams = null, urlManual = n
     chat_id: pinLimpio
   });
 
-  const [res, coreRes] = await Promise.all([
+  const [res, coreRes, pedCoreRes, gasCoreRes, cajaCoreRes] = await Promise.all([
     fetch(`${urlBase}${sep}${qNuevo.toString()}`, {
       redirect: 'follow',
       cache: 'no-store'
     }),
-    fetchEstadoCoreCliente({ cuit: cuitLimpio, pin: pinLimpio, coreApiUrl: CORE_API_URL })
+    fetchEstadoCoreCliente({ cuit: cuitLimpio, pin: pinLimpio, coreApiUrl: CORE_API_URL }),
+    fetchPedidosCore({ cuit: cuitLimpio, pin: pinLimpio, coreApiUrl: CORE_API_URL }),
+    fetchGastosCore({ cuit: cuitLimpio, pin: pinLimpio, coreApiUrl: CORE_API_URL }),
+    fetchCajaCore({ cuit: cuitLimpio, pin: pinLimpio, coreApiUrl: CORE_API_URL })
   ]);
   const data = await res.json();
 
@@ -1329,9 +1363,22 @@ export async function getPortalData({ cuit, pin, urlParams = null, urlManual = n
 
   const normalizado = normalizarRespuestaPortal(data, cuitLimpio, pinLimpio);
   if (normalizado) {
-    const fusionado = coreRes?.ok
+    let fusionado = coreRes?.ok
       ? aplicarEstadoCoreAPortalData(normalizado, coreRes.data)
       : normalizado;
+    if (pedCoreRes?.ok && Array.isArray(pedCoreRes.data?.pedidos)) {
+      fusionado = aplicarPedidosCoreAPortalData(fusionado, pedCoreRes.data.pedidos);
+    }
+    if (gasCoreRes?.ok && Array.isArray(gasCoreRes.data?.gastos)) {
+      fusionado = aplicarGastosCoreAPortalData(fusionado, gasCoreRes.data);
+    }
+    if (cajaCoreRes?.ok && Array.isArray(cajaCoreRes.data?.movimientos)) {
+      fusionado = {
+        ...fusionado,
+        cajaCoreMovimientos: mapearCajaCoreAMovimientosCuaderno(cajaCoreRes.data.movimientos),
+        cajaCoreResumen: cajaCoreRes.data.resumen || null
+      };
+    }
     const bloqueoPlan = detectarPlanNoHabilitado(fusionado, fusionado.cliente);
     if (bloqueoPlan) return bloqueoPlan;
     return fusionado;
@@ -1346,6 +1393,20 @@ export async function obtenerEstadoCoreCliente({ cuit, pin, token = '' }) {
   }
   return fetchEstadoCoreCliente({ cuit, pin, token, coreApiUrl: CORE_API_URL });
 }
+
+export {
+  actualizarCajaMovimientoCore,
+  anularGastoCore,
+  crearCajaMovimientoCore,
+  crearGastoCore,
+  crearPedidoCore,
+  fetchCajaCore,
+  fetchGastosCore,
+  fetchPdfRealPedidoCore,
+  fetchPedidosCore,
+  mapearCajaCoreAMovimientosCuaderno,
+  mapearMedioCuadernoACore
+};
 
 /**
  * Envío genérico POST al Google Apps Script:
@@ -2377,8 +2438,60 @@ export async function requestInvoice({ cuit, pin, payload }) {
   const presupuestoOrigenIdInv = String(payload.presupuestoOrigenId || '').trim();
   const presupuestoOrigenNumeroInv = String(payload.presupuestoOrigenNumero || '').trim();
 
+  const cajaMovIdsInv = Array.isArray(payload.cajaMovimientoIds || payload.cuadernoIds)
+    ? (payload.cajaMovimientoIds || payload.cuadernoIds)
+        .map((id) => String(id || '').trim())
+        .filter((id) => /^[0-9a-f-]{32,36}$/i.test(id))
+    : [];
+
+  // Fase 3 SSOT: Pedidos manuales (Plan B) van directo a POST /api/portal/core/pedidos
+  const esPedidoManualCore = Boolean(
+    forzarColaManualInv ||
+      estadoFiscalInv === 'FACTURA_PEDIDA' ||
+      payload.usarCorePedidos === true
+  );
+  if (esPedidoManualCore) {
+    const corePedRes = await crearPedidoCore({
+      cuit,
+      pin,
+      coreApiUrl: CORE_API_URL,
+      payload: {
+        origen: 'MANUAL_PLAN_B',
+        tipo_comprobante: cbteTipoFinal === 13 ? 'NC_C' : 'FC_C',
+        fecha: payload.fecha || getHoyISO(),
+        receptor_doc: docDigitos || null,
+        receptor_nombre:
+          payload.receptorNombre ||
+          (payload.receptorTipo === 'Consumidor Final' ? 'Consumidor Final' : docDigitos || 'Consumidor Final'),
+        receptor_condicion_iva: condIvaTextoFinal || 'Consumidor Final',
+        concepto: payload.descripcion || payload.concepto || 'Venta / Servicio',
+        importe: Number(payload.importe) || 0,
+        medio_cobro: medioCobroInv || null,
+        factura_asociada: payload.facturaAsociada || null,
+        mp_payment_id: payload.mpPaymentId ? String(payload.mpPaymentId) : null,
+        caja_movimiento_ids: cajaMovIdsInv
+      }
+    });
+
+    if (corePedRes.ok && corePedRes.data?.pedido) {
+      return {
+        ok: true,
+        modo: 'COLA_ESTUDIO',
+        derivadoAEstudio: true,
+        pedidoCoreId: corePedRes.data.pedido.id,
+        duplicate: Boolean(corePedRes.data.duplicate),
+        cajaVinculados: corePedRes.data.caja_vinculados ?? 0,
+        requestId: requestIdInv,
+        mensaje: corePedRes.data.message || 'Pedido enviado al estudio y registrado en GR Estudio Core.'
+      };
+    }
+    if (corePedRes.status === 403 || corePedRes.status === 401 || corePedRes.status === 400) {
+      throw new Error(corePedRes.error || 'No tenés permiso para enviar este pedido en este momento.');
+    }
+  }
+
   try {
-    return await postAppsScript(
+    const gasRes = await postAppsScript(
       'requestInvoice',
       cuit,
       pin,
@@ -2430,6 +2543,34 @@ export async function requestInvoice({ cuit, pin, payload }) {
       },
       { timeoutMs: forzarColaManualInv ? 25000 : 45000 }
     );
+    if (gasRes?.ok && gasRes?.cae && (gasRes?.nroFormateado || gasRes?.ncFormateada)) {
+      const nroRaw = String(gasRes.ncFormateada || gasRes.nroFormateado || '');
+      const mNro = nroRaw.match(/(\d{1,5})-(\d{1,8})/);
+      void crearPedidoCore({
+        cuit,
+        pin,
+        coreApiUrl: CORE_API_URL,
+        payload: {
+          origen: 'WSFE_AUTO',
+          tipo_comprobante: cbteTipoFinal === 13 ? 'NC_C' : 'FC_C',
+          fecha: payload.fecha || getHoyISO(),
+          receptor_doc: docDigitos || null,
+          receptor_nombre: payload.receptorNombre || 'Consumidor Final',
+          receptor_condicion_iva: condIvaTextoFinal || 'Consumidor Final',
+          concepto: payload.descripcion || payload.concepto || 'Venta / Servicio',
+          importe: Number(payload.importe) || 0,
+          medio_cobro: medioCobroInv || null,
+          factura_asociada: payload.facturaAsociada || null,
+          pto_vta: mNro ? Number(mNro[1]) : Number(payload.puntoVenta) || 1,
+          nro_comprobante: mNro ? Number(mNro[2]) : null,
+          cae: String(gasRes.cae),
+          cae_vto: gasRes.vtoCae || null,
+          mp_payment_id: payload.mpPaymentId ? String(payload.mpPaymentId) : null,
+          caja_movimiento_ids: cajaMovIdsInv
+        }
+      }).catch(() => {});
+    }
+    return gasRes;
   } catch (err) {
     if (err && typeof err === 'object') {
       const esRedOTimeout =
@@ -3498,7 +3639,8 @@ export async function registrarMovimientoCuaderno({
   cuit,
   pin = '',
   payload = {},
-  isDemo = false
+  isDemo = false,
+  usarCoreCaja = false
 }) {
   if (estaEnModoDemo() || isDemo === true || payload?.isDemo === true) {
     await esperar(180);
@@ -3517,6 +3659,60 @@ export async function registrarMovimientoCuaderno({
     medioCobro: String(payload?.medioCobro || 'Efectivo').trim(),
     estadoFiscal: String(payload?.estadoFiscal || 'ANOTADO_CUADERNO').trim()
   };
+
+  // Fase 3 SSOT: persistir movimientos de Caja Rápida directamente en /api/portal/core/caja
+  if (usarCoreCaja) {
+    const esAjuste =
+      cuerpo.tipoMovimiento === 'AJUSTE_EFECTIVO' ||
+      cuerpo.subtipoAjuste === 'INGRESO_CAMBIO' ||
+      cuerpo.subtipoAjuste === 'RETIRO_CAJA';
+    const tipoCore = esAjuste
+      ? cuerpo.subtipoAjuste === 'RETIRO_CAJA'
+        ? 'RETIRO_EFECTIVO'
+        : 'INGRESO_CAMBIO'
+      : 'VENTA';
+
+    if (cuerpo.coreId && /^[0-9a-f-]{32,36}$/i.test(String(cuerpo.coreId))) {
+      const patchRes = await actualizarCajaMovimientoCore({
+        movId: cuerpo.coreId,
+        cuit: cleanCUIT(cuit),
+        pin,
+        coreApiUrl: CORE_API_URL,
+        patch: {
+          descripcion: cuerpo.descripcion,
+          medio_cobro: mapearMedioCuadernoACore(cuerpo.medioCobro),
+          importe: Number(cuerpo.importe) || undefined,
+          ...(cuerpo.accionCuaderno === 'ELIMINAR' ? { anular: true } : {})
+        }
+      });
+      if (patchRes.ok) {
+        return { ok: true, movimiento: patchRes.data?.movimiento, source: 'gr-estudio-core' };
+      }
+      if (patchRes.status === 403 || patchRes.status === 409) {
+        throw new Error(patchRes.error || 'Operación bloqueada en Caja Rápida.');
+      }
+    }
+
+    const createRes = await crearCajaMovimientoCore({
+      cuit: cleanCUIT(cuit),
+      pin,
+      coreApiUrl: CORE_API_URL,
+      payload: {
+        tipo: tipoCore,
+        medio_cobro: esAjuste ? 'CAJA' : mapearMedioCuadernoACore(cuerpo.medioCobro),
+        descripcion: cuerpo.descripcion || (esAjuste ? 'Ajuste de efectivo' : 'Venta'),
+        importe: Number(cuerpo.importe) || 0,
+        unidad_id: cuerpo.unidadId && /^[0-9a-f-]{32,36}$/i.test(String(cuerpo.unidadId)) ? cuerpo.unidadId : null,
+        fecha_hora: cuerpo.creadoEn || new Date().toISOString()
+      }
+    });
+    if (createRes.ok) {
+      return { ok: true, movimiento: createRes.data?.movimiento, source: 'gr-estudio-core' };
+    }
+    if (createRes.status === 403) {
+      throw new Error(createRes.error || 'Tu cuenta está en modo solo lectura.');
+    }
+  }
 
   return postAppsScript('registrarMovimientoCuaderno', cleanCUIT(cuit), pin, cuerpo, {
     unidadExplotacion: cuerpo.unidadExplotacion,

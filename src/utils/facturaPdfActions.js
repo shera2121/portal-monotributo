@@ -12,6 +12,7 @@ import {
   getHoyISO
 } from './fiscalCalculations.js';
 import { compartirDocumento, descargarBlob } from './documentHelpers.js';
+import { fetchPdfRealPedidoCore } from './coreOperativoClient.js';
 import {
   esNotaDeCreditoComprobante,
   extraerFacturaAsociadaDeVenta
@@ -52,14 +53,78 @@ export function construirUrlWhatsAppComprobante(item = {}, cliente = null) {
 }
 
 /**
+ * Regla estricta Fase 3 (fin de `_Diseñada.pdf` con numeración ficticia):
+ * - Si el pedido tiene `pdfDriveId` / `pdfUrlReal` / `pdfProxyPath` (todas las facturas
+ *   `MANUAL_PLAN_B` despachadas por el estudio): usar SIEMPRE el PDF real desde Drive/proxy.
+ * - Si el pedido está `PENDIENTE` (o no tiene PDF real ni CAE+número reales emitidos por ARCA):
+ *   bloquear la generación local y mostrar "Pendiente de emisión por el estudio".
+ * - Solo habilitar el generador local A4/Ticket para comprobantes `WSFE_AUTO` con `cae`
+ *   y `numeroComprobante` reales.
+ */
+export function resolverAccionPdfComprobante(item = {}) {
+  const estCore = String(item?.estadoCore || item?.estado || '').trim().toUpperCase();
+  const esPendiente =
+    Boolean(item?.esPendienteEstudio) ||
+    estCore === 'PENDIENTE' ||
+    estCore === 'SOLICITADA' ||
+    estCore.includes('PENDIENTE');
+
+  const pdfUrlReal = String(item?.pdfUrlReal || item?.pdfUrl || '').trim();
+  const pdfDriveId = String(item?.pdfDriveId || item?.pdf_drive_id || '').trim();
+  const pedidoCoreId = String(item?.pedidoCoreId || item?.id || '').trim();
+  const pdfProxyPath = String(
+    item?.pdfProxyPath ||
+      ((pdfDriveId || pdfUrlReal) && pedidoCoreId ? `/api/portal/core/pedidos/${pedidoCoreId}/pdf` : '')
+  ).trim();
+  const tienePdfReal = Boolean(item?.tienePdfReal || pdfDriveId || pdfUrlReal);
+
+  if (tienePdfReal) {
+    return {
+      modo: 'PDF_REAL_DRIVE',
+      pedidoId: pedidoCoreId,
+      pdfDriveId,
+      pdfUrlReal,
+      pdfProxyPath
+    };
+  }
+
+  const esManualPlanB =
+    Boolean(item?.esManualPlanB) ||
+    String(item?.origen || '').trim().toUpperCase() === 'MANUAL_PLAN_B';
+
+  const caeClean = String(item?.cae || '').replace(/\D/g, '');
+  const nroClean = String(item?.numeroComprobante || item?.cbteNro || '').trim();
+  const tieneCaeYNroReal =
+    caeClean.length >= 10 &&
+    Boolean(nroClean) &&
+    !/^(S\/N|PENDIENTE|00001-00000001)$/i.test(nroClean);
+
+  if (esPendiente || esManualPlanB || !tieneCaeYNroReal) {
+    return {
+      modo: 'PENDIENTE_ESTUDIO',
+      mensaje: 'Pendiente de emisión por el estudio.'
+    };
+  }
+
+  return {
+    modo: 'GENERADOR_LOCAL_WSFE'
+  };
+}
+
+/**
  * Reutiliza generarComprobantePDF con el diseño personalizado y QR ARCA del cliente.
  * Soporta tanto Factura C (COD. 011) como Nota de Crédito C (COD. 013).
+ * Prohibido generar `_Diseñada.pdf` para pedidos pendientes o sin CAE/número real.
  */
 export async function generarPdfComprobanteDesdeVenta({
   item = {},
   cliente = null,
   permiteDisenoFactura = false
 }) {
+  const accion = resolverAccionPdfComprobante(item);
+  if (accion.modo === 'PENDIENTE_ESTUDIO') {
+    throw new Error(accion.mensaje);
+  }
   const diseno = leerDisenoEfectivoCliente(cliente?.CUIT, cliente, permiteDisenoFactura);
   const metaGuardada = leerMetaFacturaLocal(cliente?.CUIT, {
     cae: item.cae,
@@ -186,26 +251,67 @@ export async function generarPdfComprobanteDesdeVenta({
 export async function descargarPdfComprobanteDesdeVenta({
   item = {},
   cliente = null,
-  permiteDisenoFactura = false
+  permiteDisenoFactura = false,
+  sesion = null,
+  fetchImpl = undefined,
+  coreApiUrl = undefined
 }) {
+  const accion = resolverAccionPdfComprobante(item);
+  if (accion.modo === 'PENDIENTE_ESTUDIO') {
+    throw new Error(accion.mensaje);
+  }
+
+  if (accion.modo === 'PDF_REAL_DRIVE') {
+    const cuit = sesion?.cuit || cliente?.CUIT || '';
+    const pin = sesion?.pin || cliente?.PIN || cliente?.Chat_ID || '';
+    if (accion.pedidoId && cuit && pin) {
+      const realRes = await fetchPdfRealPedidoCore({
+        pedidoId: accion.pedidoId,
+        cuit,
+        pin,
+        download: true,
+        coreApiUrl,
+        ...(fetchImpl ? { fetchImpl } : {})
+      });
+      if (realRes.ok && realRes.blob) {
+        descargarBlob(realRes.blob, realRes.filename);
+        return { filename: realRes.filename, source: 'PDF_REAL_DRIVE' };
+      }
+    }
+    if (accion.pdfUrlReal && typeof window !== 'undefined' && typeof window.open === 'function') {
+      window.open(accion.pdfUrlReal, '_blank', 'noopener,noreferrer');
+      return { filename: 'Comprobante_ARCA.pdf', source: 'PDF_REAL_DRIVE_URL', url: accion.pdfUrlReal };
+    }
+    throw new Error('No se pudo descargar el PDF real del comprobante desde Google Drive.');
+  }
+
   const { blob, filename } = await generarPdfComprobanteDesdeVenta({
     item,
     cliente,
     permiteDisenoFactura
   });
   descargarBlob(blob, filename);
-  return { filename };
+  return { filename, source: 'GENERADOR_LOCAL_WSFE' };
 }
 
 /**
  * Comparte el PDF por Web Share API (móvil/PWA) cuando el navegador admite archivos;
  * si no lo admite, abre enlace wa.me con el resumen del comprobante, monto y CAE.
+ * Para comprobantes con PDF real en Drive, descarga ese PDF real sin invocar `_Diseñada.pdf`.
  */
 export async function compartirComprobantePorWhatsApp({
   item = {},
   cliente = null,
-  permiteDisenoFactura = false
+  permiteDisenoFactura = false,
+  sesion = null,
+  fetchImpl = undefined,
+  coreApiUrl = undefined
 }) {
+  const accion = resolverAccionPdfComprobante(item);
+  if (accion.modo === 'PENDIENTE_ESTUDIO') {
+    throw new Error(accion.mensaje);
+  }
+
   const esNc = esNotaDeCreditoComprobante(item) || Number(item?.cbteTipo) === 13;
   const titulo = `${item.tipoComprobante || (esNc ? 'Nota de Crédito C' : 'Factura C')} ${
     item.numeroComprobante || item.cbteNro || ''
@@ -214,16 +320,36 @@ export async function compartirComprobantePorWhatsApp({
 
   let blob = null;
   let filename = `${titulo.replace(/[^a-zA-Z0-9-_]/g, '_')}.pdf`;
-  try {
-    const resPdf = await generarPdfComprobanteDesdeVenta({
-      item,
-      cliente,
-      permiteDisenoFactura
-    });
-    blob = resPdf.blob;
-    filename = resPdf.filename;
-  } catch {
-    blob = null;
+
+  if (accion.modo === 'PDF_REAL_DRIVE') {
+    const cuit = sesion?.cuit || cliente?.CUIT || '';
+    const pin = sesion?.pin || cliente?.PIN || cliente?.Chat_ID || '';
+    if (accion.pedidoId && cuit && pin) {
+      const realRes = await fetchPdfRealPedidoCore({
+        pedidoId: accion.pedidoId,
+        cuit,
+        pin,
+        download: false,
+        coreApiUrl,
+        ...(fetchImpl ? { fetchImpl } : {})
+      });
+      if (realRes.ok && realRes.blob) {
+        blob = realRes.blob;
+        filename = realRes.filename;
+      }
+    }
+  } else {
+    try {
+      const resPdf = await generarPdfComprobanteDesdeVenta({
+        item,
+        cliente,
+        permiteDisenoFactura
+      });
+      blob = resPdf.blob;
+      filename = resPdf.filename;
+    } catch {
+      blob = null;
+    }
   }
 
   try {
