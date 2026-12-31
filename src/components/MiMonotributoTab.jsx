@@ -949,11 +949,23 @@ export default function MiMonotributoTab({
                 ) : (
                   <button
                     type="button"
-                    disabled={enviandoConstancia}
-                    onClick={() => setModalConstancia(true)}
-                    className="col-span-2 py-2 rounded-xl border border-petroleo/30 bg-white text-petroleo font-extrabold text-[11px]"
+                    disabled={enviandoConstancia || bloqueadoTramitesMora}
+                    title={bloqueadoTramitesMora ? 'Cuenta en modo solo lectura (día 20)' : undefined}
+                    onClick={() => {
+                      if (bloqueadoTramitesMora) return;
+                      setModalConstancia(true);
+                    }}
+                    className={`col-span-2 py-2 rounded-xl border font-extrabold text-[11px] ${
+                      bloqueadoTramitesMora
+                        ? 'border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed'
+                        : 'border-petroleo/30 bg-white text-petroleo'
+                    }`}
                   >
-                    {constanciaPendiente ? 'Solicitud enviada · Ver detalle' : 'Solicitar al estudio'}
+                    {bloqueadoTramitesMora
+                      ? 'Bloqueado (solo lectura · día 20)'
+                      : constanciaPendiente
+                        ? 'Solicitud enviada · Ver detalle'
+                        : 'Solicitar al estudio'}
                   </button>
                 )}
               </div>
@@ -1009,15 +1021,22 @@ export default function MiMonotributoTab({
               ) : (
                 <button
                   type="button"
-                  disabled={enviandoDocTipo === 'F184'}
+                  disabled={enviandoDocTipo === 'F184' || bloqueadoTramitesMora}
+                  title={bloqueadoTramitesMora ? 'Cuenta en modo solo lectura (día 20)' : undefined}
                   onClick={() => handleSolicitarDocEstudio('F184', 'Formulario 184 (F. 184/F)')}
-                  className="w-full py-2 rounded-xl border border-petroleo/30 bg-white text-petroleo font-extrabold text-[11px]"
+                  className={`w-full py-2 rounded-xl border font-extrabold text-[11px] ${
+                    bloqueadoTramitesMora
+                      ? 'border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed'
+                      : 'border-petroleo/30 bg-white text-petroleo'
+                  }`}
                 >
-                  {enviandoDocTipo === 'F184'
-                    ? 'Enviando solicitud...'
-                    : f184Obj?.solicitudPendiente
-                      ? 'Actualización solicitada al estudio'
-                      : 'Solicitar al estudio'}
+                  {bloqueadoTramitesMora
+                    ? 'Bloqueado (solo lectura · día 20)'
+                    : enviandoDocTipo === 'F184'
+                      ? 'Enviando solicitud...'
+                      : f184Obj?.solicitudPendiente
+                        ? 'Actualización solicitada al estudio'
+                        : 'Solicitar al estudio'}
                 </button>
               )}
             </div>
@@ -1099,15 +1118,22 @@ export default function MiMonotributoTab({
               ) : (
                 <button
                   type="button"
-                  disabled={enviandoDocTipo === 'F152'}
+                  disabled={enviandoDocTipo === 'F152' || bloqueadoTramitesMora}
+                  title={bloqueadoTramitesMora ? 'Cuenta en modo solo lectura (día 20)' : undefined}
                   onClick={() => handleSolicitarDocEstudio('F152', 'Credencial F. 152 / F. 1520')}
-                  className="w-full py-2 rounded-xl border border-petroleo/30 bg-white text-petroleo font-extrabold text-[11px]"
+                  className={`w-full py-2 rounded-xl border font-extrabold text-[11px] ${
+                    bloqueadoTramitesMora
+                      ? 'border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed'
+                      : 'border-petroleo/30 bg-white text-petroleo'
+                  }`}
                 >
-                  {enviandoDocTipo === 'F152'
-                    ? 'Enviando solicitud...'
-                    : f152Obj?.solicitudPendiente
-                      ? 'Actualización solicitada al estudio'
-                      : 'Solicitar al estudio'}
+                  {bloqueadoTramitesMora
+                    ? 'Bloqueado (solo lectura · día 20)'
+                    : enviandoDocTipo === 'F152'
+                      ? 'Enviando solicitud...'
+                      : f152Obj?.solicitudPendiente
+                        ? 'Actualización solicitada al estudio'
+                        : 'Solicitar al estudio'}
                 </button>
               )}
             </div>

@@ -712,6 +712,30 @@ export function normalizarPlanInfo(rawPlanInfo = null, rawCliente = {}) {
     rawPlanInfo?.honorarioDescripcion ?? rawCliente?.honorarioDescripcion ?? ''
   ).trim();
 
+  const moraInfoRaw =
+    rawPlanInfo?.moraInfo && typeof rawPlanInfo.moraInfo === 'object'
+      ? rawPlanInfo.moraInfo
+      : rawCliente?.moraInfo && typeof rawCliente.moraInfo === 'object'
+        ? rawCliente.moraInfo
+        : null;
+  const moraEstadoRaw =
+    String(
+      rawPlanInfo?.moraEstado ??
+        moraInfoRaw?.estado ??
+        rawCliente?.moraEstado ??
+        rawCliente?.planEfectivo?.moraEstado ??
+        ''
+    )
+      .trim()
+      .toUpperCase() || null;
+  const soloLecturaMoraRaw = Boolean(
+    rawPlanInfo?.soloLecturaMora ||
+      moraInfoRaw?.soloLecturaMora ||
+      rawCliente?.soloLecturaMora ||
+      rawCliente?.planEfectivo?.soloLecturaMora ||
+      moraEstadoRaw === 'SOLO_LECTURA_DIA_20'
+  );
+
   return {
     codigo: planHabilitado ? codigo : codigoStrict === 'INACTIVO' || estadoPlanNorm === 'INACTIVO' ? 'INACTIVO' : 'SIN_PLAN',
     codigoOperativo: codigo,
@@ -726,6 +750,9 @@ export function normalizarPlanInfo(rawPlanInfo = null, rawCliente = {}) {
     honorarioDescripcion,
     planConfig: planConfigRaw,
     planesComparativa: planesComparativaRaw,
+    moraInfo: moraInfoRaw,
+    moraEstado: moraEstadoRaw || (soloLecturaMoraRaw ? 'SOLO_LECTURA_DIA_20' : 'AL_DIA'),
+    soloLecturaMora: soloLecturaMoraRaw,
     limites: {
       maxFacturasMes:
         limSrc.maxFacturasMes !== undefined
@@ -1108,7 +1135,34 @@ export const normalizarCliente = (raw = {}, index = 0) => {
     vepUltimoPago: raw.vepUltimoPago || null,
     constanciaSolicitadaPendiente: Boolean(raw.constanciaSolicitadaPendiente),
     solicitudConstanciaPendiente: raw.solicitudConstanciaPendiente || null,
-    vencimientoPlan: String(raw.vencimientoPlan || '').trim(),
+    vencimientoPlan: String(
+      raw.vencimientoPlan ?? raw.Vencimiento_Plan_Portal ?? raw.vencimiento_plan_portal ?? ''
+    ).trim(),
+    moraInfo:
+      raw.moraInfo && typeof raw.moraInfo === 'object'
+        ? raw.moraInfo
+        : raw.planInfo?.moraInfo && typeof raw.planInfo.moraInfo === 'object'
+          ? raw.planInfo.moraInfo
+          : null,
+    moraEstado:
+      String(
+        raw.moraEstado ??
+          raw.moraInfo?.estado ??
+          raw.planEfectivo?.moraEstado ??
+          raw.planInfo?.moraEstado ??
+          raw.planInfo?.moraInfo?.estado ??
+          ''
+      )
+        .trim()
+        .toUpperCase() || 'AL_DIA',
+    soloLecturaMora: Boolean(
+      raw.soloLecturaMora ||
+        raw.moraInfo?.soloLecturaMora ||
+        raw.planEfectivo?.soloLecturaMora ||
+        raw.planInfo?.soloLecturaMora ||
+        raw.planInfo?.moraInfo?.soloLecturaMora
+    ),
+    planEfectivo: raw.planEfectivo && typeof raw.planEfectivo === 'object' ? raw.planEfectivo : null,
     Modalidad_ARCA: modalidadArcaRaw,
     Modo_Facturacion: modalidadArcaRaw,
     arcaModo,

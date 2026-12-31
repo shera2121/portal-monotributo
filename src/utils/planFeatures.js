@@ -595,11 +595,150 @@ export function resolvePlanConfig(source) {
   return merged;
 }
 
+export function getFechaArgentinaParts(now = new Date()) {
+  const dt = now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date();
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Argentina/Buenos_Aires',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  }).formatToParts(dt);
+  const year = Number(parts.find((p) => p.type === 'year')?.value || dt.getUTCFullYear());
+  const month = Number(parts.find((p) => p.type === 'month')?.value || dt.getUTCMonth() + 1);
+  const day = Number(parts.find((p) => p.type === 'day')?.value || dt.getUTCDate());
+  const mm = String(month).padStart(2, '0');
+  const dd = String(day).padStart(2, '0');
+  return {
+    year,
+    month,
+    day,
+    isoDate: `${year}-${mm}-${dd}`,
+    periodoYm: `${year}-${mm}`
+  };
+}
+
+export function parseFechaProrrogaIsoAR(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return null;
+  const iso = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+  if (iso) {
+    const y = Number(iso[1]);
+    const m = Number(iso[2]);
+    const d = Number(iso[3]);
+    if (y >= 2000 && m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+      return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    }
+  }
+  const ar = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})/);
+  if (ar) {
+    const d = Number(ar[1]);
+    const m = Number(ar[2]);
+    const y = ar[3].length === 2 ? 2000 + Number(ar[3]) : Number(ar[3]);
+    if (y >= 2000 && m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+      return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    }
+  }
+  return null;
+}
+
+/**
+ * Regla determinística oficial de mora automática en America/Argentina/Buenos_Aires (UTC-3):
+ * - SOLO_LECTURA_DIA_20 = true cuando:
+ *   diaDelMesAR >= 20 AND estadoHonorariosNormalizado !== 'PAGADO' (ni exento)
+ *   AND NO existe Vencimiento_Plan_Portal con fecha válida >= hoyAR.
+ */
+export function evaluarMoraAutomaticaAR({
+  estadoHonorarios = '',
+  vencimientoPlan = '',
+  now = new Date()
+} = {}) {
+  const { day, isoDate, periodoYm } = getFechaArgentinaParts(now);
+  const estNorm = String(estadoHonorarios || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toUpperCase();
+
+  const pagadoOExento =
+    estNorm === 'PAGADO' ||
+    estNorm === 'AL DIA' ||
+    estNorm.includes('CONFIRM') ||
+    estNorm.includes('EXENTO') ||
+    estNorm.includes('BONIFICAD');
+
+  if (pagadoOExento) {
+    return {
+      estado: 'AL_DIA',
+      avisoMora: false,
+      soloLecturaMora: false,
+      diaDelMesAR: day,
+      fechaHoyAR: isoDate,
+      periodoYm,
+      prorrogadoHasta: null,
+      motivo: ''
+    };
+  }
+
+  const vtoIso = parseFechaProrrogaIsoAR(vencimientoPlan);
+  if (vtoIso && vtoIso >= isoDate) {
+    return {
+      estado: 'AL_DIA',
+      avisoMora: false,
+      soloLecturaMora: false,
+      diaDelMesAR: day,
+      fechaHoyAR: isoDate,
+      periodoYm,
+      prorrogadoHasta: vtoIso,
+      motivo: ''
+    };
+  }
+
+  if (day >= 20) {
+    return {
+      estado: 'SOLO_LECTURA_DIA_20',
+      avisoMora: false,
+      soloLecturaMora: true,
+      diaDelMesAR: day,
+      fechaHoyAR: isoDate,
+      periodoYm,
+      prorrogadoHasta: null,
+      motivo:
+        'Tu cuenta está en modo solo lectura por honorarios pendientes del mes en curso (día 20). Podés consultar/descargar tu historial y subir tu comprobante de pago para reactivarla.'
+    };
+  }
+
+  if (day >= 15) {
+    return {
+      estado: 'AVISO_DIA_15',
+      avisoMora: true,
+      soloLecturaMora: false,
+      diaDelMesAR: day,
+      fechaHoyAR: isoDate,
+      periodoYm,
+      prorrogadoHasta: null,
+      motivo:
+        'Recordatorio: tenés honorarios pendientes del mes en curso. Regularizá antes del día 20 para evitar el paso automático a modo solo lectura.'
+    };
+  }
+
+  return {
+    estado: 'AL_DIA',
+    avisoMora: false,
+    soloLecturaMora: false,
+    diaDelMesAR: day,
+    fechaHoyAR: isoDate,
+    periodoYm,
+    prorrogadoHasta: null,
+    motivo: ''
+  };
+}
+
 /**
  * Resuelve el estado de mora automática del cliente (`AL_DIA` | `AVISO_DIA_15` | `SOLO_LECTURA_DIA_20`).
+ * Combina lo reportado por backend + evaluación determinística fail-closed en hora AR (UTC-3).
  * En Modo Demo siempre devuelve `AL_DIA` sin restricciones.
  */
-export function resolveMoraStatus(source, { esSesionDemo = false } = {}) {
+export function resolveMoraStatus(source, { esSesionDemo = false, now } = {}) {
   if (esSesionDemo) {
     return {
       estado: 'AL_DIA',
@@ -635,11 +774,48 @@ export function resolveMoraStatus(source, { esSesionDemo = false } = {}) {
         source?.cliente?.planInfo?.soloLecturaMora
     ) || rawEstado === 'SOLO_LECTURA_DIA_20';
 
-  const estado = soloLecturaFlag
+  let estado = soloLecturaFlag
     ? 'SOLO_LECTURA_DIA_20'
     : rawEstado === 'AVISO_DIA_15'
       ? 'AVISO_DIA_15'
       : 'AL_DIA';
+  let prorrogadoHasta = moraInfo?.prorrogadoHasta || null;
+
+  // Defensa en profundidad fail-closed: si tenemos estadoHonorarios en el payload y el backend
+  // no acreditó pago/exención ni prórroga válida >= hoyAR, evaluamos la regla oficial en UTC-3.
+  const estadoHonPayload = String(
+    source?.cliente?.estadoHonorarios ??
+      source?.estadoHonorarios ??
+      moraInfo?.estadoHonorariosControl ??
+      ''
+  ).trim();
+  const vtoPlanPayload = String(
+    source?.cliente?.vencimientoPlan ??
+      source?.vencimientoPlan ??
+      moraInfo?.prorrogadoHasta ??
+      ''
+  ).trim();
+
+  if (
+    estado !== 'SOLO_LECTURA_DIA_20' &&
+    estadoHonPayload &&
+    moraInfo?.pagadoMes !== true &&
+    moraInfo?.exentoMes !== true
+  ) {
+    const evalLocal = evaluarMoraAutomaticaAR({
+      estadoHonorarios: estadoHonPayload,
+      vencimientoPlan: vtoPlanPayload,
+      now: now || new Date()
+    });
+    if (evalLocal.soloLecturaMora) {
+      estado = 'SOLO_LECTURA_DIA_20';
+      prorrogadoHasta = null;
+    } else if (evalLocal.avisoMora && estado === 'AL_DIA') {
+      estado = 'AVISO_DIA_15';
+    } else if (evalLocal.prorrogadoHasta && !prorrogadoHasta) {
+      prorrogadoHasta = evalLocal.prorrogadoHasta;
+    }
+  }
 
   const motivo =
     String(moraInfo?.motivo || moraInfo?.mensaje || '').trim() ||
@@ -654,7 +830,7 @@ export function resolveMoraStatus(source, { esSesionDemo = false } = {}) {
     avisoMora: estado === 'AVISO_DIA_15',
     soloLecturaMora: estado === 'SOLO_LECTURA_DIA_20',
     motivo,
-    prorrogadoHasta: moraInfo?.prorrogadoHasta || null
+    prorrogadoHasta
   };
 }
 

@@ -641,6 +641,14 @@ export function normalizarComprasCliente(rawCompras, cuitCliente = '', nombreCli
   for (const row of rawCompras) {
     if (!row || typeof row !== 'object') continue;
 
+    // Anulación lógica (A3): excluir comprobantes marcados como ANULADO (p.ej. HON-MMYYYY revertido)
+    const estadoRowNorm = normalizarTextoSinAcentos(
+      String(row.estado ?? row.control ?? row.Control ?? row.estadoFiscal ?? '')
+    ).toUpperCase();
+    if (estadoRowNorm.includes('ANULAD')) {
+      continue;
+    }
+
     if (!coincidePropietarioFila(row, cuitNorm, nombreNorm, camposCuitCompradorCliente)) {
       rechazadosPorCliente += 1;
       continue;
@@ -705,6 +713,31 @@ export function normalizarRespuestaPortal(data, cuitBuscado = '', pinBuscado = '
         data.ARCA_MODO ??
         'COLA_ESTUDIO',
       planInfo: data.cliente.planInfo ?? data.planInfo ?? null,
+      planEfectivo: data.cliente.planEfectivo ?? data.planEfectivo ?? null,
+      moraInfo:
+        data.cliente.moraInfo ??
+        data.moraInfo ??
+        data.cliente.planInfo?.moraInfo ??
+        data.planInfo?.moraInfo ??
+        null,
+      moraEstado:
+        data.cliente.moraEstado ??
+        data.moraEstado ??
+        data.cliente.planEfectivo?.moraEstado ??
+        data.planEfectivo?.moraEstado ??
+        data.cliente.planInfo?.moraEstado ??
+        data.planInfo?.moraEstado ??
+        null,
+      soloLecturaMora: Boolean(
+        data.cliente.soloLecturaMora ||
+          data.soloLecturaMora ||
+          data.cliente.planEfectivo?.soloLecturaMora ||
+          data.planEfectivo?.soloLecturaMora ||
+          data.cliente.planInfo?.soloLecturaMora ||
+          data.planInfo?.soloLecturaMora ||
+          data.cliente.moraInfo?.soloLecturaMora ||
+          data.moraInfo?.soloLecturaMora
+      ),
       planConfig:
         data.cliente.planConfig ??
         data.planConfig ??
@@ -1010,6 +1043,21 @@ export function normalizarRespuestaPortal(data, cuitBuscado = '', pinBuscado = '
 
     return {
       cliente: cli,
+      planInfo: cli.planInfo || null,
+      planEfectivo: cli.planEfectivo || data.planEfectivo || null,
+      moraInfo: cli.moraInfo || data.moraInfo || cli.planInfo?.moraInfo || null,
+      moraEstado:
+        cli.moraEstado ||
+        data.moraEstado ||
+        cli.planInfo?.moraEstado ||
+        cli.planEfectivo?.moraEstado ||
+        'AL_DIA',
+      soloLecturaMora: Boolean(
+        cli.soloLecturaMora ||
+          data.soloLecturaMora ||
+          cli.planInfo?.soloLecturaMora ||
+          cli.planEfectivo?.soloLecturaMora
+      ),
       planConfig: cli.planConfig || null,
       planesComparativa: cli.planesComparativa || null,
       medioPagoMono: cli.medioPagoMono,
