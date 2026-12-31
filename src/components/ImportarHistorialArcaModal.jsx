@@ -26,6 +26,8 @@ export default function ImportarHistorialArcaModal({
   puntoVenta = null,
   ventasApp = [],
   isDemo = false,
+  habilitaSemaforoTopes = true,
+  soloLecturaMora = false,
   onImportComplete = null,
   onCerrar
 }) {
@@ -52,6 +54,7 @@ export default function ImportarHistorialArcaModal({
   if (!abierto) return null;
 
   const busy = sincronizando || subiendoArchivo;
+  const bloqueadoMora = !isDemo && soloLecturaMora;
 
   const handleSincronizarWsfe = async () => {
     setSincronizando(true);
@@ -255,13 +258,25 @@ export default function ImportarHistorialArcaModal({
         </div>
 
         <div className="p-4 sm:p-5 space-y-4 text-xs">
-          {/* Aviso de seguridad sin Clave Fiscal */}
+          {/* Aviso de seguridad sin Clave Fiscal + aclaración Plan 1 / Mora */}
           <div className="rounded-2xl bg-[#FBF8CC]/55 border border-[#0F4C5C]/20 p-3 flex items-start gap-2.5 text-[#0F4C5C]">
             <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5" />
             <p className="font-semibold leading-snug text-[11px]">
-              <strong>Sin pedir tu Clave Fiscal.</strong> Solo traemos tus comprobantes emitidos de los últimos 12 meses para calcular bien tu Semáforo de Monotributo.
+              <strong>Sin pedir tu Clave Fiscal.</strong>{' '}
+              {habilitaSemaforoTopes
+                ? 'Solo traemos tus comprobantes emitidos de los últimos 12 meses para calcular bien tu Semáforo de Monotributo.'
+                : 'En Plan Esencial esta importación sirve únicamente para listar, consultar y duplicar tus comprobantes propios. El Semáforo de topes 12 meses se activa desde Plan Plus.'}
             </p>
           </div>
+
+          {bloqueadoMora && (
+            <div
+              data-testid="importar-arca-bloqueado-mora"
+              className="rounded-2xl bg-red-50 border border-red-300 p-3 text-[11px] font-bold text-red-900"
+            >
+              Tu cuenta está en modo solo lectura por honorarios vencidos (día 20). Regularizá el pago para volver a importar historial desde ARCA.
+            </div>
+          )}
 
           {/* Opción A: WSFE */}
           <div className="rounded-2xl border border-slate-200 bg-slate-50/80 p-3.5 space-y-2.5">
@@ -275,7 +290,7 @@ export default function ImportarHistorialArcaModal({
             </div>
             <button
               type="button"
-              disabled={busy}
+              disabled={busy || bloqueadoMora}
               onClick={handleSincronizarWsfe}
               className="w-full py-2.5 px-3 rounded-xl bg-[#0F4C5C] hover:bg-[#0B3A46] text-white font-extrabold text-xs flex items-center justify-center gap-2 transition disabled:opacity-60"
             >
@@ -315,7 +330,7 @@ export default function ImportarHistorialArcaModal({
 
             <button
               type="button"
-              disabled={busy}
+              disabled={busy || bloqueadoMora}
               onClick={() => fileInputRef.current?.click()}
               className="w-full py-2.5 px-3 rounded-xl bg-[#E36414] hover:bg-[#c8550e] text-white font-extrabold text-xs flex items-center justify-center gap-2 transition disabled:opacity-60"
             >
@@ -389,7 +404,9 @@ export default function ImportarHistorialArcaModal({
                   {resultado.detalle && (
                     <p className="text-[11px] leading-snug opacity-90">{resultado.detalle}</p>
                   )}
-                  {resultado.total12m !== null && resultado.total12m !== undefined && (
+                  {habilitaSemaforoTopes &&
+                    resultado.total12m !== null &&
+                    resultado.total12m !== undefined && (
                     <p className="text-[11px] font-black text-[#0F4C5C]">
                       Total últimos 12 meses: {formatARS(resultado.total12m)}
                     </p>

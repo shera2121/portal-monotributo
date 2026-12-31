@@ -4,8 +4,18 @@ import {
   TOPE_MAXIMO_ANUAL,
   UMBRAL_ALERTA_PREVENTIVA_ART20
 } from '../data/escalasMonotributo.js';
-import { normalizeQuotaLimit } from './planFeatures.js';
-export { normalizeQuotaLimit };
+import {
+  normalizePlanCode,
+  normalizeQuotaLimit,
+  parseCanalesConsultaList,
+  resolveMoraStatus
+} from './planFeatures.js';
+export {
+  normalizePlanCode,
+  normalizeQuotaLimit,
+  parseCanalesConsultaList,
+  resolveMoraStatus
+};
 
 export const parseMontoSeguro = (val, fallback = 0) => {
   if (typeof val === 'number') return Number.isNaN(val) ? fallback : val;

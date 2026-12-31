@@ -35,6 +35,7 @@ export default function GastosTab({
   unidadActiva = null,
   onSeleccionarUnidad,
   modoDemo = false,
+  soloLecturaMora = false,
   sharedFileNonce = 0,
   subTabExterna = '',
   subTabNonce = 0,
@@ -144,6 +145,7 @@ export default function GastosTab({
           unidades={unidades}
           unidadActiva={unidadActiva}
           modoDemo={modoDemo}
+          soloLecturaMora={soloLecturaMora}
           sharedFileNonce={sharedFileNonce}
           gastoFijoPrecargado={gastoFijoPrecargado}
           onConsumirGastoFijoPrecargado={onConsumirGastoFijoPrecargado}

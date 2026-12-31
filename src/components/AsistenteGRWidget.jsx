@@ -54,11 +54,14 @@ function guardarBurbujaCerradaSession() {
 export default function AsistenteGRWidget({
   activeTab = 'inicio',
   subTab = '',
+  cuit = '',
+  pin = '',
   cliente = null,
   contextoApp = null,
   resumenFinanciero = null,
   calculos = null,
   esSesionDemo = false,
+  permiteWhatsapp = true,
   whatsappEstudio = '',
   ocultarBoton = false,
   onNavigateTab,
@@ -204,6 +207,8 @@ export default function AsistenteGRWidget({
     ]);
 
     const respuestaFinal = await resolverConsultaAsistenteConRespaldo({
+      cuit: cuit || cliente?.CUIT || cliente?.cuit || '',
+      pin,
       pregunta: limpio,
       historial: historialPrevio,
       contextoApp,
@@ -365,7 +370,7 @@ export default function AsistenteGRWidget({
                           </button>
                         )}
 
-                        {(m.derivarEstudio || m.recomendarWhatsApp) && m.urlWhatsapp && (
+                        {permiteWhatsapp && (m.derivarEstudio || m.recomendarWhatsApp) && m.urlWhatsapp && (
                           <a
                             href={m.urlWhatsapp}
                             target="_blank"
@@ -458,14 +463,16 @@ export default function AsistenteGRWidget({
             </form>
 
             <div className="flex flex-col gap-1 text-[10px]">
-              <a
-                href={urlWhatsappDirecto}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 font-extrabold text-petroleo hover:text-ladrillo transition w-fit"
-              >
-                <span>¿Duda puntual con tu cuenta? Hablá con el Contador →</span>
-              </a>
+              {permiteWhatsapp && (
+                <a
+                  href={urlWhatsappDirecto}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 font-extrabold text-petroleo hover:text-ladrillo transition w-fit"
+                >
+                  <span>¿Duda puntual con tu cuenta? Hablá con el Contador →</span>
+                </a>
+              )}
               <p className="text-slate-400 font-medium leading-tight">
                 Guía orientativa de la app · Asesoramiento formal a cargo de GR Estudio.
               </p>

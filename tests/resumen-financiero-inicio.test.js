@@ -306,7 +306,7 @@ test('InicioTab respeta jerarquía vertical: semáforo compacto -> botones -> Tu
   assert.match(inicioSrc, /\+ Vender \/ Facturar/);
   assert.match(inicioSrc, /\+ Factura C/);
   assert.match(inicioSrc, /Foto, ticket o PDF/);
-  assert.match(inicioSrc, /Foto o subir PDF/);
+  assert.match(inicioSrc, /minPlanIaGastos\.label/);
   assert.match(inicioSrc, /Incluye \+/);
   assert.match(inicioSrc, /De tus ventas podés gastar o retirar hasta/);
   assert.match(inicioSrc, /Aparte tenés/);

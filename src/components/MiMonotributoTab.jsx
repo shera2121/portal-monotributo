@@ -91,6 +91,7 @@ export default function MiMonotributoTab({
   subTabNonce = 0,
   actualizando = false,
   esSesionDemo = false,
+  soloLecturaMora = false,
   onNotificarAlertaEstudio,
   onGuardarSuscripcionPush,
   onSolicitarVep,
@@ -169,7 +170,17 @@ export default function MiMonotributoTab({
   const planCfg = resolvePlanConfig({ ...(planActivo || {}), planInfo: planActivo, cliente });
   const planesComparativa = resolvePlanesComparativa({ cliente, planInfo: planActivo });
   const simuladorPermitido = isFeatureEnabled(planCfg, 'habilitaSimuladorFacturacion', { esSesionDemo });
+  const permiteSemaforoTopes = isFeatureEnabled(planCfg, 'habilitaSemaforoTopes', { esSesionDemo });
+  const permiteConstanciasEstudio = isFeatureEnabled(planCfg, 'habilitaConstanciasEstudio', { esSesionDemo });
+  const permiteAlertasDfe = isFeatureEnabled(planCfg, 'habilitaAlertasDfe', { esSesionDemo });
+  const permiteWhatsappContador = isFeatureEnabled(planCfg, 'habilitaWhatsappContador', { esSesionDemo });
+  const permiteGestionIntegralDgr = isFeatureEnabled(planCfg, 'habilitaGestionIntegralDgr', { esSesionDemo });
   const minPlanSimulador = findMinPlanForFeature(planesComparativa, 'habilitaSimuladorFacturacion');
+  const minPlanSemaforo = findMinPlanForFeature(planesComparativa, 'habilitaSemaforoTopes');
+  const minPlanConstancias = findMinPlanForFeature(planesComparativa, 'habilitaConstanciasEstudio');
+  const minPlanAlertasDfe = findMinPlanForFeature(planesComparativa, 'habilitaAlertasDfe');
+  const minPlanGestionDgr = findMinPlanForFeature(planesComparativa, 'habilitaGestionIntegralDgr');
+  const bloqueadoTramitesMora = !esSesionDemo && soloLecturaMora;
   const maxFacturasMes = normalizeQuotaLimit(planCfg.maxFacturasMes);
   const maxGastosMes = normalizeQuotaLimit(planCfg.maxGastosMes);
   const maxExtractosMes = normalizeQuotaLimit(planCfg.maxExtractosMes);
@@ -287,6 +298,31 @@ export default function MiMonotributoTab({
 
   const handleEnviarSolicitudVep = async (e) => {
     e.preventDefault();
+    if (bloqueadoTramitesMora) {
+      onToast?.('Tu cuenta está en modo solo lectura (día 20). Regularizá tus honorarios para solicitar nuevos VEPs.', 'error');
+      return;
+    }
+    const esImpuestoDgr =
+      String(vepImpuesto || '').toLowerCase().includes('dgr') ||
+      String(vepImpuesto || '').toLowerCase().includes('ingresos brutos') ||
+      String(vepImpuesto || '').toLowerCase().includes('convenio') ||
+      String(vepImpuesto || '').toLowerCase().includes('otro');
+    if (esImpuestoDgr && !permiteGestionIntegralDgr) {
+      setModalVep(false);
+      onAbrirUpgradePlan?.({
+        motivo: `La liquidación y emisión de VEPs de DGR Salta, IIBB y Convenio Multilateral es exclusiva de ${minPlanGestionDgr.nombreVisible}.`,
+        recursoBloqueado: 'Gestión integral DGR Salta / IIBB / CM'
+      });
+      return;
+    }
+    if (!permiteConstanciasEstudio && !permiteGestionIntegralDgr) {
+      setModalVep(false);
+      onAbrirUpgradePlan?.({
+        motivo: `La solicitud de VEPs al estudio está disponible desde ${minPlanConstancias.nombreVisible}.`,
+        recursoBloqueado: 'Solicitud de VEP al estudio'
+      });
+      return;
+    }
     setEnviandoVep(true);
     try {
       await onSolicitarVep?.({
@@ -331,6 +367,18 @@ export default function MiMonotributoTab({
   };
 
   const handleSolicitarConstancia = async () => {
+    if (bloqueadoTramitesMora) {
+      onToast?.('Tu cuenta está en modo solo lectura (día 20). Regularizá tus honorarios para pedir trámites nuevos.', 'error');
+      return;
+    }
+    if (!permiteConstanciasEstudio) {
+      setModalConstancia(false);
+      onAbrirUpgradePlan?.({
+        motivo: `Las constancias del estudio (Inscripción, F.184, F.152) están disponibles desde ${minPlanConstancias.nombreVisible}.`,
+        recursoBloqueado: 'Constancias del estudio'
+      });
+      return;
+    }
     setEnviandoConstancia(true);
     try {
       await onSolicitarConstancia?.({ tipo: 'Constancia de Monotributo / Inscripción' });
@@ -407,6 +455,17 @@ export default function MiMonotributoTab({
   };
 
   const handleSolicitarDocEstudio = async (tipoDocumento, label) => {
+    if (bloqueadoTramitesMora) {
+      onToast?.('Tu cuenta está en modo solo lectura (día 20). Podés descargar los documentos ya emitidos o subir tu comprobante de pago.', 'error');
+      return;
+    }
+    if (!permiteConstanciasEstudio) {
+      onAbrirUpgradePlan?.({
+        motivo: `La solicitud de ${label} está disponible desde ${minPlanConstancias.nombreVisible}.`,
+        recursoBloqueado: label
+      });
+      return;
+    }
     setEnviandoDocTipo(tipoDocumento);
     try {
       if (onSolicitarDocumento) {
@@ -426,6 +485,17 @@ export default function MiMonotributoTab({
   };
 
   const handleSolicitarActualizacionEstudio = () => {
+    if (bloqueadoTramitesMora) {
+      onToast?.('Tu cuenta está en modo solo lectura (día 20). Regularizá tus honorarios para solicitar cambios.', 'error');
+      return;
+    }
+    if (!permiteWhatsappContador) {
+      onAbrirUpgradePlan?.({
+        motivo: `Las consultas y gestiones directas con GR Estudio por WhatsApp están disponibles desde Plan Plus.`,
+        recursoBloqueado: 'Consultas directas con GR Estudio'
+      });
+      return;
+    }
     const detalleSolicitud = `Solicitud de actualización de unidades / parámetros físicos (${unidades
       .map((u) => `${u.nombreComercial} [${u.tipo} PV ${u.puntoVentaArca}]`)
       .join(', ')})`;
@@ -449,6 +519,17 @@ export default function MiMonotributoTab({
   };
 
   const handleAvisarCambioADebitoAutomatico = () => {
+    if (bloqueadoTramitesMora) {
+      onToast?.('Tu cuenta está en modo solo lectura (día 20). Regularizá tus honorarios para enviar avisos.', 'error');
+      return;
+    }
+    if (!permiteWhatsappContador) {
+      onAbrirUpgradePlan?.({
+        motivo: 'Las consultas directas con GR Estudio por WhatsApp están disponibles desde Plan Plus.',
+        recursoBloqueado: 'Aviso de débito automático al estudio'
+      });
+      return;
+    }
     onNotificarAlertaEstudio?.({
       tipoAlerta: 'SOLICITUD_CAMBIO_DEBITO_AUTOMATICO',
       detalle: 'El contribuyente informó que adhirió o cambió su cuota de Monotributo a débito automático.'
@@ -610,20 +691,46 @@ export default function MiMonotributoTab({
               ) : (
                 <button
                   type="button"
-                  onClick={() => setModalVep(true)}
+                  onClick={() => {
+                    if (!permiteConstanciasEstudio && !permiteGestionIntegralDgr && !vepReal) {
+                      onAbrirUpgradePlan?.({
+                        motivo: `La solicitud y emisión de VEPs desde el estudio está disponible desde ${minPlanConstancias.nombreVisible}.`,
+                        recursoBloqueado: 'Gestión de VEPs al estudio'
+                      });
+                      return;
+                    }
+                    setModalVep(true);
+                  }}
                   className="py-3 px-3 rounded-2xl bg-petroleo hover:bg-petroleo-dark text-white font-extrabold text-xs flex items-center justify-center gap-1.5 shadow-sm transition active:scale-[0.98]"
                 >
-                  <Receipt className="w-4 h-4 shrink-0" />
+                  {!permiteConstanciasEstudio && !permiteGestionIntegralDgr && !vepReal ? (
+                    <Lock className="w-4 h-4 shrink-0 text-amber-200" />
+                  ) : (
+                    <Receipt className="w-4 h-4 shrink-0" />
+                  )}
                   <span>{debitoRechazado ? 'Pedir / Descargar VEP rescate' : 'Pedir / Descargar VEP'}</span>
                 </button>
               )}
 
               <button
                 type="button"
-                onClick={() => setModalConstancia(true)}
+                onClick={() => {
+                  if (!permiteConstanciasEstudio && !constanciaVigenteObj) {
+                    onAbrirUpgradePlan?.({
+                      motivo: `La solicitud y descarga de constancias (Inscripción, F.184 y F.152) está disponible desde ${minPlanConstancias.nombreVisible}.`,
+                      recursoBloqueado: 'Constancias del estudio'
+                    });
+                    return;
+                  }
+                  setModalConstancia(true);
+                }}
                 className="py-3 px-3 rounded-2xl bg-ladrillo hover:bg-ladrillo-dark text-white font-extrabold text-xs flex items-center justify-center gap-1.5 shadow-sm transition active:scale-[0.98]"
               >
-                <FileBadge2 className="w-4 h-4 shrink-0" />
+                {!permiteConstanciasEstudio && !constanciaVigenteObj ? (
+                  <Lock className="w-4 h-4 shrink-0 text-hueso" />
+                ) : (
+                  <FileBadge2 className="w-4 h-4 shrink-0" />
+                )}
                 <span>Constancia Monotributo</span>
               </button>
             </div>
@@ -659,7 +766,8 @@ export default function MiMonotributoTab({
               </button>
             ) : (
               !esExentoCuota &&
-              !debitoRechazado && (
+              !debitoRechazado &&
+              permiteWhatsappContador && (
                 <button
                   type="button"
                   onClick={handleAvisarCambioADebitoAutomatico}
@@ -1089,15 +1197,42 @@ export default function MiMonotributoTab({
             </div>
           </section>
 
-          {/* BUZÓN DE ALERTAS ARCA */}
+          {/* BUZÓN DE ALERTAS ARCA / DFE (EXCLUSIVO PLAN INTEGRAL) */}
           <section className="bg-white rounded-3xl shadow-sm border border-slate-200/80 p-4 space-y-2.5">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-extrabold text-petroleo flex items-center gap-2">
                 <Bell className="w-4 h-4 text-ladrillo" />
-                Buzón de Alertas ARCA ({alertasArca.length})
+                Buzón de Alertas ARCA / DFE {permiteAlertasDfe ? `(${alertasArca.length})` : ''}
               </h3>
             </div>
-            {alertasArca.length === 0 ? (
+            {!permiteAlertasDfe ? (
+              <div
+                data-testid="monotributo-dfe-locked"
+                className="rounded-2xl border border-amber-300 bg-amber-50/75 p-4 text-center space-y-2"
+              >
+                <p className="text-xs font-black text-petroleo inline-flex items-center justify-center gap-1.5">
+                  <Lock className="w-3.5 h-3.5 text-ladrillo" />
+                  Exclusivo {minPlanAlertasDfe.nombreVisible}
+                </p>
+                <p className="text-[11px] font-semibold text-slate-700 leading-snug">
+                  El monitoreo del Domicilio Fiscal Electrónico (DFE) y las alertas ARCA automatizadas están incluidos en <strong>{minPlanAlertasDfe.nombreVisible}</strong>.
+                </p>
+                {onAbrirUpgradePlan && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onAbrirUpgradePlan({
+                        motivo: `El Buzón de Alertas ARCA / DFE está incluido en ${minPlanAlertasDfe.nombreVisible}.`,
+                        recursoBloqueado: 'Buzón de Alertas ARCA / DFE'
+                      })
+                    }
+                    className="px-3.5 py-2 rounded-xl bg-ladrillo text-white font-extrabold text-[11px]"
+                  >
+                    Ver {minPlanAlertasDfe.nombreVisible}
+                  </button>
+                )}
+              </div>
+            ) : alertasArca.length === 0 ? (
               <p className="text-xs text-slate-500 text-center py-4 bg-slate-50 rounded-2xl">
                 No tenés notificaciones pendientes en tu buzón fiscal.
               </p>
@@ -1343,7 +1478,39 @@ export default function MiMonotributoTab({
 
       {/* 2. SUB-PESTAÑA MIS TOPES (SEMÁFORO DE MONOTRIBUTO + SIMULADOR) */}
       {subVista === 'cuanto' && (
-        simuladorAbierto && simuladorPermitido ? (
+        !permiteSemaforoTopes ? (
+          <section
+            data-testid="monotributo-semaforo-locked"
+            className="bg-white rounded-3xl shadow-sm border-2 border-petroleo/20 p-6 text-center space-y-3"
+          >
+            <div className="w-12 h-12 rounded-2xl bg-petroleo text-hueso mx-auto flex items-center justify-center shadow-sm">
+              <Lock className="w-6 h-6" />
+            </div>
+            <span className="inline-block text-[10px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-hueso text-petroleo border border-hueso-border">
+              {minPlanSemaforo.label}
+            </span>
+            <h3 className="text-base font-black text-petroleo">
+              Semáforo de Monotributo y Alertas de Recategorización
+            </h3>
+            <p className="text-xs font-semibold text-slate-600 max-w-md mx-auto leading-relaxed">
+              El seguimiento de topes de los últimos 12 meses, el control de compras Art. 20 (40%/80%) y el Simulador de Recategorización se activan desde <strong>{minPlanSemaforo.nombreVisible}</strong>.
+            </p>
+            {onAbrirUpgradePlan && (
+              <button
+                type="button"
+                onClick={() =>
+                  onAbrirUpgradePlan({
+                    motivo: `El Semáforo de Monotributo 12 meses y el Simulador de Recategorización se activan desde ${minPlanSemaforo.nombreVisible}.`,
+                    recursoBloqueado: 'Semáforo de Monotributo (12 meses)'
+                  })
+                }
+                className="px-5 py-3 rounded-2xl bg-ladrillo hover:bg-ladrillo-dark text-white font-black text-xs transition shadow-sm"
+              >
+                Mejorar a {minPlanSemaforo.nombreVisible}
+              </button>
+            )}
+          </section>
+        ) : simuladorAbierto && simuladorPermitido ? (
           <div className="space-y-3">
             <button
               type="button"
@@ -1754,14 +1921,16 @@ export default function MiMonotributoTab({
             )}
 
             <div className="space-y-2">
-              <button
-                type="button"
-                onClick={handleSolicitarActualizacionEstudio}
-                className="w-full py-2.5 px-3 rounded-xl border border-petroleo/30 bg-white hover:bg-petroleo-50/50 text-petroleo font-extrabold text-xs inline-flex items-center justify-center gap-1.5 transition"
-              >
-                <MessageCircle className="w-4 h-4 text-ladrillo" />
-                <span>Solicitar nueva unidad o actualización al Estudio</span>
-              </button>
+              {permiteWhatsappContador && (
+                <button
+                  type="button"
+                  onClick={handleSolicitarActualizacionEstudio}
+                  className="w-full py-2.5 px-3 rounded-xl border border-petroleo/30 bg-white hover:bg-petroleo-50/50 text-petroleo font-extrabold text-xs inline-flex items-center justify-center gap-1.5 transition"
+                >
+                  <MessageCircle className="w-4 h-4 text-ladrillo" />
+                  <span>Solicitar nueva unidad o actualización al Estudio</span>
+                </button>
+              )}
               {unidades.length >= maxUnidadesPlan && onAbrirUpgradePlan && (
                 <p className="text-[10px] text-center text-slate-600">
                   ¿Necesitás habilitar más unidades de explotación?{' '}
@@ -1852,10 +2021,25 @@ export default function MiMonotributoTab({
                     onChange={(e) => setVepImpuesto(e.target.value)}
                     className="w-full px-3 py-2.5 rounded-xl border border-slate-300 font-bold"
                   >
-                    {IMPUESTOS_VEP.map((imp) => (
-                      <option key={imp} value={imp}>{imp}</option>
-                    ))}
+                    {IMPUESTOS_VEP.map((imp) => {
+                      const esDgrOpt = imp !== 'Monotributo';
+                      return (
+                        <option key={imp} value={imp}>
+                          {esDgrOpt && !permiteGestionIntegralDgr
+                            ? `${imp} (🔒 Exclusivo ${minPlanGestionDgr.nombreVisible})`
+                            : imp}
+                        </option>
+                      );
+                    })}
                   </select>
+                  {vepImpuesto !== 'Monotributo' && !permiteGestionIntegralDgr && (
+                    <p
+                      data-testid="vep-dgr-locked-notice"
+                      className="mt-1.5 text-[11px] font-bold text-amber-900 bg-amber-50 border border-amber-200 rounded-xl px-2.5 py-1.5"
+                    >
+                      🔒 Los VEPs de DGR Salta, IIBB y Convenio Multilateral son exclusivos de {minPlanGestionDgr.nombreVisible}.
+                    </p>
+                  )}
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   <div>

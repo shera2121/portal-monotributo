@@ -98,6 +98,7 @@ export default function VentasTab({
   onCerrarCajaDiaria,
   onReabrirCajaDiaria = null,
   isDemo = false,
+  soloLecturaMora = false,
   onNotificarAlertaEstudio,
   onSolicitarFactura,
   onGuardarPdfEstilizado,
@@ -185,7 +186,19 @@ export default function VentasTab({
     }
   };
 
+  const bloquearAccionMora = (accionLabel = 'esta operación') => {
+    if (!isDemo && soloLecturaMora) {
+      onToast?.(
+        `Tu cuenta está en modo solo lectura (día 20). Regularizá tus honorarios para realizar ${accionLabel}.`,
+        'error'
+      );
+      return true;
+    }
+    return false;
+  };
+
   const handleGuardarBorrador = async ({ id, payload }) => {
+    if (bloquearAccionMora('guardar borradores')) return null;
     const res = await guardarBorradorFactura({
       cuit: cliente?.CUIT || '',
       pin: sesionPin,
@@ -199,6 +212,7 @@ export default function VentasTab({
 
   const handleEliminarBorrador = async ({ id, silencioso = false }) => {
     if (!id) return;
+    if (bloquearAccionMora('modificar borradores')) return;
     setProcesandoBorradorColaId(id);
     try {
       await eliminarBorradorFactura({
@@ -218,6 +232,7 @@ export default function VentasTab({
 
   const handleEditarBorrador = (draft) => {
     if (!draft?.payload) return;
+    if (bloquearAccionMora('editar borradores')) return;
     setPrefillVenta({
       ...draft.payload,
       borradorId: draft.id,
@@ -230,6 +245,7 @@ export default function VentasTab({
   };
 
   const handleEncolarFacturaArca = async ({ clientRequestId, payload, lastError }) => {
+    if (bloquearAccionMora('encolar facturas')) return null;
     const res = await encolarFacturaArca({
       cuit: cliente?.CUIT || '',
       pin: sesionPin,
@@ -245,6 +261,7 @@ export default function VentasTab({
 
   const handleReintentarCola = async (item) => {
     if (!item?.clientRequestId) return;
+    if (bloquearAccionMora('reintentar la cola ARCA')) return;
     setProcesandoBorradorColaId(item.clientRequestId);
     try {
       const res = await reintentarFacturaColaArca({
@@ -274,6 +291,7 @@ export default function VentasTab({
 
   const handleCancelarCola = async (item) => {
     if (!item?.clientRequestId) return;
+    if (bloquearAccionMora('modificar la cola ARCA')) return;
     setProcesandoBorradorColaId(item.clientRequestId);
     try {
       await cancelarFacturaColaArca({

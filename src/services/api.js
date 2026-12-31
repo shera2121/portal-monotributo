@@ -3514,9 +3514,11 @@ export async function guardarUnidadesExplotacionBackend({
 
 /**
  * 9. Consulta al Asistente GR (IA cascada Gemma 4 / Gemini + contextoApp + Drive KB).
- * Solo envía el snapshot visible en pantalla (contextoApp) sin PIN ni planillas ajenas.
+ * Envía cuit y pin autenticados para validar plan (`habilitaAsistenteGrIa`) y mora en Bot 1 (fail-closed).
  */
 export async function consultarAsistenteGR({
+  cuit = '',
+  pin = '',
   pregunta = '',
   historial = [],
   contextoApp = null,
@@ -3530,6 +3532,9 @@ export async function consultarAsistenteGR({
       error: 'Modo Demo activo: usando motor local instantáneo.'
     };
   }
+
+  const cuitLimpio = cleanCUIT(cuit);
+  const pinLimpio = String(pin || '').trim();
 
   const urlBase = obtenerAppsScriptUrl();
   if (!urlBase || !urlBase.startsWith('https://script.google.com/')) {
@@ -3567,7 +3572,11 @@ export async function consultarAsistenteGR({
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
       body: JSON.stringify({
         action: 'asistente_gr',
+        cuit: cuitLimpio,
+        pin: pinLimpio,
         payload: {
+          cuit: cuitLimpio,
+          pin: pinLimpio,
           pregunta: String(pregunta || '').trim().slice(0, 600),
           historial: historialCorto,
           contextoApp: contextoApp && typeof contextoApp === 'object' ? contextoApp : null

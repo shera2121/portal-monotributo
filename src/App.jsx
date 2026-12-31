@@ -106,6 +106,7 @@ import { construirContextoAsistenteApp } from './utils/contextoAsistenteApp.js';
 import {
   findMinPlanForFeature,
   isFeatureEnabled,
+  resolveMoraStatus,
   resolvePlanConfig,
   resolvePlanesComparativa
 } from './utils/planFeatures.js';
@@ -989,6 +990,41 @@ function ClientPortalApp() {
 
   const clienteActual = portalData?.cliente || null;
   const esSesionDemo = Boolean(sesion?.isDemo || portalData?.isDemo || modoDemo);
+  const planCfgActual = useMemo(
+    () =>
+      resolvePlanConfig({
+        ...(portalData || {}),
+        cliente: clienteActual,
+        planInfo: clienteActual?.planInfo || portalData?.planInfo || null
+      }),
+    [portalData, clienteActual]
+  );
+  const permiteWhatsappContador = isFeatureEnabled(planCfgActual, 'habilitaWhatsappContador', {
+    esSesionDemo
+  });
+  const permiteAsistenteGr = isFeatureEnabled(planCfgActual, 'habilitaAsistenteGrIa', {
+    esSesionDemo
+  });
+  const permiteSemaforoTopes = isFeatureEnabled(planCfgActual, 'habilitaSemaforoTopes', {
+    esSesionDemo
+  });
+  const moraStatus = useMemo(
+    () => resolveMoraStatus(portalData || clienteActual, { esSesionDemo }),
+    [portalData, clienteActual, esSesionDemo]
+  );
+  const soloLecturaMora = moraStatus.soloLecturaMora;
+  const ultimoRefreshVisibleRef = useRef(0);
+
+  const verificarBloqueoMoraUi = (accionTexto = 'realizar esta acción') => {
+    if (!esSesionDemo && soloLecturaMora) {
+      mostrarToast(
+        `Tu cuenta está en modo solo lectura (día 20). Regularizá tus honorarios en Mi Monotributo para ${accionTexto}.`,
+        'error'
+      );
+      return true;
+    }
+    return false;
+  };
 
   const handleIngresarModoDemo = async () => {
     await cargarDatosCliente({
@@ -1074,11 +1110,19 @@ function ClientPortalApp() {
     const onVisChange = () => {
       if (document.visibilityState === 'visible') {
         verificarArchivoCompartido();
+        // Refresh silencioso al volver a la pestaña (throttle 30 s) para reflejar cambios de plan o mora al instante
+        if (!esSesionDemo && sesion && portalData) {
+          const ahoraMs = Date.now();
+          if (ahoraMs - ultimoRefreshVisibleRef.current > 30000) {
+            ultimoRefreshVisibleRef.current = ahoraMs;
+            void cargarDatosCliente(sesion, { silencioso: true, refrescoFondo: true });
+          }
+        }
       }
     };
     document.addEventListener('visibilitychange', onVisChange);
     return () => document.removeEventListener('visibilitychange', onVisChange);
-  }, [clienteActual?.CUIT, consentimientoActual.requerido]);
+  }, [clienteActual?.CUIT, consentimientoActual.requerido, esSesionDemo, sesion, Boolean(portalData)]);
 
   const handleRegistrarConsentimiento = async (datosAceptacion) => {
     if (!sesion || !clienteActual) return;
@@ -1494,6 +1538,7 @@ function ClientPortalApp() {
 
   const handleAgregarMovimientoCuaderno = async (data) => {
     if (!clienteActual) return null;
+    if (verificarBloqueoMoraUi('anotar movimientos en caja')) return null;
     const { nuevo, movimientos } = agregarMovimientoCuaderno(clienteActual.CUIT, data, {
       isDemo: esSesionDemo
     });
@@ -1606,6 +1651,7 @@ function ClientPortalApp() {
 
   const handleCerrarCajaDiaria = async (resumen) => {
     if (!clienteActual) return null;
+    if (verificarBloqueoMoraUi('cerrar la caja diaria')) return null;
     let errorRemoto = null;
     try {
       await cerrarCajaDiaria({
@@ -1715,6 +1761,7 @@ function ClientPortalApp() {
 
   const handleNotificarAlertaEstudio = async (alertaPayload) => {
     if (!clienteActual) return;
+    if (verificarBloqueoMoraUi('enviar avisos al estudio')) return;
     void notificarAlertaEstudio({
       cuit: sesion?.cuit || clienteActual.CUIT,
       pin: sesion?.pin || '',
@@ -1889,6 +1936,7 @@ function ClientPortalApp() {
   };
 
   const handleSolicitarVep = async (payload) => {
+    if (verificarBloqueoMoraUi('solicitar VEPs al estudio')) return;
     setAccionGlobalMsg('Enviando solicitud...');
     try {
       const res = await requestVep({ cuit: sesion.cuit, pin: sesion.pin, payload });
@@ -1915,6 +1963,7 @@ function ClientPortalApp() {
   };
 
   const handleSolicitarConstancia = async (payload) => {
+    if (verificarBloqueoMoraUi('solicitar constancias')) return;
     setAccionGlobalMsg('Enviando solicitud...');
     try {
       const res = await requestConstancia({ cuit: sesion.cuit, pin: sesion.pin, payload });
@@ -1941,6 +1990,7 @@ function ClientPortalApp() {
   };
 
   const handleSolicitarDocumento = async ({ tipoDocumento, detalle }) => {
+    if (verificarBloqueoMoraUi('solicitar actualizaciones de documentos')) return;
     setAccionGlobalMsg('Enviando solicitud...');
     try {
       const res = await solicitarActualizacionDocumento({
@@ -1973,6 +2023,9 @@ function ClientPortalApp() {
   };
 
   const handleSolicitarFactura = async (payload) => {
+    if (verificarBloqueoMoraUi('emitir comprobantes')) {
+      throw new Error('MORA_SOLO_LECTURA');
+    }
     const arcaModoCliente = String(clienteActual?.arcaModo || '').trim().toUpperCase();
     const esColaGlobal = !arcaModoCliente || arcaModoCliente === 'COLA_ESTUDIO';
     const derivaAEstudioManual = Boolean(payload?.forzarColaManual || payload?.forzarColaEstudio);
@@ -2044,6 +2097,16 @@ function ClientPortalApp() {
   };
 
   const handleSubirComprobante = async (payload) => {
+    const tipoOpSub = String(payload?.tipoOperacion || '').toUpperCase();
+    const clasifSub = String(payload?.clasificacion || '').toLowerCase();
+    const esComprobantePagoRegularizacion =
+      tipoOpSub === 'PAGO_VEP' ||
+      tipoOpSub === 'PAGO_HONORARIOS' ||
+      clasifSub.includes('pago vep') ||
+      clasifSub.includes('honorario');
+    if (!esComprobantePagoRegularizacion && verificarBloqueoMoraUi('subir gastos o extractos')) {
+      throw new Error('MORA_SOLO_LECTURA');
+    }
     const { _ocrTelemetria = null, ...payloadLimpio } = payload || {};
     const tUploadInicio = Date.now();
     try {
@@ -2440,17 +2503,19 @@ function ClientPortalApp() {
               </nav>
             </div>
 
-            {/* Pie de barra lateral PC: Consultar al Estudio + Actualizar + Cerrar sesión */}
+            {/* Pie de barra lateral PC: Consultar al Estudio (solo si plan habilita WhatsApp) + Actualizar + Cerrar sesión */}
             <div className="p-3 border-t border-slate-200/80 space-y-2 bg-[#F8FAFC]">
-              <a
-                href={urlConsultarEstudio}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="w-full py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-sm transition"
-              >
-                <MessageCircle className="w-3.5 h-3.5 shrink-0" />
-                <span>Consultar al Estudio</span>
-              </a>
+              {permiteWhatsappContador && (
+                <a
+                  href={urlConsultarEstudio}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-sm transition"
+                >
+                  <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+                  <span>Consultar al Estudio</span>
+                </a>
+              )}
 
               <div className="flex items-center gap-1.5">
                 <button
@@ -2526,16 +2591,18 @@ function ClientPortalApp() {
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">
-                <a
-                  href={urlConsultarEstudio}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  title="Consultar al Estudio por WhatsApp"
-                  className="min-h-[40px] inline-flex items-center gap-1.5 text-xs font-extrabold bg-emerald-500/20 hover:bg-emerald-500/35 text-[#F8FAFC] px-2.5 py-2 rounded-xl border border-emerald-300/35 transition"
-                >
-                  <MessageCircle className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
-                  <span>Estudio</span>
-                </a>
+                {permiteWhatsappContador && (
+                  <a
+                    href={urlConsultarEstudio}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title="Consultar al Estudio por WhatsApp"
+                    className="min-h-[40px] inline-flex items-center gap-1.5 text-xs font-extrabold bg-emerald-500/20 hover:bg-emerald-500/35 text-[#F8FAFC] px-2.5 py-2 rounded-xl border border-emerald-300/35 transition"
+                  >
+                    <MessageCircle className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+                    <span>Estudio</span>
+                  </a>
+                )}
 
                 <button
                   type="button"
@@ -2677,6 +2744,69 @@ function ClientPortalApp() {
           <main
             className="flex-1 w-full max-w-xl lg:max-w-6xl mx-auto px-4 lg:px-6 pt-4 lg:py-6 pb-36 lg:pb-12 pb-mobile-nav"
           >
+            {/* BANNER DE MORA AUTOMÁTICA (DÍA 15 AVISO / DÍA 20 SOLO LECTURA) */}
+            {!esSesionDemo && moraStatus.soloLecturaMora && (
+              <div
+                role="alert"
+                data-testid="banner-mora-solo-lectura"
+                className="mb-4 rounded-3xl bg-red-50 border-2 border-red-400 shadow-sm p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              >
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <Shield className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+                  <div className="min-w-0 space-y-0.5">
+                    <p className="text-xs font-black uppercase tracking-wide text-red-800">
+                      Modo solo lectura activo (honorarios vencidos · día 20)
+                    </p>
+                    <p className="text-xs font-semibold text-red-950 leading-snug">
+                      {moraStatus.motivo}
+                    </p>
+                    <p className="text-[11px] font-medium text-red-800 leading-snug">
+                      Podés consultar, descargar y compartir tu historial y constancias emitidas. Informá tu pago para reactivar emisión y cargas.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMonotributoSubTabExterna('cuota');
+                    setMonotributoSubTabNonce((n) => n + 1);
+                    setTabActiva('monotributo');
+                  }}
+                  className="shrink-0 px-4 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-black shadow-sm transition"
+                >
+                  Subir comprobante de pago
+                </button>
+              </div>
+            )}
+
+            {!esSesionDemo && moraStatus.avisoMora && !moraStatus.soloLecturaMora && (
+              <div
+                role="status"
+                data-testid="banner-mora-aviso-15"
+                className="mb-4 rounded-3xl bg-amber-50 border-2 border-amber-300 shadow-sm p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+              >
+                <div className="min-w-0 space-y-0.5">
+                  <p className="text-xs font-black text-amber-950">
+                    Recordatorio de honorarios del mes (antes del día 20)
+                  </p>
+                  <p className="text-[11px] font-semibold text-amber-900 leading-snug">
+                    {moraStatus.motivo}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMonotributoSubTabExterna('cuota');
+                    setMonotributoSubTabNonce((n) => n + 1);
+                    setTabActiva('monotributo');
+                  }}
+                  className="shrink-0 px-3.5 py-2 rounded-xl bg-ladrillo hover:bg-ladrillo-dark text-white text-xs font-extrabold transition"
+                >
+                  Informar pago
+                </button>
+              </div>
+            )}
+
             {/* BANNER PARA ACTIVAR HUELLA / ROSTRO / PIN DEL CELULAR TRAS INICIAR SESIÓN */}
             {biometriaDisponible &&
               !bannerBiometriaOculto &&
@@ -2868,6 +2998,7 @@ function ClientPortalApp() {
                 onCerrarCajaDiaria={handleCerrarCajaDiaria}
                 onReabrirCajaDiaria={handleReabrirCajaDiaria}
                 isDemo={esSesionDemo}
+                soloLecturaMora={soloLecturaMora}
                 onNotificarAlertaEstudio={handleNotificarAlertaEstudio}
                 onSolicitarFactura={handleSolicitarFactura}
                 onGuardarPdfEstilizado={(pdfPayload) =>
@@ -2888,7 +3019,10 @@ function ClientPortalApp() {
                 onRefrescar={handleRefrescar}
                 actualizando={cargando}
                 onAbrirUpgradePlan={abrirUpgradePlan}
-                onAbrirImportarHistorialArca={() => setModalImportarArcaAbierto(true)}
+                onAbrirImportarHistorialArca={() => {
+                  if (verificarBloqueoMoraUi('importar historial ARCA')) return;
+                  setModalImportarArcaAbierto(true);
+                }}
                 tema={tema}
                 onToggleTema={handleToggleTema}
                 onToast={mostrarToast}
@@ -2913,6 +3047,7 @@ function ClientPortalApp() {
                 unidadActiva={unidadActiva}
                 onSeleccionarUnidad={(u) => u?.id && setUnidadActivaId(u.id)}
                 modoDemo={esSesionDemo}
+                soloLecturaMora={soloLecturaMora}
                 sharedFileNonce={sharedFileNonce}
                 subTabExterna={gastosSubTabExterna}
                 subTabNonce={gastosSubTabNonce}
@@ -2967,6 +3102,7 @@ function ClientPortalApp() {
                 subTabNonce={monotributoSubTabNonce}
                 actualizando={cargando}
                 esSesionDemo={esSesionDemo}
+                soloLecturaMora={soloLecturaMora}
                 onActualizarInforme={handleRefrescar}
                 onNotificarAlertaEstudio={handleNotificarAlertaEstudio}
                 onGuardarSuscripcionPush={(subData) =>
@@ -2984,7 +3120,10 @@ function ClientPortalApp() {
                 ultimaConstanciaPago={portalData?.ultimaConstanciaPago || clienteActual?.ultimaConstanciaPago || null}
                 onSubirComprobante={handleSubirComprobante}
                 onAbrirUpgradePlan={abrirUpgradePlan}
-                onAbrirImportarHistorialArca={() => setModalImportarArcaAbierto(true)}
+                onAbrirImportarHistorialArca={() => {
+                  if (verificarBloqueoMoraUi('importar historial ARCA')) return;
+                  setModalImportarArcaAbierto(true);
+                }}
                 onToast={mostrarToast}
               />
               </ErrorBoundary>
@@ -3024,15 +3163,17 @@ function ClientPortalApp() {
                   <span>Legal y Privacidad (v2.1)</span>
                 </button>
 
-                <a
-                  href={urlConsultarEstudio}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 font-bold text-emerald-700 hover:text-emerald-900 hover:underline transition"
-                >
-                  <MessageCircle className="w-3.5 h-3.5" />
-                  <span>Consultar al Estudio</span>
-                </a>
+                {permiteWhatsappContador && (
+                  <a
+                    href={urlConsultarEstudio}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 font-bold text-emerald-700 hover:text-emerald-900 hover:underline transition"
+                  >
+                    <MessageCircle className="w-3.5 h-3.5" />
+                    <span>Consultar al Estudio</span>
+                  </a>
+                )}
 
                 <span className="font-mono text-[10px] text-slate-400">v2.3-ia</span>
               </div>
@@ -3078,15 +3219,18 @@ function ClientPortalApp() {
           />
 
           {/* ASISTENTE CONTABLE Y DE AYUDA FLOTANTE ("ASISTENTE GR") */}
-          {isFeatureEnabled(clienteActual, 'habilitaAsistenteGrIa', { esSesionDemo }) && (
+          {permiteAsistenteGr && !soloLecturaMora && (
           <AsistenteGRWidget
             activeTab={tabActiva}
             subTab={subTabActualAsistente}
+            cuit={sesion?.cuit || clienteActual.CUIT}
+            pin={sesion?.pin || ''}
             cliente={clienteActual}
             contextoApp={contextoAsistenteApp}
             resumenFinanciero={resumenFinancieroActual}
             calculos={calculosReales}
             esSesionDemo={esSesionDemo}
+            permiteWhatsapp={permiteWhatsappContador}
             whatsappEstudio={
               clienteActual?.whatsappEstudio ||
               clienteActual?.telefonoEstudio ||
@@ -3147,13 +3291,19 @@ function ClientPortalApp() {
           puntoVenta={clienteActual?.Punto_Venta || clienteActual?.puntoVentaWs || null}
           ventasApp={portalData?.ventas || []}
           isDemo={esSesionDemo}
+          habilitaSemaforoTopes={permiteSemaforoTopes}
+          soloLecturaMora={soloLecturaMora}
           onImportComplete={async () => {
             await cargarHistorialArca(
               sesion?.cuit || clienteActual.CUIT,
               sesion?.pin || '',
               esSesionDemo
             );
-            mostrarToast('Historial ARCA actualizado en tus 12 meses.');
+            mostrarToast(
+              permiteSemaforoTopes
+                ? 'Historial ARCA actualizado en tus 12 meses.'
+                : 'Historial ARCA importado para consulta y duplicado de comprobantes.'
+            );
           }}
           onCerrar={() => setModalImportarArcaAbierto(false)}
         />

@@ -343,19 +343,21 @@ test('parsearRespuestaRemotaAsistente sanitiza respuesta IA, normaliza acciones 
   assert.equal(parsearRespuestaRemotaAsistente(null), null);
 });
 
-test('Backend Bot1 AsistenteGR.js no accede jamás a planillas internas del estudio y sanitiza fuentes', () => {
+test('Backend Bot1 AsistenteGR.js valida autenticación/plan sin leer planillas internas ajenas y sanitiza fuentes', () => {
   const botSrc = fs.readFileSync(
     path.resolve(process.cwd(), '..', 'apps-script-prod', 'AsistenteGR.js'),
     'utf8'
   );
-  // Sin lecturas de planillas maestras del estudio
-  assert.equal(/SpreadsheetApp\.getActiveSpreadsheet/.test(botSrc), false);
-  assert.equal(/pwaObtenerSpreadsheetActivo_/.test(botSrc), false);
+  // Sin lecturas de planillas maestras o datos contables ajenos para el prompt IA
   assert.equal(/EXCEL_MAESTRO/.test(botSrc), false);
   assert.equal(/Directorio Clientes/.test(botSrc), false);
   assert.equal(/Control de Vencimientos/.test(botSrc), false);
   assert.equal(/Control de Alertas/.test(botSrc), false);
   assert.equal(/Registro de Comprobantes/.test(botSrc), false);
+  // Exige autenticación y validación de plan fail-closed (Lote 2)
+  assert.match(botSrc, /pwaAutenticarCliente/);
+  assert.match(botSrc, /pwaValidarAccesoYLimiteRecurso_/);
+  assert.match(botSrc, /AUTH_REQUIRED/);
 
   assert.match(botSrc, /CARPETA_KB_MONOTRIBUTO_ID/);
   assert.match(botSrc, /gemma-4-26b-a4b-it/);

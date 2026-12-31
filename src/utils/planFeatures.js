@@ -27,31 +27,39 @@ export const DEFAULT_PLANES_COMPARATIVA = [
     badgeDestacado: '',
     honorarioMensualArs: 15000,
     honorarioDescripcion: '$15.000/mes (1 al 5) · $18.000 lista · Plan Esencial',
-    descripcionCorta: '$15.000 del 1 al 5 · $18.000 lista · Facturación mensual esencial y presupuestos.',
-    notaServiciosExtra: 'Hasta 30 facturas/mes y presupuestos PDF. Sin conexión automática Mercado Pago ni carga de gastos OCR.',
+    descripcionCorta:
+      '$15.000 del 1 al 5 · $18.000 lista · Fact. C y NC C ilimitadas, voz, logo propio, Ticket 58/80 mm y Mercado Pago.',
+    notaServiciosExtra:
+      'Solo App: facturación ilimitada, dictado por voz, marca propia, Ticket 58/80 mm, Caja Rápida y Mercado Pago. Sin IA de gastos, Asistente GR, Semáforo ni consultas al estudio.',
     maxUnidadesExplotacion: 1,
-    maxFacturasMes: 30,
+    maxFacturasMes: null,
     maxGastosMes: 0,
     maxExtractosMes: 0,
     maxClientesAgenda: 20,
     habilitaSimuladorFacturacion: false,
     habilitaCuadernoCaja: true,
-    habilitaAgruparVentasDia: false,
+    habilitaAgruparVentasDia: true,
     habilitaPresupuestosPdf: true,
-    habilitaDisenoFactura: false,
-    habilitaMercadoPago: false,
+    habilitaDisenoFactura: true,
+    habilitaMercadoPago: true,
     habilitaEvaluadorPrestamos: false,
-    habilitaGastosFijos: true,
+    habilitaGastosFijos: false,
     habilitaSubidaExtractos: false,
     habilitaLecturaIaGastos: false,
-    habilitaDictadoVoz: false,
-    habilitaAsistenteGrIa: true,
+    habilitaDictadoVoz: true,
+    habilitaAsistenteGrIa: false,
     habilitaModoPc: true,
+    habilitaSemaforoTopes: false,
+    habilitaConstanciasEstudio: false,
+    habilitaAlertasDfe: false,
+    habilitaWhatsappContador: false,
+    habilitaGestionIntegralDgr: false,
     prioridadConsulta: 'ESTANDAR',
-    etiquetaPrioridad: 'Estándar · 24–48 hs hábiles',
+    etiquetaPrioridad: 'Solo App (autogestión sin consultas al estudio)',
     slaHorasHabiles: 48,
-    canalesConsulta: 'WhatsApp · Asistente GR',
-    destacado: 'Ideal para arrancar ordenado'
+    canalesConsulta: '',
+    canalesConsultaList: [],
+    destacado: 'Solo App · Facturá y cobrá sin topes'
   },
   {
     codigoPlan: 'PLUS',
@@ -61,12 +69,14 @@ export const DEFAULT_PLANES_COMPARATIVA = [
     badgeDestacado: 'Más elegido',
     honorarioMensualArs: 45000,
     honorarioDescripcion: '$45.000/mes (1 al 5) · $49.000 lista · Plan Plus',
-    descripcionCorta: '$45.000 del 1 al 5 · $49.000 lista · Fact. ilimitadas, Mercado Pago y gastos OCR.',
-    notaServiciosExtra: 'Facturación ilimitada, conexión automática Mercado Pago, carga de gastos OCR, presupuestos con marca y simulador.',
+    descripcionCorta:
+      '$45.000 del 1 al 5 · $49.000 lista · Todo Plan Esencial + 60 gastos OCR/mes, Semáforo 12m, Asistente GR, Constancias y WhatsApp.',
+    notaServiciosExtra:
+      'App Full + Consultas: hasta 60 gastos OCR/mes, Asistente GR IA, Semáforo 12 meses, Constancias y consultas por WhatsApp. Extractos Banco/MP, Alertas DFE y DGR Salta/CM exclusivos Plan Integral.',
     maxUnidadesExplotacion: 2,
     maxFacturasMes: null,
     maxGastosMes: 60,
-    maxExtractosMes: 4,
+    maxExtractosMes: 0,
     maxClientesAgenda: 50,
     habilitaSimuladorFacturacion: true,
     habilitaCuadernoCaja: true,
@@ -76,16 +86,22 @@ export const DEFAULT_PLANES_COMPARATIVA = [
     habilitaMercadoPago: true,
     habilitaEvaluadorPrestamos: true,
     habilitaGastosFijos: true,
-    habilitaSubidaExtractos: true,
+    habilitaSubidaExtractos: false,
     habilitaLecturaIaGastos: true,
     habilitaDictadoVoz: true,
     habilitaAsistenteGrIa: true,
     habilitaModoPc: true,
+    habilitaSemaforoTopes: true,
+    habilitaConstanciasEstudio: true,
+    habilitaAlertasDfe: false,
+    habilitaWhatsappContador: true,
+    habilitaGestionIntegralDgr: false,
     prioridadConsulta: 'PRIORITARIA',
-    etiquetaPrioridad: 'Prioritaria · Menos de 24 hs hábiles',
+    etiquetaPrioridad: 'Consultas orientativas · Horario comercial',
     slaHorasHabiles: 24,
-    canalesConsulta: 'WhatsApp · Asistente GR · Email',
-    destacado: 'Automatizá tickets con IA y dictado'
+    canalesConsulta: 'WhatsApp · Asistente GR',
+    canalesConsultaList: ['WhatsApp', 'Asistente GR'],
+    destacado: 'App Full + 60 gastos OCR y Semáforo 12m'
   },
   {
     codigoPlan: 'ELITE',
@@ -94,9 +110,11 @@ export const DEFAULT_PLANES_COMPARATIVA = [
     ordenVisual: 3,
     badgeDestacado: 'Todo incluido',
     honorarioMensualArs: 0,
-    honorarioDescripcion: 'Consultar honorarios · Plan Integral',
-    descripcionCorta: 'Consultar honorarios · Fact. ilimitadas, acompañamiento integral del estudio y todos los módulos.',
-    notaServiciosExtra: 'Honorario personalizado. Control CCMA prioritario, recategorización semestral, seguimiento IIBB y todos los módulos App GR.',
+    honorarioDescripcion: 'Honorario a medida · Plan Integral',
+    descripcionCorta:
+      'Honorario a medida · Todo ilimitado: Extractos Banco/MP, Alertas DFE, DGR Salta/IIBB/CM y acompañamiento integral.',
+    notaServiciosExtra:
+      'Plan Integral Estudio: honorario personalizado. Gastos OCR y extractos ilimitados, buzón DFE, DGR Salta/IIBB/CM, recategorización y seguimiento integral del estudio.',
     maxUnidadesExplotacion: 3,
     maxFacturasMes: null,
     maxGastosMes: null,
@@ -115,11 +133,17 @@ export const DEFAULT_PLANES_COMPARATIVA = [
     habilitaDictadoVoz: true,
     habilitaAsistenteGrIa: true,
     habilitaModoPc: true,
+    habilitaSemaforoTopes: true,
+    habilitaConstanciasEstudio: true,
+    habilitaAlertasDfe: true,
+    habilitaWhatsappContador: true,
+    habilitaGestionIntegralDgr: true,
     prioridadConsulta: 'PREFERENCIAL',
     etiquetaPrioridad: 'Preferencial · Atención prioritaria en el día',
     slaHorasHabiles: 8,
-    canalesConsulta: 'WhatsApp · Asistente GR · Email · Llamada',
-    destacado: 'Gestión completa con imagen propia'
+    canalesConsulta: 'WhatsApp · Asistente GR',
+    canalesConsultaList: ['WhatsApp', 'Asistente GR'],
+    destacado: 'Gestión completa + DGR Salta + Extractos'
   }
 ];
 
@@ -136,7 +160,12 @@ export const FEATURE_LABELS_ES = {
   habilitaLecturaIaGastos: 'Lectura automática con IA (OCR)',
   habilitaDictadoVoz: 'Dictado inteligente por voz',
   habilitaAsistenteGrIa: 'Asistente GR con IA',
-  habilitaModoPc: 'Modo PC de escritorio'
+  habilitaModoPc: 'Modo PC de escritorio',
+  habilitaSemaforoTopes: 'Semáforo de Monotributo y alertas de recategorización',
+  habilitaConstanciasEstudio: 'Constancias y documentos del estudio (Inscripción / F.184 / F.152)',
+  habilitaAlertasDfe: 'Buzón de Alertas ARCA / DFE',
+  habilitaWhatsappContador: 'Consultas por WhatsApp con GR Estudio',
+  habilitaGestionIntegralDgr: 'Gestión integral DGR Salta / IIBB / Convenio Multilateral'
 };
 
 const LEGACY_FEATURE_KEY_MAP = {
@@ -152,7 +181,23 @@ const LEGACY_FEATURE_KEY_MAP = {
   habilitaLecturaIaGastos: 'lecturaIaGastos',
   habilitaDictadoVoz: 'dictadoVoz',
   habilitaAsistenteGrIa: 'asistenteGrIa',
-  habilitaModoPc: 'modoPc'
+  habilitaModoPc: 'modoPc',
+  habilitaSemaforoTopes: 'semaforoTopes',
+  habilitaConstanciasEstudio: 'constanciasEstudio',
+  habilitaAlertasDfe: 'alertasDfe',
+  habilitaWhatsappContador: 'whatsappContador',
+  habilitaGestionIntegralDgr: 'gestionIntegralDgr'
+};
+
+const SHEET_HEADER_KEY_MAP = {
+  habilitaDisenoFactura: ['Habilita_Diseno_Factura', 'disenoFactura'],
+  habilitaMercadoPago: ['Habilita_Mercado_Pago', 'mercadoPago'],
+  habilitaLecturaIaGastos: ['Habilita_Lectura_IA_Gastos', 'lecturaIaGastos'],
+  habilitaSemaforoTopes: ['Habilita_Semaforo_Topes', 'semaforoTopes'],
+  habilitaConstanciasEstudio: ['Habilita_Constancias_Estudio', 'constanciasEstudio'],
+  habilitaAlertasDfe: ['Habilita_Alertas_DFE', 'alertasDfe'],
+  habilitaWhatsappContador: ['Habilita_WhatsApp_Contador', 'whatsappContador', 'reclamoWhatsapp'],
+  habilitaGestionIntegralDgr: ['Habilita_Gestion_Integral_DGR', 'gestionIntegralDgr']
 };
 
 const LEGACY_VISIBLE_PLAN_NAMES = {
@@ -204,6 +249,7 @@ export function normalizePlanCode(rawCode, fallback = 'BASICO') {
   }
   if (
     clean === 'PLAN_PLUS' ||
+    clean === 'FULL' ||
     clean === 'APP_FULL' ||
     clean === 'APP_FULL_CONSULTAS' ||
     clean.includes('PLUS') ||
@@ -257,13 +303,46 @@ function parseHonorarioMensual(rawVal, fallback) {
   return n;
 }
 
-function formatCanalesConsultaText(raw, fallback = '') {
-  if (Array.isArray(raw)) {
-    const clean = raw.map((c) => String(c || '').trim()).filter(Boolean);
-    return clean.length > 0 ? clean.join(' · ') : fallback;
+export function parseCanalesConsultaList(raw, fallback = []) {
+  if (raw === undefined || raw === null) {
+    return Array.isArray(fallback) ? [...fallback] : [];
   }
-  const s = String(raw || '').trim();
-  return s || fallback;
+  if (Array.isArray(raw)) {
+    return raw
+      .map((c) => String(c || '').trim())
+      .filter((c) => {
+        const tok = cleanToken(c);
+        return Boolean(c) && tok !== 'NINGUNO' && tok !== 'NONE' && tok !== 'SIN_CANALES';
+      });
+  }
+  const s = String(raw).trim();
+  if (!s) return Array.isArray(fallback) ? [...fallback] : [];
+  const tok = cleanToken(s);
+  if (tok === 'NINGUNO' || tok === 'NONE' || tok === 'SIN_CANALES' || s === '-') {
+    return [];
+  }
+  return s
+    .split(/[,;|·•]+/)
+    .map((c) => String(c || '').trim())
+    .filter((c) => {
+      const ct = cleanToken(c);
+      return Boolean(c) && ct !== 'NINGUNO' && ct !== 'NONE' && ct !== 'SIN_CANALES';
+    });
+}
+
+function formatCanalesConsultaText(raw, fallback = '') {
+  if (raw === undefined || raw === null) return fallback;
+  const list = parseCanalesConsultaList(raw, []);
+  if (Array.isArray(raw) && raw.length === 0) return '';
+  if (typeof raw === 'string') {
+    const s = raw.trim();
+    if (!s) return fallback;
+    const tok = cleanToken(s);
+    if (tok === 'NINGUNO' || tok === 'NONE' || tok === 'SIN_CANALES' || s === '-') {
+      return '';
+    }
+  }
+  return list.join(' · ');
 }
 
 function parseBooleanFlag(val) {
@@ -308,11 +387,33 @@ export function resolvePlanesComparativa(source) {
           item?.Habilita_Lectura_IA_Gastos ??
           item?.lecturaIaGastos
       );
+      const semaforoRaw = parseBooleanFlag(
+        item?.habilitaSemaforoTopes ?? item?.Habilita_Semaforo_Topes ?? item?.semaforoTopes
+      );
+      const constanciasRaw = parseBooleanFlag(
+        item?.habilitaConstanciasEstudio ??
+          item?.Habilita_Constancias_Estudio ??
+          item?.constanciasEstudio
+      );
+      const alertasDfeRaw = parseBooleanFlag(
+        item?.habilitaAlertasDfe ?? item?.Habilita_Alertas_DFE ?? item?.alertasDfe
+      );
+      const whatsappRaw = parseBooleanFlag(
+        item?.habilitaWhatsappContador ??
+          item?.Habilita_WhatsApp_Contador ??
+          item?.whatsappContador
+      );
+      const gestionDgrRaw = parseBooleanFlag(
+        item?.habilitaGestionIntegralDgr ??
+          item?.Habilita_Gestion_Integral_DGR ??
+          item?.gestionIntegralDgr
+      );
       const nombreVisibleFinal = normalizeVisiblePlanName(
         item?.nombreVisible || item?.nombre || base.nombreVisible,
         code
       );
       const rawHon = item?.honorarioMensualArs ?? item?.honorarioMensual;
+      const canalesList = parseCanalesConsultaList(item?.canalesConsulta, base.canalesConsultaList);
       return {
         ...base,
         ...item,
@@ -328,6 +429,16 @@ export function resolvePlanesComparativa(source) {
           mercadoPagoRaw !== undefined ? mercadoPagoRaw : base.habilitaMercadoPago,
         habilitaLecturaIaGastos:
           lecturaIaRaw !== undefined ? lecturaIaRaw : base.habilitaLecturaIaGastos,
+        habilitaSemaforoTopes:
+          semaforoRaw !== undefined ? semaforoRaw : base.habilitaSemaforoTopes,
+        habilitaConstanciasEstudio:
+          constanciasRaw !== undefined ? constanciasRaw : base.habilitaConstanciasEstudio,
+        habilitaAlertasDfe:
+          alertasDfeRaw !== undefined ? alertasDfeRaw : base.habilitaAlertasDfe,
+        habilitaWhatsappContador:
+          whatsappRaw !== undefined ? whatsappRaw : base.habilitaWhatsappContador,
+        habilitaGestionIntegralDgr:
+          gestionDgrRaw !== undefined ? gestionDgrRaw : base.habilitaGestionIntegralDgr,
         honorarioMensualArs: parseHonorarioMensual(rawHon, base.honorarioMensualArs),
         maxFacturasMes:
           item?.maxFacturasMes !== undefined
@@ -349,6 +460,7 @@ export function resolvePlanesComparativa(source) {
           Number(item?.maxUnidadesExplotacion ?? base.maxUnidadesExplotacion) ||
           base.maxUnidadesExplotacion,
         canalesConsulta: formatCanalesConsultaText(item?.canalesConsulta, base.canalesConsulta),
+        canalesConsultaList: canalesList,
         bullets: Array.isArray(item?.bullets) && item.bullets.length > 0 ? item.bullets : undefined
       };
     })
@@ -361,14 +473,24 @@ export function resolvePlanesComparativa(source) {
  */
 export function resolvePlanConfig(source) {
   const planInfo = source?.planInfo || source?.cliente?.planInfo || (source?.limites ? source : null);
-  const rawConfig =
+  const rawEfectivo =
+    source?.planEfectivo ||
+    planInfo?.planEfectivo ||
+    source?.cliente?.planEfectivo ||
+    null;
+  const rawConfigBase =
     source?.planConfig ||
     planInfo?.planConfig ||
     source?.cliente?.planConfig ||
     (source?.codigoPlan ? source : null);
+  const rawConfig =
+    rawConfigBase || rawEfectivo
+      ? { ...(rawConfigBase || {}), ...(rawEfectivo || {}) }
+      : null;
 
   const code = normalizePlanCode(
     rawConfig?.codigoPlan ||
+      rawConfig?.codigo ||
       source?.codigoPlan ||
       source?.planPortal ||
       planInfo?.codigo ||
@@ -434,6 +556,7 @@ export function resolvePlanConfig(source) {
     etiquetaPrioridad: rawConfig?.etiquetaPrioridad || fallback.etiquetaPrioridad,
     slaHorasHabiles: Number(rawConfig?.slaHorasHabiles ?? fallback.slaHorasHabiles) || fallback.slaHorasHabiles,
     canalesConsulta: formatCanalesConsultaText(rawConfig?.canalesConsulta, fallback.canalesConsulta),
+    canalesConsultaList: parseCanalesConsultaList(rawConfig?.canalesConsulta, fallback.canalesConsultaList),
     notaServiciosExtra:
       rawConfig?.notaServiciosExtra !== undefined
         ? rawConfig.notaServiciosExtra
@@ -441,26 +564,19 @@ export function resolvePlanConfig(source) {
   };
 
   for (const [cfgKey, legacyKey] of Object.entries(LEGACY_FEATURE_KEY_MAP)) {
-    const rawFlag =
-      cfgKey === 'habilitaDisenoFactura'
-        ? parseBooleanFlag(
-            rawConfig?.habilitaDisenoFactura ??
-              rawConfig?.Habilita_Diseno_Factura ??
-              rawConfig?.permisos?.disenoFactura
-          )
-        : cfgKey === 'habilitaMercadoPago'
-          ? parseBooleanFlag(
-              rawConfig?.habilitaMercadoPago ??
-                rawConfig?.Habilita_Mercado_Pago ??
-                rawConfig?.mercadoPago
-            )
-          : cfgKey === 'habilitaLecturaIaGastos'
-            ? parseBooleanFlag(
-                rawConfig?.habilitaLecturaIaGastos ??
-                  rawConfig?.Habilita_Lectura_IA_Gastos ??
-                  rawConfig?.lecturaIaGastos
-              )
-            : parseBooleanFlag(rawConfig?.[cfgKey]);
+    let rawFlag = parseBooleanFlag(rawConfig?.[cfgKey]);
+    if (rawFlag === undefined && SHEET_HEADER_KEY_MAP[cfgKey]) {
+      for (const aliasKey of SHEET_HEADER_KEY_MAP[cfgKey]) {
+        const cand = parseBooleanFlag(rawConfig?.[aliasKey]);
+        if (cand !== undefined) {
+          rawFlag = cand;
+          break;
+        }
+      }
+    }
+    if (rawFlag === undefined && cfgKey === 'habilitaDisenoFactura') {
+      rawFlag = parseBooleanFlag(rawConfig?.permisos?.disenoFactura);
+    }
     const rawPresupFlag =
       cfgKey === 'habilitaDisenoFactura'
         ? parseBooleanFlag(rawConfig?.habilitaPresupuestosPdf ?? rawConfig?.Habilita_Presupuestos_PDF)
@@ -468,7 +584,6 @@ export function resolvePlanConfig(source) {
     if (rawFlag !== undefined) {
       merged[cfgKey] = rawFlag;
     } else if (cfgKey === 'habilitaDisenoFactura' && rawPresupFlag !== undefined) {
-      // Fallback retrocompatible mientras Config_Planes_Monotributo no tenga la columna Habilita_Diseno_Factura
       merged[cfgKey] = rawPresupFlag;
     } else if (typeof legacyFeatures?.[legacyKey] === 'boolean') {
       merged[cfgKey] = legacyFeatures[legacyKey];
@@ -478,6 +593,69 @@ export function resolvePlanConfig(source) {
   }
 
   return merged;
+}
+
+/**
+ * Resuelve el estado de mora automática del cliente (`AL_DIA` | `AVISO_DIA_15` | `SOLO_LECTURA_DIA_20`).
+ * En Modo Demo siempre devuelve `AL_DIA` sin restricciones.
+ */
+export function resolveMoraStatus(source, { esSesionDemo = false } = {}) {
+  if (esSesionDemo) {
+    return {
+      estado: 'AL_DIA',
+      avisoMora: false,
+      soloLecturaMora: false,
+      motivo: ''
+    };
+  }
+  const moraInfo =
+    source?.moraInfo ||
+    source?.planInfo?.moraInfo ||
+    source?.cliente?.moraInfo ||
+    source?.cliente?.planInfo?.moraInfo ||
+    null;
+  const rawEstado = String(
+    moraInfo?.estado ||
+      source?.moraEstado ||
+      source?.planEfectivo?.moraEstado ||
+      source?.planInfo?.moraEstado ||
+      source?.cliente?.moraEstado ||
+      source?.cliente?.planInfo?.moraEstado ||
+      'AL_DIA'
+  )
+    .trim()
+    .toUpperCase();
+  const soloLecturaFlag =
+    Boolean(
+      moraInfo?.soloLecturaMora ||
+        source?.soloLecturaMora ||
+        source?.planEfectivo?.soloLecturaMora ||
+        source?.planInfo?.soloLecturaMora ||
+        source?.cliente?.soloLecturaMora ||
+        source?.cliente?.planInfo?.soloLecturaMora
+    ) || rawEstado === 'SOLO_LECTURA_DIA_20';
+
+  const estado = soloLecturaFlag
+    ? 'SOLO_LECTURA_DIA_20'
+    : rawEstado === 'AVISO_DIA_15'
+      ? 'AVISO_DIA_15'
+      : 'AL_DIA';
+
+  const motivo =
+    String(moraInfo?.motivo || moraInfo?.mensaje || '').trim() ||
+    (estado === 'SOLO_LECTURA_DIA_20'
+      ? 'Tu cuenta está en modo solo lectura por honorarios pendientes del mes en curso (día 20). Podés consultar/descargar tu historial y subir tu comprobante de pago para reactivarla.'
+      : estado === 'AVISO_DIA_15'
+        ? 'Recordatorio: tenés honorarios pendientes del mes en curso. Regularizá antes del día 20 para evitar el paso automático a modo solo lectura.'
+        : '');
+
+  return {
+    estado,
+    avisoMora: estado === 'AVISO_DIA_15',
+    soloLecturaMora: estado === 'SOLO_LECTURA_DIA_20',
+    motivo,
+    prorrogadoHasta: moraInfo?.prorrogadoHasta || null
+  };
 }
 
 /**

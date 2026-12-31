@@ -111,7 +111,7 @@ test('construirContextoAsistenteApp incluye datos vivos del plan, unidades y pla
   assert.equal(ctx.plan.maxUnidadesExplotacion, 1);
   assert.equal(ctx.plan.unidadesActuales, 2);
   assert.equal(ctx.plan.prioridadConsulta, 'ESTANDAR');
-  assert.equal(ctx.plan.canalesConsulta, 'WhatsApp · Asistente GR');
+  assert.equal(ctx.plan.canalesConsulta, '');
   assert.equal(ctx.planesComparativa.length, 3);
 });
 
@@ -182,36 +182,53 @@ test('normalizeQuotaLimit normaliza -1/negativos/vacíos a null y preserva 0 exp
   assert.equal(formatARSPlan(comparativaNeg[2].honorarioMensualArs), 'Consultar honorarios');
 });
 
-test('habilitaMercadoPago se bloquea en Plan Esencial, se habilita en Plus/Integral y Demo', () => {
+test('Matriz oficial Lote 2: Plan Esencial habilita MP/voz/diseño y bloquea IA/Asistente/Semáforo; Plus tiene 60 OCR; Integral todo incluido', () => {
   const esencial = DEFAULT_PLANES_COMPARATIVA.find((p) => p.codigoPlan === 'BASICO');
   const plus = DEFAULT_PLANES_COMPARATIVA.find((p) => p.codigoPlan === 'PLUS');
   const integral = DEFAULT_PLANES_COMPARATIVA.find((p) => p.codigoPlan === 'ELITE');
 
   assert.equal(esencial.nombreVisible, 'Plan Esencial');
-  assert.equal(esencial.habilitaMercadoPago, false);
+  assert.equal(esencial.habilitaMercadoPago, true);
+  assert.equal(esencial.habilitaDictadoVoz, true);
+  assert.equal(esencial.habilitaDisenoFactura, true);
   assert.equal(esencial.habilitaLecturaIaGastos, false);
-  assert.equal(esencial.maxFacturasMes, 30);
+  assert.equal(esencial.habilitaAsistenteGrIa, false);
+  assert.equal(esencial.habilitaSemaforoTopes, false);
+  assert.equal(esencial.habilitaWhatsappContador, false);
+  assert.equal(esencial.maxFacturasMes, null);
   assert.equal(esencial.maxGastosMes, 0);
   assert.equal(esencial.maxExtractosMes, 0);
   assert.equal(esencial.habilitaPresupuestosPdf, true);
 
   assert.equal(plus.nombreVisible, 'Plan Plus');
   assert.equal(plus.habilitaMercadoPago, true);
+  assert.equal(plus.habilitaLecturaIaGastos, true);
+  assert.equal(plus.habilitaSemaforoTopes, true);
+  assert.equal(plus.habilitaSubidaExtractos, false);
+  assert.equal(plus.habilitaAlertasDfe, false);
+  assert.equal(plus.habilitaGestionIntegralDgr, false);
   assert.equal(plus.maxFacturasMes, null);
+  assert.equal(plus.maxGastosMes, 60);
+  assert.equal(plus.maxExtractosMes, 0);
 
   assert.equal(integral.nombreVisible, 'Plan Integral');
   assert.equal(integral.honorarioMensualArs, 0);
   assert.equal(integral.habilitaMercadoPago, true);
+  assert.equal(integral.habilitaSubidaExtractos, true);
+  assert.equal(integral.habilitaAlertasDfe, true);
+  assert.equal(integral.habilitaGestionIntegralDgr, true);
 
-  assert.equal(isFeatureEnabled(esencial, 'habilitaMercadoPago'), false);
-  assert.equal(isFeatureEnabled(esencial, 'habilitaMercadoPago', { esSesionDemo: true }), true);
+  // Override explícito false en Mercado Pago respeta el bloqueo salvo Demo
+  const esencialSinMp = { ...esencial, habilitaMercadoPago: false };
+  assert.equal(isFeatureEnabled(esencialSinMp, 'habilitaMercadoPago'), false);
+  assert.equal(isFeatureEnabled(esencialSinMp, 'habilitaMercadoPago', { esSesionDemo: true }), true);
   assert.equal(isFeatureEnabled(plus, 'habilitaMercadoPago'), true);
   assert.equal(isFeatureEnabled(integral, 'habilitaMercadoPago'), true);
 
-  const minMp = findMinPlanForFeature(DEFAULT_PLANES_COMPARATIVA, 'habilitaMercadoPago');
-  assert.equal(minMp.codigo, 'PLUS');
-  assert.equal(minMp.nombreVisible, 'Plan Plus');
-  assert.equal(minMp.label, 'Disponible desde Plan Plus');
+  const minExtractos = findMinPlanForFeature(DEFAULT_PLANES_COMPARATIVA, 'habilitaSubidaExtractos');
+  assert.equal(minExtractos.codigo, 'ELITE');
+  assert.equal(minExtractos.nombreVisible, 'Plan Integral');
+  assert.equal(minExtractos.label, 'Disponible desde Plan Integral');
 
   const cajaSrc = fs.readFileSync(
     path.join(process.cwd(), 'src/components/CajaRapidaPanel.jsx'),

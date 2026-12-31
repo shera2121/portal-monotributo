@@ -71,13 +71,42 @@ export default function InicioTab({
   const [solapaPrestamosInicial, setSolapaPrestamosInicial] = useState('evaluar');
   const [modalGastosFijosAbierto, setModalGastosFijosAbierto] = useState(false);
 
+  const planActivo = planInfo || cliente?.planInfo || null;
+  const planCfg = resolvePlanConfig({ ...(planActivo || {}), planInfo: planActivo, cliente });
+  const planesComparativa = resolvePlanesComparativa({ cliente, planInfo: planActivo });
+  const tieneIaGastos = isFeatureEnabled(planCfg, 'habilitaLecturaIaGastos', { esSesionDemo });
+  const permiteSubidaExtractos = isFeatureEnabled(planCfg, 'habilitaSubidaExtractos', { esSesionDemo });
+  const permiteGastosFijos = isFeatureEnabled(planCfg, 'habilitaGastosFijos', { esSesionDemo });
+  const permiteEvaluadorPrestamos = isFeatureEnabled(planCfg, 'habilitaEvaluadorPrestamos', { esSesionDemo });
+  const permiteSemaforoTopes = isFeatureEnabled(planCfg, 'habilitaSemaforoTopes', { esSesionDemo });
+  const permiteAlertasDfe = isFeatureEnabled(planCfg, 'habilitaAlertasDfe', { esSesionDemo });
+  const minPlanExtractos = findMinPlanForFeature(planesComparativa, 'habilitaSubidaExtractos');
+  const minPlanGastosFijos = findMinPlanForFeature(planesComparativa, 'habilitaGastosFijos');
+  const minPlanPrestamos = findMinPlanForFeature(planesComparativa, 'habilitaEvaluadorPrestamos');
+  const minPlanSemaforo = findMinPlanForFeature(planesComparativa, 'habilitaSemaforoTopes');
+  const minPlanIaGastos = findMinPlanForFeature(planesComparativa, 'habilitaLecturaIaGastos');
+
   useEffect(() => {
     if (!modalExterno?.nonce) return;
     if (modalExterno.tipo === 'gastosFijos') {
-      setModalGastosFijosAbierto(true);
+      if (!permiteGastosFijos) {
+        onAbrirUpgradePlan?.({
+          motivo: `El seguimiento de Gastos Fijos está ${minPlanGastosFijos.label.toLowerCase()}.`,
+          recursoBloqueado: 'Gastos Fijos'
+        });
+      } else {
+        setModalGastosFijosAbierto(true);
+      }
     } else if (modalExterno.tipo === 'prestamos') {
-      setSolapaPrestamosInicial(modalExterno.solapa || 'evaluar');
-      setModalPrestamosAbierto(true);
+      if (!permiteEvaluadorPrestamos) {
+        onAbrirUpgradePlan?.({
+          motivo: `El Evaluador de Préstamos / CFT está ${minPlanPrestamos.label.toLowerCase()}.`,
+          recursoBloqueado: 'Evaluador de Préstamos / CFT'
+        });
+      } else {
+        setSolapaPrestamosInicial(modalExterno.solapa || 'evaluar');
+        setModalPrestamosAbierto(true);
+      }
     }
     onConsumirModalExterno?.();
   }, [modalExterno?.nonce]);
@@ -86,16 +115,15 @@ export default function InicioTab({
     onModalAbiertoChange?.(modalPrestamosAbierto || modalGastosFijosAbierto);
     return () => onModalAbiertoChange?.(false);
   }, [modalPrestamosAbierto, modalGastosFijosAbierto, onModalAbiertoChange]);
-  const planActivo = planInfo || cliente?.planInfo || null;
-  const planCfg = resolvePlanConfig({ ...(planActivo || {}), planInfo: planActivo, cliente });
-  const planesComparativa = resolvePlanesComparativa({ cliente, planInfo: planActivo });
-  const tieneIaGastos = isFeatureEnabled(planCfg, 'habilitaLecturaIaGastos', { esSesionDemo });
-  const permiteSubidaExtractos = isFeatureEnabled(planCfg, 'habilitaSubidaExtractos', { esSesionDemo });
-  const permiteGastosFijos = isFeatureEnabled(planCfg, 'habilitaGastosFijos', { esSesionDemo });
-  const permiteEvaluadorPrestamos = isFeatureEnabled(planCfg, 'habilitaEvaluadorPrestamos', { esSesionDemo });
-  const minPlanExtractos = findMinPlanForFeature(planesComparativa, 'habilitaSubidaExtractos');
-  const minPlanGastosFijos = findMinPlanForFeature(planesComparativa, 'habilitaGastosFijos');
-  const minPlanPrestamos = findMinPlanForFeature(planesComparativa, 'habilitaEvaluadorPrestamos');
+
+  const alertasFiltradasPlan = useMemo(() => {
+    const base = Array.isArray(alertasAccionables) ? alertasAccionables : [];
+    return base.filter((al) => {
+      if (!permiteAlertasDfe && (al?.tipo === 'arca' || al?.origen === 'DFE')) return false;
+      if (!permiteSemaforoTopes && (al?.tipo === 'critica' || al?.tipo === 'radar')) return false;
+      return true;
+    });
+  }, [alertasAccionables, permiteAlertasDfe, permiteSemaforoTopes]);
   const porcentajeConsumido = Math.max(
     0,
     Math.round(((reglasMixtas?.pctTopeCategoria ?? calculos?.porcentaje ?? 0) * 10)) / 10
@@ -168,7 +196,8 @@ export default function InicioTab({
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-6 items-start">
         <div className="lg:col-span-8 space-y-4">
-          {/* 1. TIRA COMPACTA DE MONOTRIBUTO (SEMÁFORO MÍNIMO CLICABLE) */}
+          {/* 1. TIRA COMPACTA DE MONOTRIBUTO (SEMÁFORO O CANDADO UPGRADE EN PLAN 1) */}
+      {permiteSemaforoTopes ? (
       <button
         type="button"
         onClick={onIrAMiMonotributo}
@@ -196,6 +225,34 @@ export default function InicioTab({
           />
         </div>
       </button>
+      ) : (
+      <button
+        type="button"
+        data-testid="inicio-semaforo-locked"
+        onClick={() =>
+          onAbrirUpgradePlan?.({
+            motivo: `El Semáforo de Monotributo y las alertas de recategorización se activan desde ${minPlanSemaforo.nombreVisible}.`,
+            recursoBloqueado: 'Semáforo de Monotributo (12 meses)'
+          })
+        }
+        className="w-full text-left bg-petroleo/95 hover:bg-petroleo-dark text-white rounded-2xl px-3.5 py-3 shadow-sm border border-amber-300/35 flex items-center justify-between gap-3 transition active:scale-[0.99]"
+      >
+        <div className="min-w-0 space-y-0.5">
+          <div className="flex items-center gap-2">
+            <span className="inline-flex items-center gap-1 text-[10px] font-black px-2 py-0.5 rounded-full bg-amber-400/20 text-hueso border border-amber-300/40 shrink-0">
+              Cat. {cliente?.Categoria_Actual || 'A'} · {planCfg.nombreVisible}
+            </span>
+          </div>
+          <p className="text-xs font-extrabold text-white leading-snug">
+            Semáforo de Monotributo y alertas de recategorización
+          </p>
+          <p className="text-[11px] text-petroleo-100 leading-snug">
+            Disponible desde <strong>{minPlanSemaforo.nombreVisible}</strong> · Tocá para ver planes
+          </p>
+        </div>
+        <ChevronRight className="w-4 h-4 text-hueso shrink-0" />
+      </button>
+      )}
 
       {/* 2. BOTONES RÁPIDOS PRINCIPALES */}
       <section className="grid grid-cols-2 gap-2.5 items-stretch">
@@ -225,7 +282,7 @@ export default function InicioTab({
           <div className="min-w-0 space-y-0.5">
             <p className="text-[13px] sm:text-sm font-black leading-tight truncate">+ Cargar Gasto</p>
             <p className="text-[11px] text-white/90 font-medium leading-tight truncate">
-              {tieneIaGastos ? 'Foto, ticket o PDF' : 'Foto o subir PDF'}
+              {tieneIaGastos ? 'Foto, ticket o PDF (IA)' : `${minPlanIaGastos.label}`}
             </p>
           </div>
           <div className="w-8 h-8 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
@@ -661,19 +718,19 @@ export default function InicioTab({
 
         <div className="lg:col-span-4 space-y-4">
           {/* 4. ALERTAS ACCIONABLES: PARA REVISAR HOY */}
-      {Array.isArray(alertasAccionables) && alertasAccionables.length > 0 && (
+      {alertasFiltradasPlan.length > 0 && (
         <section className="bg-white rounded-3xl shadow-sm border-2 border-ladrillo/30 p-4 space-y-2.5">
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-xs font-black uppercase tracking-wider text-petroleo">
               Para revisar hoy
             </h3>
             <span className="text-[10px] font-black bg-ladrillo text-white px-2 py-0.5 rounded-full">
-              {alertasAccionables.length}
+              {alertasFiltradasPlan.length}
             </span>
           </div>
 
           <div className="space-y-2">
-            {alertasAccionables.map((alerta) => {
+            {alertasFiltradasPlan.map((alerta) => {
               const Icono = iconoAlerta(alerta.tipo);
               const esCritica = alerta.severidad === 'alta' || alerta.tipo === 'critica';
               return (

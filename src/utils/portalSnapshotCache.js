@@ -7,6 +7,7 @@ import {
 
 export const SNAPSHOT_PORTAL_PREFIX = 'gr_portal_snapshot_v1_';
 export const SNAPSHOT_PORTAL_VERSION = 1;
+export const SNAPSHOT_PORTAL_TTL_MS = 5 * 60 * 1000; // 5 minutos máximo para reflejar cambios de plan/mora
 
 const CAMPOS_SENSIBLES_SNAPSHOT = new Set([
   'pin',
@@ -67,7 +68,10 @@ export function guardarSnapshotPortal(cuit = '', portalData = null) {
   return true;
 }
 
-export function leerSnapshotPortal(cuit = '') {
+export function leerSnapshotPortal(
+  cuit = '',
+  { nowMs = Date.now(), ttlMs = SNAPSHOT_PORTAL_TTL_MS } = {}
+) {
   const cuitLimpio = cleanCUIT(cuit);
   const key = buildSnapshotStorageKey(cuitLimpio);
   if (!key) return null;
@@ -76,6 +80,15 @@ export function leerSnapshotPortal(cuit = '') {
   if (!registro || typeof registro !== 'object') return null;
   if (registro.version !== SNAPSHOT_PORTAL_VERSION) return null;
   if (cleanCUIT(registro.cuit) !== cuitLimpio) return null;
+
+  // Expirar snapshot viejo (> TTL) para evitar destrabes transitorios ante downgrade o mora
+  if (Number.isFinite(ttlMs) && ttlMs > 0) {
+    const savedAtMs = Date.parse(String(registro.savedAt || ''));
+    if (!Number.isFinite(savedAtMs) || nowMs - savedAtMs > ttlMs) {
+      eliminarStorageSeguro(key);
+      return null;
+    }
+  }
 
   const sanitizado = sanitizarPortalDataParaSnapshot(registro.data);
   if (!sanitizado) return null;

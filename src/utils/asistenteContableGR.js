@@ -960,6 +960,8 @@ export function parsearRespuestaRemotaAsistente(
 }
 
 export async function resolverConsultaAsistenteConRespaldo({
+  cuit = '',
+  pin = '',
   pregunta = '',
   historial = [],
   contextoApp = null,
@@ -990,12 +992,39 @@ export async function resolverConsultaAsistenteConRespaldo({
     let motivoFallback = '';
     try {
       const resRemota = await consultarRemoto({
+        cuit: cuit || cliente?.CUIT || cliente?.cuit || '',
+        pin,
         pregunta,
         historial,
         contextoApp,
         isDemo: esSesionDemo,
         timeoutMs
       });
+      const errCode = String(resRemota?.code || resRemota?.errorCode || '').toUpperCase();
+      if (
+        resRemota &&
+        resRemota.ok === false &&
+        (errCode === 'PLAN_FEATURE_LOCKED' || errCode === 'MORA_SOLO_LECTURA' || errCode === 'CUENTA_INACTIVA')
+      ) {
+        return {
+          temaId: 'bloqueado_plan_o_mora',
+          titulo:
+            errCode === 'MORA_SOLO_LECTURA'
+              ? 'Cuenta en modo solo lectura'
+              : 'Módulo disponible desde Plan Plus',
+          texto:
+            resRemota.message ||
+            resRemota.mensaje ||
+            resRemota.error ||
+            'El Asistente GR IA no está habilitado para tu cuenta actualmente.',
+          accion: null,
+          derivarEstudio: false,
+          recomendarWhatsApp: false,
+          origen: 'bloqueado',
+          bloqueado: true,
+          errorCode: errCode
+        };
+      }
       const parsed = parsearRespuestaRemotaAsistente(resRemota, {
         pregunta,
         cliente,

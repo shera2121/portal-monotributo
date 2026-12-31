@@ -67,6 +67,7 @@ export default function CargarComprobanteTab({
   unidades = [],
   unidadActiva = null,
   modoDemo = false,
+  soloLecturaMora = false,
   sharedFileNonce = 0,
   gastoFijoPrecargado = null,
   onConsumirGastoFijoPrecargado,
@@ -1129,44 +1130,196 @@ export default function CargarComprobanteTab({
           )}
         </div>
 
-        {(!permiteLecturaIa || !permiteDictadoVoz) && (
-          <button
-            type="button"
-            onClick={() => {
-              const mismoPlanIaVoz = minPlanIa.codigo === minPlanVoz.codigo;
-              const motivoUnificado =
-                !permiteLecturaIa && !permiteDictadoVoz && mismoPlanIaVoz
-                  ? `Lectura automática con IA y dictado por voz disponibles desde ${minPlanIa.nombreVisible}. Igual podés cargar el archivo y completar los datos a mano.`
-                  : !permiteLecturaIa && !permiteDictadoVoz
-                    ? `Lectura automática con IA (${minPlanIa.label.toLowerCase()}) y dictado por voz (${minPlanVoz.label.toLowerCase()}) amplían la automatización de cargas. Igual podés cargar el archivo y completar los datos a mano.`
-                    : !permiteLecturaIa
-                      ? `La lectura automática con IA está ${minPlanIa.label.toLowerCase()}. Igual podés cargar el archivo y completar los datos a mano.`
-                      : `El dictado por voz está ${minPlanVoz.label.toLowerCase()}. Igual podés cargar el archivo y completar los datos a mano.`;
-              onAbrirUpgradePlan?.({
-                motivo: motivoUnificado,
-                recursoBloqueado: 'Lectura automática con IA y Voz'
-              });
-            }}
-            className="w-full text-left p-3 rounded-2xl bg-slate-50 hover:bg-hueso/60 border border-slate-200 text-xs text-slate-700 flex items-center justify-between gap-2.5 transition"
-          >
-            <span className="inline-flex items-start gap-2 min-w-0">
-              <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
-              <span className="leading-snug">
-                {!permiteLecturaIa && !permiteDictadoVoz && minPlanIa.codigo === minPlanVoz.codigo
-                  ? `Lectura automática con IA y dictado por voz disponibles desde ${minPlanIa.nombreVisible}. `
-                  : !permiteLecturaIa && !permiteDictadoVoz
-                    ? `Lectura automática con IA (${minPlanIa.label}) y dictado por voz (${minPlanVoz.label}). `
-                    : !permiteLecturaIa
-                      ? `Lectura automática con IA (${minPlanIa.label}). `
-                      : `Dictado por voz (${minPlanVoz.label}). `}
-                <strong className="text-petroleo">Igual podés cargar el archivo ahora.</strong>
-              </span>
-            </span>
-            <span className="text-[11px] font-extrabold text-ladrillo shrink-0 underline">
-              Mejorar
-            </span>
-          </button>
-        )}
+        {/* CANDADO DIRECTO DESDE EL INICIO EN PLAN 1, EXTRACTO BLOQUEADO, CUPO 60 ALCANZADO O MORA SOLO LECTURA */}
+        {(() => {
+          const esPagoPermitido = esPagoVep || esPagoHonorarios;
+          const bloqueadoMora = !modoDemo && soloLecturaMora && !esPagoPermitido;
+          const bloqueadoPlan1Gastos =
+            !modoDemo && !esModoConciliacion && !esPagoPermitido && (!permiteLecturaIa || limiteGastosMes === 0);
+          const bloqueadoExtractoPlan =
+            !modoDemo && esModoConciliacion && !permiteSubidaExtractos;
+          const bloqueadoCupoGastos =
+            !modoDemo &&
+            !esModoConciliacion &&
+            !esPagoPermitido &&
+            permiteLecturaIa &&
+            limiteGastosAlcanzado;
+
+          if (bloqueadoMora) {
+            return (
+              <div
+                data-testid="cargar-bloqueado-mora"
+                className="rounded-3xl bg-red-50 border-2 border-red-300 p-5 space-y-3 text-center"
+              >
+                <div className="w-12 h-12 rounded-2xl bg-red-600 text-white mx-auto flex items-center justify-center shadow-sm">
+                  <Lock className="w-6 h-6" />
+                </div>
+                <div className="space-y-1">
+                  <h3 className="text-sm font-black text-red-950">
+                    Cuenta en modo solo lectura (día 20)
+                  </h3>
+                  <p className="text-xs font-semibold text-red-900 leading-relaxed">
+                    La carga de gastos OCR y extractos está pausada hasta regularizar los honorarios del mes. Podés informar tu comprobante de pago desde Mi Monotributo para reactivar tu cuenta.
+                  </p>
+                </div>
+                {onIrAMiMonotributoPago && (
+                  <button
+                    type="button"
+                    onClick={onIrAMiMonotributoPago}
+                    className="w-full py-3 px-4 rounded-2xl bg-petroleo hover:bg-petroleo-dark text-white font-black text-xs transition"
+                  >
+                    Subir comprobante de pago en Mi Monotributo
+                  </button>
+                )}
+              </div>
+            );
+          }
+
+          if (bloqueadoExtractoPlan) {
+            return (
+              <div
+                data-testid="cargar-bloqueado-extractos"
+                className="rounded-3xl bg-amber-50/80 border-2 border-amber-300 p-5 space-y-3 text-center"
+              >
+                <div className="w-12 h-12 rounded-2xl bg-petroleo text-hueso mx-auto flex items-center justify-center shadow-sm">
+                  <Lock className="w-6 h-6" />
+                </div>
+                <div className="space-y-1">
+                  <span className="inline-block text-[10px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-petroleo text-hueso">
+                    Exclusivo {minPlanExtractos.nombreVisible}
+                  </span>
+                  <h3 className="text-sm font-black text-petroleo">
+                    Extractos bancarios / Mercado Pago y SIRCUPA
+                  </h3>
+                  <p className="text-xs font-semibold text-slate-700 leading-relaxed">
+                    La conciliación automática de extractos PDF/CSV y detección de retenciones SIRCREB/SIRCUPA está disponible en <strong>{minPlanExtractos.nombreVisible}</strong>.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onAbrirUpgradePlan?.({
+                      motivo: `La conciliación de extractos bancarios y SIRCUPA es exclusiva de ${minPlanExtractos.nombreVisible}.`,
+                      recursoBloqueado: 'Extractos bancarios / Mercado Pago'
+                    })
+                  }
+                  className="w-full py-3 px-4 rounded-2xl bg-ladrillo hover:bg-ladrillo-dark text-white font-black text-xs transition"
+                >
+                  Mejorar a {minPlanExtractos.nombreVisible}
+                </button>
+              </div>
+            );
+          }
+
+          if (bloqueadoPlan1Gastos) {
+            return (
+              <div
+                data-testid="cargar-bloqueado-plan1"
+                className="rounded-3xl bg-hueso/60 border-2 border-petroleo/25 p-5 space-y-3 text-center"
+              >
+                <div className="w-12 h-12 rounded-2xl bg-petroleo text-hueso mx-auto flex items-center justify-center shadow-sm">
+                  <Lock className="w-6 h-6" />
+                </div>
+                <div className="space-y-1">
+                  <span className="inline-block text-[10px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-petroleo text-hueso">
+                    {minPlanIa.label}
+                  </span>
+                  <h3 className="text-sm font-black text-petroleo">
+                    Carga de gastos y lectura automática con IA (OCR)
+                  </h3>
+                  <p className="text-xs font-semibold text-slate-700 leading-relaxed">
+                    Tu <strong>{planCfg.nombreVisible}</strong> incluye facturación C ilimitada, voz, logo propio, Ticket 58/80 mm y Mercado Pago. Para escanear y registrar hasta 60 gastos/mes con IA pasate a <strong>{minPlanIa.nombreVisible}</strong>.
+                  </p>
+                </div>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onAbrirUpgradePlan?.({
+                        motivo: `La carga de comprobantes de gastos con lectura IA está disponible desde ${minPlanIa.nombreVisible} (60 gastos OCR/mes).`,
+                        recursoBloqueado: 'Gastos OCR con IA'
+                      })
+                    }
+                    className="flex-1 py-3 px-4 rounded-2xl bg-ladrillo hover:bg-ladrillo-dark text-white font-black text-xs transition"
+                  >
+                    Ver {minPlanIa.nombreVisible}
+                  </button>
+                  {onIrAMiMonotributoPago && (
+                    <button
+                      type="button"
+                      onClick={onIrAMiMonotributoPago}
+                      className="flex-1 py-3 px-4 rounded-2xl bg-white hover:bg-slate-50 border border-petroleo/30 text-petroleo font-extrabold text-xs transition"
+                    >
+                      Informar pago VEP / Honorarios
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          }
+
+          if (bloqueadoCupoGastos) {
+            return (
+              <div
+                data-testid="cargar-bloqueado-cupo60"
+                className="rounded-3xl bg-amber-50 border-2 border-amber-300 p-5 space-y-3 text-center"
+              >
+                <div className="w-12 h-12 rounded-2xl bg-amber-600 text-white mx-auto flex items-center justify-center shadow-sm">
+                  <Lock className="w-6 h-6" />
+                </div>
+                <div className="space-y-1">
+                  <span className="inline-block text-[10px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-amber-200 text-amber-950">
+                    {gastosMesActual} / {limiteGastosMes} gastos OCR usados este mes
+                  </span>
+                  <h3 className="text-sm font-black text-amber-950">
+                    Alcanzaste tu cupo mensual de {limiteGastosMes} gastos OCR
+                  </h3>
+                  <p className="text-xs font-semibold text-amber-900 leading-relaxed">
+                    Tu <strong>{planCfg.nombreVisible}</strong> incluye hasta {limiteGastosMes} comprobantes de gastos por mes calendario. Pasate a <strong>Plan Integral</strong> para gastos y extractos ilimitados.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onAbrirUpgradePlan?.({
+                      motivo: `Alcanzaste el cupo de ${limiteGastosMes} gastos OCR de este mes (${gastosMesActual}/${limiteGastosMes}). Plan Integral tiene cupo ilimitado.`,
+                      recursoBloqueado: 'Cupo mensual de Gastos OCR'
+                    })
+                  }
+                  className="w-full py-3 px-4 rounded-2xl bg-ladrillo hover:bg-ladrillo-dark text-white font-black text-xs transition"
+                >
+                  Mejorar a Plan Integral (ilimitado)
+                </button>
+              </div>
+            );
+          }
+
+          return (
+            <>
+              {/* CONTADOR DISCRETO DE CUPO DE GASTOS OCR EN PLAN PLUS (EJ. 12 / 60 USADOS ESTE MES) */}
+              {!esModoConciliacion &&
+                !esPagoPermitido &&
+                permiteLecturaIa &&
+                limiteGastosMes !== null &&
+                limiteGastosMes > 0 && (
+                  <div
+                    data-testid="contador-gastos-ocr-mes"
+                    className="p-3 rounded-2xl bg-petroleo-50/80 border border-petroleo/20 flex items-center justify-between gap-2 text-xs"
+                  >
+                    <span className="font-extrabold text-petroleo">
+                      Cupo mensual de Gastos OCR ({planCfg.nombreVisible})
+                    </span>
+                    <span
+                      className={`font-black tabular-nums px-2.5 py-0.5 rounded-full border text-[11px] ${
+                        gastosMesActual >= Math.floor(limiteGastosMes * 0.85)
+                          ? 'bg-amber-100 text-amber-900 border-amber-300'
+                          : 'bg-white text-petroleo border-petroleo/25'
+                      }`}
+                    >
+                      {gastosMesActual} / {limiteGastosMes} usados este mes
+                    </span>
+                  </div>
+                )}
 
         {gastoFijoOrigen && (
           <div className="p-3 rounded-2xl bg-petroleo-50 border border-petroleo/25 text-xs font-bold text-petroleo flex items-center justify-between gap-2">
@@ -2362,6 +2515,9 @@ export default function CargarComprobanteTab({
           </button>
           </div>
         </form>
+            </>
+          );
+        })()}
       </section>
 
       {/* MODAL BLOQUEANTE ANTI-DUPLICADOS AL INTENTAR ENVIAR */}
