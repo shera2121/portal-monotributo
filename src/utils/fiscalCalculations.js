@@ -1128,6 +1128,13 @@ export const normalizarCliente = (raw = {}, index = 0) => {
       0
     ),
     diaVtoHonorario: Number(raw.diaVtoHonorario ?? raw.Dia_Vto_Honorario ?? 10) || 10,
+    periodoActual: String(raw.periodoActual ?? raw.honorariosPeriodoActual ?? '').trim(),
+    honorariosPeriodoActual: String(raw.honorariosPeriodoActual ?? raw.periodoActual ?? '').trim(),
+    honorariosPeriodosImpagos: Array.isArray(raw.honorariosPeriodosImpagos)
+      ? raw.honorariosPeriodosImpagos.map((p) => String(p || '').trim()).filter(Boolean)
+      : Array.isArray(raw.honorariosUltimoPago?.periodosImpagos)
+        ? raw.honorariosUltimoPago.periodosImpagos.map((p) => String(p || '').trim()).filter(Boolean)
+        : [],
     estadoHonorarios: String(
       raw.estadoHonorarios ?? raw.estadoHonorariosMes ?? raw['Estado Honorarios Mes'] ?? 'PENDIENTE'
     ).trim() || 'PENDIENTE',
@@ -1214,6 +1221,57 @@ export const normalizarCliente = (raw = {}, index = 0) => {
     consentimiento: raw.consentimiento || null
   };
 };
+
+export function formatearPeriodoMmYyyyAR(rawPeriodo = '', now = new Date()) {
+  const s = String(rawPeriodo || '').trim();
+  const mMy = s.match(/^(\d{1,2})[/-](\d{4})$/);
+  if (mMy) return `${mMy[1].padStart(2, '0')}/${mMy[2]}`;
+  const mYm = s.match(/^(\d{4})[/-](\d{1,2})(?:[/-]\d{1,2})?/);
+  if (mYm) return `${mYm[2].padStart(2, '0')}/${mYm[1]}`;
+  const mDmy = s.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})/);
+  if (mDmy) return `${mDmy[2].padStart(2, '0')}/${mDmy[3]}`;
+  const dt = now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date();
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Argentina/Buenos_Aires',
+    year: 'numeric',
+    month: '2-digit'
+  }).formatToParts(dt);
+  const y = parts.find((p) => p.type === 'year')?.value || String(dt.getUTCFullYear());
+  const m = parts.find((p) => p.type === 'month')?.value || String(dt.getUTCMonth() + 1).padStart(2, '0');
+  return `${m}/${y}`;
+}
+
+export function formatearEtiquetaBadgeCuotaVep(estadoCuotaVisual = {}, periodoMmYyyy = '', now = new Date()) {
+  const per = formatearPeriodoMmYyyyAR(periodoMmYyyy, now);
+  if (estadoCuotaVisual?.exento) return 'EXENTO ($0)';
+  if (estadoCuotaVisual?.debitoRechazado) return `Débito ${per} rechazado · Generá tu VEP`;
+  if (estadoCuotaVisual?.esDebitoActivo && !estadoCuotaVisual?.pagado) {
+    return String(estadoCuotaVisual?.label || `Débito ${per} activo`);
+  }
+  if (estadoCuotaVisual?.pagado) return `VEP ${per} pagado`;
+  const low = String(estadoCuotaVisual?.label || '').toLowerCase();
+  if (low.includes('vencid')) return `VEP ${per} vencido`;
+  if (low.includes('verific')) return `VEP ${per} en verificación`;
+  return `VEP ${per} pendiente`;
+}
+
+export function formatearTituloHonorariosPeriodo(periodoMmYyyy = '', diaVtoHon = 10, now = new Date()) {
+  const per = formatearPeriodoMmYyyyAR(periodoMmYyyy, now);
+  const [mm] = per.split('/');
+  const dia = String(Math.min(28, Math.max(1, Number(diaVtoHon) || 10))).padStart(2, '0');
+  return `HONORARIOS DEL ESTUDIO · PERÍODO ${per} (VTO. ${dia}/${mm})`;
+}
+
+export function formatearMesesImpagosHonorarios(periodosImpagos = [], periodoActualMmYyyy = '') {
+  const list = Array.isArray(periodosImpagos)
+    ? periodosImpagos.map((p) => String(p || '').trim()).filter(Boolean)
+    : [];
+  if (list.length === 0) return '';
+  const perAct = String(periodoActualMmYyyy || '').trim();
+  const tieneAnteriores = perAct ? list.some((p) => p !== perAct) : list.length > 1;
+  if (!tieneAnteriores && list.length <= 1) return '';
+  return `Meses impagos: ${list.join(', ')}`;
+}
 
 export const CLIENTE_PLANTILLA_NEUTRO = normalizarCliente({
   Cliente: 'Contribuyente',

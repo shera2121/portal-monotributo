@@ -36,6 +36,10 @@ import {
   formatARS,
   formatCUIT,
   formatFechaAR,
+  formatearEtiquetaBadgeCuotaVep,
+  formatearMesesImpagosHonorarios,
+  formatearPeriodoMmYyyyAR,
+  formatearTituloHonorariosPeriodo,
   getPeriodoActual
 } from '../utils/fiscalCalculations.js';
 import {
@@ -192,8 +196,11 @@ export default function MiMonotributoTab({
 
   const estadoCuotaVisual = resolverEstadoVisualCuota(cliente, calculos);
   const esExentoCuota = estadoCuotaVisual.exento;
+  const periodoActualArMmYyyy = formatearPeriodoMmYyyyAR(
+    cliente?.honorariosPeriodoActual || cliente?.periodoActual || getPeriodoActual()
+  );
   const estiloPago = {
-    label: estadoCuotaVisual.label,
+    label: formatearEtiquetaBadgeCuotaVep(estadoCuotaVisual, periodoActualArMmYyyy),
     cls: estadoCuotaVisual.cls
   };
   const {
@@ -206,6 +213,11 @@ export default function MiMonotributoTab({
 
   const honorarioMensualNum = Number(cliente?.honorarioMensual ?? cliente?.Honorario_Mensual ?? 0) || 0;
   const diaVtoHonNum = Number(cliente?.diaVtoHonorario ?? 10) || 10;
+  const tituloHonorariosPeriodo = formatearTituloHonorariosPeriodo(periodoActualArMmYyyy, diaVtoHonNum);
+  const mesesImpagosHonorariosTexto = formatearMesesImpagosHonorarios(
+    cliente?.honorariosPeriodosImpagos,
+    periodoActualArMmYyyy
+  );
   const estadoHonNorm = String(cliente?.estadoHonorarios || 'PENDIENTE').toUpperCase();
   const esHonPagado =
     !estadoHonNorm.includes('NO PAGADO') &&
@@ -779,18 +791,31 @@ export default function MiMonotributoTab({
             )}
 
             {/* TARJETA HONORARIOS DEL ESTUDIO */}
-            <div className="rounded-2xl bg-[#F8FAFC] border border-slate-200/80 p-3 flex items-center justify-between gap-2">
-              <div className="min-w-0">
-                <span className="text-[10px] font-bold uppercase text-slate-500 block">
-                  Honorarios del Estudio (Vto. día {diaVtoHonNum})
+            <div className="rounded-2xl bg-[#F8FAFC] border border-slate-200/80 p-3 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <span
+                    data-testid="honorarios-periodo-titulo"
+                    className="text-[10px] font-bold uppercase text-slate-500 block"
+                  >
+                    {tituloHonorariosPeriodo}
+                  </span>
+                  <p className="text-sm font-black text-slate-900 tabular-nums">
+                    {honorarioMensualNum > 0 ? formatARS(honorarioMensualNum) : 'A confirmar'}
+                  </p>
+                </div>
+                <span className={`text-[11px] font-extrabold px-2.5 py-1 rounded-full border shrink-0 ${estiloHonorarios.cls}`}>
+                  {estiloHonorarios.label}
                 </span>
-                <p className="text-sm font-black text-slate-900 tabular-nums">
-                  {honorarioMensualNum > 0 ? formatARS(honorarioMensualNum) : 'A confirmar'}
-                </p>
               </div>
-              <span className={`text-[11px] font-extrabold px-2.5 py-1 rounded-full border shrink-0 ${estiloHonorarios.cls}`}>
-                {estiloHonorarios.label}
-              </span>
+              {mesesImpagosHonorariosTexto && (
+                <p
+                  data-testid="honorarios-meses-impagos"
+                  className="rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-[10px] font-bold text-red-800"
+                >
+                  {mesesImpagosHonorariosTexto}
+                </p>
+              )}
             </div>
 
             {/* ACORDEÓN COMPACTO DESGLOSE DE CUOTA */}

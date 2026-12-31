@@ -713,6 +713,21 @@ export function normalizarRespuestaPortal(data, cuitBuscado = '', pinBuscado = '
         data.ARCA_MODO ??
         'COLA_ESTUDIO',
       planInfo: data.cliente.planInfo ?? data.planInfo ?? null,
+      periodoActual:
+        data.cliente.periodoActual ??
+        data.cliente.honorariosPeriodoActual ??
+        data.periodoActual ??
+        '',
+      honorariosPeriodoActual:
+        data.cliente.honorariosPeriodoActual ??
+        data.cliente.periodoActual ??
+        data.periodoActual ??
+        '',
+      honorariosPeriodosImpagos:
+        data.cliente.honorariosPeriodosImpagos ??
+        data.cliente.honorariosUltimoPago?.periodosImpagos ??
+        data.honorariosPeriodosImpagos ??
+        [],
       planEfectivo: data.cliente.planEfectivo ?? data.planEfectivo ?? null,
       moraInfo:
         data.cliente.moraInfo ??
