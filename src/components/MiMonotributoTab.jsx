@@ -101,6 +101,9 @@ export default function MiMonotributoTab({
   onSolicitarVep,
   onSolicitarConstancia,
   onSolicitarDocumento,
+  onCrearUnidad = null,
+  onEliminarUnidad = null,
+  onDescargarArchivoDocumento = null,
   documentosVigentes = null,
   historialVep = [],
   ultimaConstanciaPago = null,
@@ -149,6 +152,12 @@ export default function MiMonotributoTab({
   const [enviandoConstancia, setEnviandoConstancia] = useState(false);
   const [enviandoDocTipo, setEnviandoDocTipo] = useState('');
   const [curCopiado, setCurCopiado] = useState(false);
+  const [formUnidadAbierto, setFormUnidadAbierto] = useState(false);
+  const [nuevaUnidadNombre, setNuevaUnidadNombre] = useState('');
+  const [nuevaUnidadRubro, setNuevaUnidadRubro] = useState('SERVICIOS');
+  const [nuevaUnidadPv, setNuevaUnidadPv] = useState('1');
+  const [guardandoUnidad, setGuardandoUnidad] = useState(false);
+  const [errorUnidad, setErrorUnidad] = useState('');
 
   // Push notifications
   const [estadoPush, setEstadoPush] = useState(() => obtenerEstadoPush(cliente?.CUIT));
@@ -442,13 +451,84 @@ export default function MiMonotributoTab({
     }
   };
 
-  const handleDescargarUrlDocumento = (url, label) => {
-    if (!url) {
+  const handleDescargarUrlDocumento = async (url, label, docIdExplicito = '') => {
+    const urlStr = String(url || '').trim();
+    const matchProxy = urlStr.match(/\/api\/portal\/core\/documentos\/([^/?#]+)\/archivo/i);
+    const coreDocId = String(docIdExplicito || (matchProxy ? decodeURIComponent(matchProxy[1]) : '')).trim();
+
+    if (coreDocId && onDescargarArchivoDocumento && !esSesionDemo) {
+      try {
+        const res = await onDescargarArchivoDocumento({
+          docId: coreDocId,
+          download: true,
+          fallbackFilename: `${String(label || 'Documento').replace(/[^A-Za-z0-9_-]+/g, '_')}.pdf`
+        });
+        if (!res?.ok || !res?.blob) {
+          onToast?.(
+            res?.error || 'No se pudo descargar el archivo real desde Drive. Reintentá.',
+            'error'
+          );
+          return;
+        }
+        descargarBlob(res.blob, res.filename || `${label || 'Documento'}.pdf`);
+        onToast?.(`Descargando ${res.filename || label}...`);
+      } catch (err) {
+        onToast?.(err?.message || 'No se pudo descargar el archivo real desde Drive. Reintentá.', 'error');
+      }
+      return;
+    }
+
+    if (!urlStr) {
       onToast?.(`Este documento todavía no tiene un archivo PDF publicado (${label}).`, 'error');
       return;
     }
-    window.open(url, '_blank', 'noopener,noreferrer');
+    window.open(urlStr, '_blank', 'noopener,noreferrer');
     onToast?.(`Abriendo ${label}...`);
+  };
+
+  const handleAgregarUnidadCore = async (e) => {
+    e?.preventDefault?.();
+    setErrorUnidad('');
+    if (bloqueadoTramitesMora) {
+      setErrorUnidad('Tu cuenta está en modo solo lectura (día 20). Regularizá tus honorarios para agregar unidades.');
+      return;
+    }
+    if (unidades.length >= maxUnidadesPlan) {
+      onAbrirUpgradePlan?.({
+        motivo: `Alcanzaste el cupo de ${maxUnidadesPlan} ${maxUnidadesPlan === 1 ? 'unidad' : 'unidades'} de tu ${planCfg.nombreVisible}. Actualizá tu plan para operar más unidades.`,
+        recursoBloqueado: 'Unidades de explotación adicionales'
+      });
+      return;
+    }
+    const nombreLimpio = nuevaUnidadNombre.trim();
+    if (!nombreLimpio) {
+      setErrorUnidad('Ingresá el nombre comercial de la actividad.');
+      return;
+    }
+    if (!onCrearUnidad) return;
+    setGuardandoUnidad(true);
+    try {
+      await onCrearUnidad({
+        nombre: nombreLimpio,
+        tipo: nuevaUnidadRubro,
+        punto_venta_arca: Math.max(1, Number(nuevaUnidadPv) || 1),
+        es_principal: unidades.length === 0
+      });
+      setNuevaUnidadNombre('');
+      setNuevaUnidadRubro('SERVICIOS');
+      setNuevaUnidadPv('1');
+      setFormUnidadAbierto(false);
+    } catch (err) {
+      if (err?.errorCode === 'PLAN_UNIT_LIMIT_REACHED' && onAbrirUpgradePlan) {
+        onAbrirUpgradePlan({
+          motivo: err.message,
+          recursoBloqueado: 'Unidades de explotación adicionales'
+        });
+      }
+      setErrorUnidad(err?.message || 'No se pudo agregar la unidad de explotación.');
+    } finally {
+      setGuardandoUnidad(false);
+    }
   };
 
   const handleCompartirDocUrl = async ({ titulo, texto, url, nombreArchivo }) => {
@@ -1873,17 +1953,32 @@ export default function MiMonotributoTab({
                   key={u.id}
                   className="p-3.5 rounded-2xl bg-[#F8FAFC] border border-slate-200 space-y-1.5"
                 >
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <span className="text-xs font-black text-petroleo">{u.nombreComercial}</span>
-                    {u.esPrincipal && (
-                      <span className="text-[9px] font-black uppercase bg-emerald-100 text-emerald-800 border border-emerald-200 px-2 py-0.5 rounded-full">
-                        Principal
-                      </span>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="text-xs font-black text-petroleo">{u.nombreComercial}</span>
+                      {u.esPrincipal && (
+                        <span className="text-[9px] font-black uppercase bg-emerald-100 text-emerald-800 border border-emerald-200 px-2 py-0.5 rounded-full">
+                          Principal
+                        </span>
+                      )}
+                    </div>
+                    {onEliminarUnidad && unidades.length > 1 && !bloqueadoTramitesMora && (
+                      <button
+                        type="button"
+                        onClick={() => onEliminarUnidad(u.coreUnidadId || u.id)}
+                        className="text-[10px] font-bold text-red-600 hover:underline shrink-0"
+                      >
+                        Quitar
+                      </button>
                     )}
                   </div>
                   <p className="text-[11px] font-semibold text-slate-600">
-                    {u.tipo === 'COMERCIO' ? 'Comercio (Productos)' : 'Servicios'} · PV ARCA{' '}
-                    {String(u.puntoVentaArca || 1).padStart(4, '0')}
+                    {u.rubroCore === 'ALQUILER'
+                      ? 'Alquiler (Inmuebles)'
+                      : u.tipo === 'COMERCIO'
+                        ? 'Comercio (Productos)'
+                        : 'Servicios'}{' '}
+                    · PV ARCA {String(u.puntoVentaArca || 1).padStart(4, '0')}
                   </p>
                   <p className="text-[10px] text-slate-500 leading-snug">
                     {u.superficieM2} m² · {u.energiaKwh} kWh/año · Alquiler {formatARS(u.alquilerAnual)}/año
@@ -1891,6 +1986,118 @@ export default function MiMonotributoTab({
                 </div>
               ))}
             </div>
+
+            {onCrearUnidad && (
+              <div className="pt-2 border-t border-slate-100 space-y-2.5">
+                {unidades.length < maxUnidadesPlan ? (
+                  !formUnidadAbierto ? (
+                    <button
+                      type="button"
+                      disabled={bloqueadoTramitesMora}
+                      onClick={() => setFormUnidadAbierto(true)}
+                      className="w-full py-2.5 px-3 rounded-xl bg-petroleo hover:bg-petroleo/90 disabled:opacity-50 text-white font-extrabold text-xs transition"
+                    >
+                      + Agregar unidad de explotación ({unidades.length} / {maxUnidadesPlan})
+                    </button>
+                  ) : (
+                    <form
+                      onSubmit={handleAgregarUnidadCore}
+                      className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5"
+                    >
+                      <p className="text-xs font-black text-petroleo">Nueva Unidad de Explotación</p>
+                      <input
+                        type="text"
+                        value={nuevaUnidadNombre}
+                        onChange={(e) => setNuevaUnidadNombre(e.target.value)}
+                        placeholder="Ej: Local Centro, Consultorio o Depto. Alquiler"
+                        maxLength={80}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-800"
+                      />
+                      <div className="space-y-1">
+                        <span className="text-[10px] font-bold uppercase text-slate-500 block">
+                          Rubro excluyente (elegí uno solo por unidad)
+                        </span>
+                        <div className="grid grid-cols-3 gap-1.5">
+                          {[
+                            { id: 'COMERCIO', label: 'Comercio' },
+                            { id: 'SERVICIOS', label: 'Servicios' },
+                            { id: 'ALQUILER', label: 'Alquiler' }
+                          ].map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => setNuevaUnidadRubro(opt.id)}
+                              className={`py-2 px-2 rounded-xl text-[11px] font-extrabold border transition ${
+                                nuevaUnidadRubro === opt.id
+                                  ? 'bg-petroleo text-white border-petroleo'
+                                  : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <label className="text-[11px] font-bold text-slate-600 shrink-0">
+                          Punto de Venta ARCA:
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={99999}
+                          value={nuevaUnidadPv}
+                          onChange={(e) => setNuevaUnidadPv(e.target.value)}
+                          className="w-24 px-2.5 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-800"
+                        />
+                      </div>
+                      {errorUnidad && (
+                        <p className="text-[11px] font-bold text-red-700">{errorUnidad}</p>
+                      )}
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="submit"
+                          disabled={guardandoUnidad}
+                          className="flex-1 py-2 px-3 rounded-xl bg-ladrillo hover:bg-ladrillo/90 text-white font-extrabold text-xs disabled:opacity-50"
+                        >
+                          {guardandoUnidad ? 'Guardando...' : 'Guardar unidad'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFormUnidadAbierto(false);
+                            setErrorUnidad('');
+                          }}
+                          className="py-2 px-3 rounded-xl bg-slate-200 text-slate-700 font-bold text-xs"
+                        >
+                          Cancelar
+                        </button>
+                      </div>
+                    </form>
+                  )
+                ) : (
+                  <div className="p-3 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-between gap-2 flex-wrap">
+                    <span className="text-[11px] font-bold text-amber-950">
+                      Cupo completo ({unidades.length} / {maxUnidadesPlan} en {planCfg.nombreVisible}).
+                    </span>
+                    {onAbrirUpgradePlan && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onAbrirUpgradePlan({
+                            motivo: `Alcanzaste el tope de ${maxUnidadesPlan} ${maxUnidadesPlan === 1 ? 'unidad' : 'unidades'} de ${planCfg.nombreVisible}. Actualizá a ${maxUnidadesPlan <= 1 ? 'Plan Plus (2u)' : 'Plan Integral (3u)'}.`,
+                            recursoBloqueado: 'Más unidades de explotación'
+                          })
+                        }
+                        className="text-[11px] font-extrabold px-3 py-1.5 rounded-xl bg-ladrillo text-white"
+                      >
+                        Ampliar cupo
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
 
             {rm?.parametrosFisicos && (
               <div className="space-y-2.5 pt-2 border-t border-slate-100">

@@ -65,7 +65,8 @@ test('Lote 2: alias normalizados, NINGUNO -> [] y 5 flags nuevos en planFeatures
   assert.equal(p1.habilitaMercadoPago, true);
   assert.equal(p1.habilitaAgruparVentasDia, true);
   assert.equal(p1.habilitaLecturaIaGastos, false);
-  assert.equal(p1.habilitaAsistenteGrIa, false);
+  assert.equal(p1.habilitaGastosFijos, true);
+  assert.equal(p1.habilitaAsistenteGrIa, true);
   assert.equal(p1.habilitaSemaforoTopes, false);
   assert.equal(p1.habilitaConstanciasEstudio, false);
   assert.equal(p1.habilitaAlertasDfe, false);

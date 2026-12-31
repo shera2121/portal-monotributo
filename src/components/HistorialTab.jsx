@@ -260,7 +260,23 @@ export default function HistorialTab({
         esError: true
       };
     }
-    if (est.includes('observado') || est.includes('ilegible') || est.includes('rechaz')) {
+    if (est.includes('rechaz') || est.includes('cancelad')) {
+      return {
+        label: 'Cancelada / Rechazada',
+        cls: 'bg-red-100 text-red-900 border-red-200',
+        Icon: XCircle,
+        esError: true
+      };
+    }
+    if (est.includes('anulad')) {
+      return {
+        label: 'Anulada',
+        cls: 'bg-slate-200 text-slate-800 border-slate-300',
+        Icon: XCircle,
+        esError: false
+      };
+    }
+    if (est.includes('observado') || est.includes('ilegible')) {
       return {
         label: 'Observado / Ilegible',
         cls: 'bg-red-100 text-red-900 border-red-200',
@@ -1038,17 +1054,19 @@ export default function HistorialTab({
                   </div>
                 </div>
 
-                {/* Motivo escrito por el estudio cuando está Observado / Ilegible o Duplicado */}
-                {est.esError && item.motivoObservacion && (
+                {/* Motivo escrito por el estudio cuando está Cancelada/Rechazada, Observado / Ilegible o Duplicado */}
+                {est.esError && (item.motivoRechazo || item.motivoObservacion || item.observacion) && (
                   <div className="p-3 rounded-2xl bg-red-50 border border-red-200 text-xs text-red-900">
                     <span className="font-black uppercase text-[10px] text-red-700 block mb-0.5">
                       Motivo informado por el estudio:
                     </span>
-                    <p className="font-semibold leading-snug">{item.motivoObservacion}</p>
+                    <p className="font-semibold leading-snug">
+                      Motivo: {item.motivoRechazo || item.motivoObservacion || item.observacion}
+                    </p>
                   </div>
                 )}
 
-                {/* Acciones: menú unificado estilo Vili en Ventas emitidas; clásico en Compras o solicitudes pendientes */}
+                {/* Acciones: menú unificado estilo Vili en Ventas emitidas; clásico en Compras o solicitudes pendientes (sin PDF en RECHAZADA) */}
                 {esVentaEmitida ? (
                   <div className="pt-0.5 flex items-center justify-start">
                     <ComprobanteActionMenu
@@ -1077,7 +1095,9 @@ export default function HistorialTab({
                       onAnular={() => onAnularFactura?.(item)}
                     />
                   </div>
-                ) : (
+                ) : solapa === 'ventas' &&
+                  (String(item.estadoCore || '').toUpperCase() === 'RECHAZADA' ||
+                    String(item.estado || '').toLowerCase().includes('rechaz')) ? null : (
                   <div className="grid grid-cols-2 gap-2 pt-0.5">
                     <button
                       type="button"

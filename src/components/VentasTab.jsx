@@ -567,6 +567,8 @@ export default function VentasTab({
   const handleFacturarMovimientoIndividual = (mov) => {
     if (!mov) return;
     const mpPayId = obtenerMpPaymentIdDeMovimiento(cliente?.CUIT, mov, { isDemo });
+    const movRealId = String(mov.coreCajaId || mov.coreId || mov.id || '').trim();
+    const movIds = movRealId ? [movRealId] : [];
     setPrefillVenta({
       importe: mov.importe,
       descripcion: mov.detalle || 'Venta de mostrador',
@@ -587,7 +589,9 @@ export default function VentasTab({
           precioUnitario: Number(mov.importe) || 0
         }
       ],
-      movimientosIds: [mov.id]
+      movimientosIds: movIds,
+      movimientosCajaOrigenIds: movIds,
+      cajaMovimientoIds: movIds
     });
     setVista('factura');
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -657,7 +661,7 @@ export default function VentasTab({
     const ids =
       Array.isArray(meta?.movimientosCajaOrigenIds) && meta.movimientosCajaOrigenIds.length > 0
         ? meta.movimientosCajaOrigenIds
-        : movs.map((m) => m.id);
+        : movs.map((m) => String(m.coreCajaId || m.coreId || m.id || '').trim()).filter(Boolean);
     const mpIds = Array.from(
       new Set(
         movs
@@ -683,7 +687,8 @@ export default function VentasTab({
               precioUnitario: Number(m.importe) || 0
             })),
       movimientosIds: ids,
-      movimientosCajaOrigenIds: ids
+      movimientosCajaOrigenIds: ids,
+      cajaMovimientoIds: ids
     });
     setVista('factura');
     window.scrollTo({ top: 0, behavior: 'smooth' });

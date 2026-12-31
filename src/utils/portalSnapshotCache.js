@@ -95,7 +95,12 @@ export function leerSnapshotPortal(
   if (cleanCUIT(sanitizado?.cliente?.CUIT || sanitizado?.cliente?.cuit) !== cuitLimpio) {
     return null;
   }
-  return sanitizado;
+  // Fail-closed en F5: marcar como pendiente de revalidación viva contra Core para evitar
+  // destrabes momentáneos de módulos restringidos antes de recibir /api/portal/core/estado.
+  return {
+    ...sanitizado,
+    _pendienteValidacionCore: true
+  };
 }
 
 export function limpiarSnapshotPortal(cuit = '') {

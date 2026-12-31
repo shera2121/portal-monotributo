@@ -59,7 +59,12 @@ export default function SelectorUnidadesBar({
                     activa ? 'text-hueso' : 'text-slate-500 dark:text-slate-400'
                   }`}
                 >
-                  {esComercio ? 'Comercio' : 'Servicios'} · PV {String(u.puntoVentaArca || 1).padStart(4, '0')}
+                  {u.rubroCore === 'ALQUILER'
+                    ? 'Alquiler'
+                    : esComercio
+                      ? 'Comercio'
+                      : 'Servicios'}{' '}
+                  · PV {String(u.puntoVentaArca || 1).padStart(4, '0')}
                 </p>
               </div>
             </button>

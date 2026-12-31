@@ -32,8 +32,11 @@ import {
   activarSesionDemoSessionStorage,
   analyzeReceipt,
   cerrarCajaDiaria,
+  crearUnidadExplotacionCore,
+  descargarArchivoDocumentoCore,
   desactivarSesionDemoSessionStorage,
   detectarPlanNoHabilitado,
+  eliminarUnidadExplotacionCore,
   esCredencialDemoReservada,
   estaEnModoDemo,
   getAdminDirectory,
@@ -1216,7 +1219,10 @@ function ClientPortalApp() {
       setHistorialArcaImportado([]);
       return;
     }
-    const listaU = leerUnidadesCliente(clienteActual, { isDemo: esSesionDemo });
+    const listaU =
+      !esSesionDemo && Array.isArray(portalData?.unidadesCore) && portalData.unidadesCore.length > 0
+        ? portalData.unidadesCore
+        : leerUnidadesCliente(clienteActual, { isDemo: esSesionDemo });
     setUnidades(listaU);
     setUnidadActivaId((prev) =>
       listaU.some((u) => u.id === prev)
@@ -1236,7 +1242,7 @@ function ClientPortalApp() {
     setGastosFijos(
       leerGastosFijosCliente(clienteActual.CUIT, { isDemo: esSesionDemo })
     );
-  }, [clienteActual, esSesionDemo, portalData?.cajaCoreMovimientos]);
+  }, [clienteActual, esSesionDemo, portalData?.cajaCoreMovimientos, portalData?.unidadesCore]);
 
   const unidadActiva = useMemo(
     () => unidades.find((u) => u.id === unidadActivaId) || unidades[0] || null,
@@ -1543,8 +1549,45 @@ function ClientPortalApp() {
   const handleAgregarMovimientoCuaderno = async (data) => {
     if (!clienteActual) return null;
     if (verificarBloqueoMoraUi('anotar movimientos en caja')) return null;
+
+    if (!esSesionDemo) {
+      const resCore = await registrarMovimientoCuaderno({
+        cuit: sesion?.cuit || clienteActual.CUIT,
+        pin: sesion?.pin || '',
+        payload: data,
+        isDemo: false,
+        usarCoreCaja: true
+      });
+      if (!resCore?.ok && (resCore?.status === 403 || resCore?.status === 401 || resCore?.status === 400)) {
+        const errMsg = resCore?.error || 'No se pudo registrar el movimiento en Caja Rápida.';
+        mostrarToast(errMsg, 'error');
+        throw new Error(errMsg);
+      }
+      const coreUuid = String(resCore?.movimiento?.id || '').trim();
+      const { nuevo, movimientos } = agregarMovimientoCuaderno(
+        clienteActual.CUIT,
+        coreUuid ? { ...data, id: coreUuid, coreId: coreUuid, coreCajaId: coreUuid } : data,
+        { isDemo: false }
+      );
+      const nuevoConCore = coreUuid
+        ? { ...nuevo, id: coreUuid, coreId: coreUuid, coreCajaId: coreUuid }
+        : nuevo;
+      const movimientosConCore = coreUuid
+        ? movimientos.map((m) =>
+            m.id === nuevo.id ? { ...m, id: coreUuid, coreId: coreUuid, coreCajaId: coreUuid } : m
+          )
+        : movimientos;
+      setMovimientosCuaderno(movimientosConCore);
+      mostrarToast(
+        nuevoConCore.estadoFiscal === 'FIADO_PENDIENTE'
+          ? `Fiado anotado (${formatARS(nuevoConCore.importe)}) en Pendientes.`
+          : `Venta anotada: ${formatARS(nuevoConCore.importe)} (${nuevoConCore.medioCobro}).`
+      );
+      return nuevoConCore;
+    }
+
     const { nuevo, movimientos } = agregarMovimientoCuaderno(clienteActual.CUIT, data, {
-      isDemo: esSesionDemo
+      isDemo: true
     });
     setMovimientosCuaderno(movimientos);
     mostrarToast(
@@ -1552,23 +1595,6 @@ function ClientPortalApp() {
         ? `Fiado anotado (${formatARS(nuevo.importe)}) en Pendientes.`
         : `Venta anotada: ${formatARS(nuevo.importe)} (${nuevo.medioCobro}).`
     );
-    void registrarMovimientoCuaderno({
-      cuit: sesion?.cuit || clienteActual.CUIT,
-      pin: sesion?.pin || '',
-      payload: nuevo,
-      isDemo: esSesionDemo,
-      usarCoreCaja: !esSesionDemo
-    })
-      .then((resCore) => {
-        if (resCore?.movimiento?.id) {
-          setMovimientosCuaderno((prev) =>
-            prev.map((m) =>
-              m.id === nuevo.id ? { ...m, id: resCore.movimiento.id, coreId: resCore.movimiento.id } : m
-            )
-          );
-        }
-      })
-      .catch(() => {});
     return nuevo;
   };
 
@@ -3131,6 +3157,41 @@ function ClientPortalApp() {
                 onSolicitarVep={handleSolicitarVep}
                 onSolicitarConstancia={handleSolicitarConstancia}
                 onSolicitarDocumento={handleSolicitarDocumento}
+                onCrearUnidad={async (payloadUnidad) => {
+                  if (!sesion || !clienteActual) return;
+                  const res = await crearUnidadExplotacionCore({
+                    cuit: sesion.cuit || clienteActual.CUIT,
+                    pin: sesion.pin || '',
+                    payload: payloadUnidad
+                  });
+                  if (Array.isArray(res?.unidades) && res.unidades.length > 0) {
+                    setUnidades(res.unidades);
+                    setPortalData((prev) => (prev ? { ...prev, unidadesCore: res.unidades } : prev));
+                  }
+                  mostrarToast(res?.mensaje || 'Unidad de explotación agregada.');
+                }}
+                onEliminarUnidad={async (unidadId) => {
+                  if (!sesion || !clienteActual || !unidadId) return;
+                  const res = await eliminarUnidadExplotacionCore({
+                    cuit: sesion.cuit || clienteActual.CUIT,
+                    pin: sesion.pin || '',
+                    unidadId
+                  });
+                  if (Array.isArray(res?.unidades) && res.unidades.length > 0) {
+                    setUnidades(res.unidades);
+                    setPortalData((prev) => (prev ? { ...prev, unidadesCore: res.unidades } : prev));
+                  }
+                  mostrarToast(res?.mensaje || 'Unidad eliminada.');
+                }}
+                onDescargarArchivoDocumento={({ docId, download = true, fallbackFilename = '' }) =>
+                  descargarArchivoDocumentoCore({
+                    docId,
+                    cuit: sesion?.cuit || clienteActual.CUIT,
+                    pin: sesion?.pin || '',
+                    download,
+                    fallbackFilename
+                  })
+                }
                 documentosVigentes={portalData?.documentosVigentes || clienteActual?.documentosVigentes || null}
                 historialVep={portalData?.historialVep || clienteActual?.historialVep || []}
                 ultimaConstanciaPago={portalData?.ultimaConstanciaPago || clienteActual?.ultimaConstanciaPago || null}

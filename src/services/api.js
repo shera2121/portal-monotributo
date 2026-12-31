@@ -43,18 +43,27 @@ import {
 } from '../utils/coreEstadoMerge.js';
 import {
   actualizarCajaMovimientoCore,
+  actualizarUnidadCore,
   anularGastoCore,
+  aplicarDocumentosCoreAPortalData,
   aplicarGastosCoreAPortalData,
   aplicarPedidosCoreAPortalData,
   crearCajaMovimientoCore,
   crearGastoCore,
   crearPedidoCore,
+  crearUnidadCore,
+  eliminarUnidadCore,
+  fetchArchivoDocumentoCore,
   fetchCajaCore,
+  fetchDocumentosCore,
   fetchGastosCore,
   fetchPdfRealPedidoCore,
   fetchPedidosCore,
+  fetchUnidadesCore,
   mapearCajaCoreAMovimientosCuaderno,
-  mapearMedioCuadernoACore
+  mapearMedioCuadernoACore,
+  mapearUnidadesCoreAPwa,
+  solicitarDocumentoCore
 } from '../utils/coreOperativoClient.js';
 import {
   generarClientRequestId,
@@ -1261,7 +1270,7 @@ export async function getPortalData({ cuit, pin, urlParams = null, urlManual = n
       exp: urlParams.expParam,
       sig: urlParams.sigParam
     });
-    const [res, coreRes, pedCoreRes, gasCoreRes, cajaCoreRes] = await Promise.all([
+    const [res, coreRes, pedCoreRes, gasCoreRes, cajaCoreRes, unidCoreRes, docsCoreRes] = await Promise.all([
       fetch(`${urlBase}${sep}${qFirmado.toString()}`, {
         redirect: 'follow',
         cache: 'no-store'
@@ -1269,7 +1278,9 @@ export async function getPortalData({ cuit, pin, urlParams = null, urlManual = n
       fetchEstadoCoreCliente({ cuit: cuitObj, pin: pinObj, coreApiUrl: CORE_API_URL }),
       fetchPedidosCore({ cuit: cuitObj, pin: pinObj, coreApiUrl: CORE_API_URL }),
       fetchGastosCore({ cuit: cuitObj, pin: pinObj, coreApiUrl: CORE_API_URL }),
-      fetchCajaCore({ cuit: cuitObj, pin: pinObj, coreApiUrl: CORE_API_URL })
+      fetchCajaCore({ cuit: cuitObj, pin: pinObj, coreApiUrl: CORE_API_URL }),
+      fetchUnidadesCore({ cuit: cuitObj, pin: pinObj, coreApiUrl: CORE_API_URL }),
+      fetchDocumentosCore({ cuit: cuitObj, pin: pinObj, coreApiUrl: CORE_API_URL })
     ]);
     const json = await res.json();
     if (coreRes?.ok && coreRes.data?.cliente?.acceso_pwa_suspendido) {
@@ -1301,6 +1312,22 @@ export async function getPortalData({ cuit, pin, urlParams = null, urlManual = n
           cajaCoreResumen: cajaCoreRes.data.resumen || null
         };
       }
+      if (unidCoreRes?.ok && Array.isArray(unidCoreRes.data?.unidades)) {
+        fusionado = {
+          ...fusionado,
+          unidadesCore: mapearUnidadesCoreAPwa(unidCoreRes.data.unidades),
+          unidadesCoreMeta: {
+            usadas: unidCoreRes.data.usadas,
+            maxUnidades: unidCoreRes.data.max_unidades,
+            puedeAgregar: unidCoreRes.data.puede_agregar,
+            planSugerido: unidCoreRes.data.plan_sugerido
+          }
+        };
+      }
+      if (docsCoreRes?.ok && docsCoreRes.data) {
+        fusionado = aplicarDocumentosCoreAPortalData(fusionado, docsCoreRes.data);
+      }
+      fusionado._pendienteValidacionCore = false;
       const bloqueoPlanFirmado = detectarPlanNoHabilitado(fusionado, fusionado.cliente);
       if (bloqueoPlanFirmado) return bloqueoPlanFirmado;
       return fusionado;
@@ -1319,7 +1346,7 @@ export async function getPortalData({ cuit, pin, urlParams = null, urlManual = n
     chat_id: pinLimpio
   });
 
-  const [res, coreRes, pedCoreRes, gasCoreRes, cajaCoreRes] = await Promise.all([
+  const [res, coreRes, pedCoreRes, gasCoreRes, cajaCoreRes, unidCoreRes, docsCoreRes] = await Promise.all([
     fetch(`${urlBase}${sep}${qNuevo.toString()}`, {
       redirect: 'follow',
       cache: 'no-store'
@@ -1327,7 +1354,9 @@ export async function getPortalData({ cuit, pin, urlParams = null, urlManual = n
     fetchEstadoCoreCliente({ cuit: cuitLimpio, pin: pinLimpio, coreApiUrl: CORE_API_URL }),
     fetchPedidosCore({ cuit: cuitLimpio, pin: pinLimpio, coreApiUrl: CORE_API_URL }),
     fetchGastosCore({ cuit: cuitLimpio, pin: pinLimpio, coreApiUrl: CORE_API_URL }),
-    fetchCajaCore({ cuit: cuitLimpio, pin: pinLimpio, coreApiUrl: CORE_API_URL })
+    fetchCajaCore({ cuit: cuitLimpio, pin: pinLimpio, coreApiUrl: CORE_API_URL }),
+    fetchUnidadesCore({ cuit: cuitLimpio, pin: pinLimpio, coreApiUrl: CORE_API_URL }),
+    fetchDocumentosCore({ cuit: cuitLimpio, pin: pinLimpio, coreApiUrl: CORE_API_URL })
   ]);
   const data = await res.json();
 
@@ -1379,6 +1408,22 @@ export async function getPortalData({ cuit, pin, urlParams = null, urlManual = n
         cajaCoreResumen: cajaCoreRes.data.resumen || null
       };
     }
+    if (unidCoreRes?.ok && Array.isArray(unidCoreRes.data?.unidades)) {
+      fusionado = {
+        ...fusionado,
+        unidadesCore: mapearUnidadesCoreAPwa(unidCoreRes.data.unidades),
+        unidadesCoreMeta: {
+          usadas: unidCoreRes.data.usadas,
+          maxUnidades: unidCoreRes.data.max_unidades,
+          puedeAgregar: unidCoreRes.data.puede_agregar,
+          planSugerido: unidCoreRes.data.plan_sugerido
+        }
+      };
+    }
+    if (docsCoreRes?.ok && docsCoreRes.data) {
+      fusionado = aplicarDocumentosCoreAPortalData(fusionado, docsCoreRes.data);
+    }
+    fusionado._pendienteValidacionCore = false;
     const bloqueoPlan = detectarPlanNoHabilitado(fusionado, fusionado.cliente);
     if (bloqueoPlan) return bloqueoPlan;
     return fusionado;
@@ -2438,10 +2483,20 @@ export async function requestInvoice({ cuit, pin, payload }) {
   const presupuestoOrigenIdInv = String(payload.presupuestoOrigenId || '').trim();
   const presupuestoOrigenNumeroInv = String(payload.presupuestoOrigenNumero || '').trim();
 
-  const cajaMovIdsInv = Array.isArray(payload.cajaMovimientoIds || payload.cuadernoIds)
-    ? (payload.cajaMovimientoIds || payload.cuadernoIds)
-        .map((id) => String(id || '').trim())
-        .filter((id) => /^[0-9a-f-]{32,36}$/i.test(id))
+  const rawCajaIds =
+    payload.caja_movimiento_ids ||
+    payload.cajaMovimientoIds ||
+    payload.cuadernoIds ||
+    payload.movimientosCajaOrigenIds ||
+    payload.movimientosAgrupados;
+  const cajaMovIdsInv = Array.isArray(rawCajaIds)
+    ? Array.from(
+        new Set(
+          rawCajaIds
+            .map((id) => String(id || '').trim())
+            .filter((id) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))
+        )
+      )
     : [];
 
   // Fase 3 SSOT: Pedidos manuales (Plan B) van directo a POST /api/portal/core/pedidos
@@ -2480,7 +2535,8 @@ export async function requestInvoice({ cuit, pin, payload }) {
         derivadoAEstudio: true,
         pedidoCoreId: corePedRes.data.pedido.id,
         duplicate: Boolean(corePedRes.data.duplicate),
-        cajaVinculados: corePedRes.data.caja_vinculados ?? 0,
+        cajaVinculados: corePedRes.data.movimientos_vinculados ?? corePedRes.data.caja_vinculados ?? 0,
+        movimientosVinculados: corePedRes.data.movimientos_vinculados ?? corePedRes.data.caja_vinculados ?? 0,
         requestId: requestIdInv,
         mensaje: corePedRes.data.message || 'Pedido enviado al estudio y registrado en GR Estudio Core.'
       };
@@ -2636,6 +2692,30 @@ export async function requestVep({ cuit, pin, payload }) {
     };
   }
 
+  // Fase 4 SSOT: registrar solicitud de VEP en GR Estudio Core
+  const coreVepRes = await solicitarDocumentoCore({
+    cuit,
+    pin,
+    coreApiUrl: CORE_API_URL,
+    payload: {
+      tipo: 'VEP',
+      periodo: payload?.periodo || null,
+      impuesto_detalle: payload?.impuesto || 'Monotributo',
+      red_pago: payload?.redPago || null,
+      nota: payload?.nota || null
+    }
+  });
+  if (coreVepRes.ok) {
+    return {
+      ok: true,
+      item: coreVepRes.data?.solicitud || null,
+      mensaje: coreVepRes.data?.message || 'Solicitud de VEP registrada en GR Estudio Core.'
+    };
+  }
+  if (coreVepRes.status === 403 || coreVepRes.status === 401 || coreVepRes.status === 400) {
+    throw new Error(coreVepRes.error || 'No tenés permiso para solicitar un VEP en este momento.');
+  }
+
   return postAppsScript('requestVep', cuit, pin, payload);
 }
 
@@ -2675,6 +2755,27 @@ export async function requestConstancia({ cuit, pin, payload = {} }) {
       portalData: db,
       mensaje: DEMO_SIMULATED_ACTION_MESSAGE
     };
+  }
+
+  // Fase 4 SSOT: registrar solicitud de constancia en GR Estudio Core (valida plan + mora fail-closed)
+  const coreConstRes = await solicitarDocumentoCore({
+    cuit,
+    pin,
+    coreApiUrl: CORE_API_URL,
+    payload: {
+      tipo: payload?.tipoDocumento || payload?.tipo || 'CONSTANCIA_INSCRIPCION',
+      nota: payload?.observacion || payload?.detalle || null
+    }
+  });
+  if (coreConstRes.ok) {
+    return {
+      ok: true,
+      item: coreConstRes.data?.solicitud || null,
+      mensaje: coreConstRes.data?.message || 'Solicitud de constancia registrada en GR Estudio Core.'
+    };
+  }
+  if (coreConstRes.status === 403 || coreConstRes.status === 401 || coreConstRes.status === 400) {
+    throw new Error(coreConstRes.error || 'Tu plan actual no habilita solicitudes de constancias.');
   }
 
   return postAppsScript('requestConstancia', cuit, pin, payload);
@@ -2720,7 +2821,105 @@ export async function solicitarActualizacionDocumento({ cuit, pin, tipoDocumento
     };
   }
 
+  const coreDocRes = await solicitarDocumentoCore({
+    cuit,
+    pin,
+    coreApiUrl: CORE_API_URL,
+    payload: {
+      tipo: tipoNorm,
+      nota: payload.observacion
+    }
+  });
+  if (coreDocRes.ok) {
+    return {
+      ok: true,
+      item: coreDocRes.data?.solicitud || null,
+      mensaje: coreDocRes.data?.message || `Solicitud de ${tipoNorm} registrada en GR Estudio Core.`
+    };
+  }
+  if (coreDocRes.status === 403 || coreDocRes.status === 401 || coreDocRes.status === 400) {
+    throw new Error(coreDocRes.error || 'Tu plan actual no habilita la solicitud de este documento.');
+  }
+
   return postAppsScript('requestConstancia', cuit, pin, payload);
+}
+
+export async function crearUnidadExplotacionCore({ cuit, pin, payload }) {
+  if (estaEnModoDemo()) {
+    return { ok: true, demo: true, unidad: { id: `DEMO-U-${Date.now()}`, ...payload } };
+  }
+  const res = await crearUnidadCore({ cuit, pin, payload, coreApiUrl: CORE_API_URL });
+  if (!res.ok) {
+    const err = new Error(res.error || 'No se pudo agregar la unidad de explotación.');
+    err.errorCode = res.errorCode || 'CORE_ERROR';
+    err.status = res.status;
+    err.planSugerido = res.data?.plan_sugerido || null;
+    throw err;
+  }
+  return {
+    ok: true,
+    unidad: res.data?.unidad || null,
+    unidades: mapearUnidadesCoreAPwa(res.data?.unidades || []),
+    usadas: res.data?.usadas,
+    maxUnidades: res.data?.max_unidades,
+    mensaje: res.data?.message || 'Unidad agregada.'
+  };
+}
+
+export async function actualizarUnidadExplotacionCore({ cuit, pin, payload }) {
+  if (estaEnModoDemo()) {
+    return { ok: true, demo: true };
+  }
+  const res = await actualizarUnidadCore({ cuit, pin, payload, coreApiUrl: CORE_API_URL });
+  if (!res.ok) {
+    const err = new Error(res.error || 'No se pudo actualizar la unidad de explotación.');
+    err.errorCode = res.errorCode || 'CORE_ERROR';
+    err.status = res.status;
+    throw err;
+  }
+  return {
+    ok: true,
+    unidad: res.data?.unidad || null,
+    unidades: mapearUnidadesCoreAPwa(res.data?.unidades || []),
+    mensaje: res.data?.message || 'Unidad actualizada.'
+  };
+}
+
+export async function eliminarUnidadExplotacionCore({ cuit, pin, unidadId }) {
+  if (estaEnModoDemo()) {
+    return { ok: true, demo: true };
+  }
+  const res = await eliminarUnidadCore({ cuit, pin, unidadId, coreApiUrl: CORE_API_URL });
+  if (!res.ok) {
+    const err = new Error(res.error || 'No se pudo eliminar la unidad de explotación.');
+    err.errorCode = res.errorCode || 'CORE_ERROR';
+    err.status = res.status;
+    throw err;
+  }
+  return {
+    ok: true,
+    unidades: mapearUnidadesCoreAPwa(res.data?.unidades || []),
+    usadas: res.data?.usadas,
+    maxUnidades: res.data?.max_unidades,
+    mensaje: res.data?.message || 'Unidad eliminada.'
+  };
+}
+
+export async function descargarArchivoDocumentoCore({
+  docId,
+  cuit,
+  pin,
+  download = true,
+  fallbackFilename = ''
+}) {
+  return fetchArchivoDocumentoCore({
+    docId,
+    cuit,
+    pin,
+    download,
+    fallbackFilename,
+    coreApiUrl: CORE_API_URL
+  });
 }
 
 /**

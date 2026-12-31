@@ -214,7 +214,7 @@ export function mapearPedidoCoreAVentaPwa(p = {}) {
           : 'Emitida'
         : estCore === 'ANULADA'
           ? 'Anulada'
-          : 'Rechazada';
+          : 'Cancelada / Rechazada';
 
   const pdfDriveId = String(p.pdf_drive_id || '').trim();
   const pdfUrlReal =
@@ -261,7 +261,57 @@ export function mapearPedidoCoreAVentaPwa(p = {}) {
     pdfProxyPath: p.pdf_proxy_path || (tienePdfReal && p.id ? `/api/portal/core/pedidos/${p.id}/pdf` : ''),
     tienePdfReal,
     mpPaymentId: p.mp_payment_id || '',
+    motivoRechazo: p.motivo_rechazo || '',
+    motivoObservacion: p.motivo_rechazo || '',
     observacion: p.motivo_rechazo || ''
+  };
+}
+
+/**
+ * Clasifica de forma canónica los 4 estados de un pedido de facturación en la UI
+ * (`PENDIENTE`, `EMITIDA`, `RECHAZADA`, `ANULADA`).
+ */
+export function resolverEstadoCanonicPedidoUi(item = {}, estadoAnul = null) {
+  const estCoreRaw = String(item?.estadoCore || '').trim().toUpperCase();
+  const estTexto = String(item?.estado || '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+
+  if (estCoreRaw === 'RECHAZADA' || estTexto.includes('rechaz') || estTexto.includes('cancelad')) {
+    return {
+      estadoCore: 'RECHAZADA',
+      label: 'Cancelada / Rechazada',
+      motivo: String(item?.motivoRechazo || item?.motivo_rechazo || item?.observacion || item?.motivoObservacion || '').trim(),
+      permitePdf: false,
+      tono: 'red'
+    };
+  }
+  if (estCoreRaw === 'ANULADA' || estadoAnul?.anulada || estTexto.includes('anulad')) {
+    return {
+      estadoCore: 'ANULADA',
+      label: estadoAnul?.ncNumero ? `Anulada · NC C ${estadoAnul.ncNumero}` : 'Anulada',
+      motivo: String(item?.motivoRechazo || item?.motivo_rechazo || item?.observacion || '').trim(),
+      permitePdf: Boolean(item?.cae || item?.tienePdfReal || item?.pdfDriveId),
+      tono: 'slate'
+    };
+  }
+  if (estCoreRaw === 'EMITIDA' || estTexto.includes('emitida') || Boolean(item?.cae)) {
+    return {
+      estadoCore: 'EMITIDA',
+      label: 'Emitida con CAE',
+      motivo: '',
+      permitePdf: true,
+      tono: 'emerald'
+    };
+  }
+  return {
+    estadoCore: 'PENDIENTE',
+    label: 'Solicitada',
+    motivo: '',
+    permitePdf: false,
+    tono: 'amber'
   };
 }
 
@@ -554,6 +604,7 @@ export function mapearCajaCoreAMovimientosCuaderno(movimientosCore = []) {
       return {
         id: m.id,
         coreId: m.id,
+        coreCajaId: m.id,
         pedidoId: m.pedido_id || null,
         unidadId: m.unidad_id || '',
         fecha: fechaIso,
@@ -577,4 +628,267 @@ export function mapearCajaCoreAMovimientosCuaderno(movimientosCore = []) {
         observacion: m.observacion || ''
       };
     });
+}
+
+// ============================================================================
+// UNIDADES DE EXPLOTACIÓN (1u / 2u / 3u — COMERCIO | SERVICIOS | ALQUILER)
+// ============================================================================
+
+export async function fetchUnidadesCore({
+  cuit,
+  pin,
+  token = '',
+  coreApiUrl,
+  fetchImpl
+} = {}) {
+  const res = await coreJsonRequest({
+    path: '/api/portal/core/unidades',
+    method: 'GET',
+    cuit,
+    pin,
+    token,
+    coreApiUrl,
+    fetchImpl
+  });
+  if (res.ok && !Array.isArray(res.data?.unidades)) {
+    return { ok: false, status: res.status, errorCode: 'CORE_INVALID_CONTRACT', error: 'Contrato inválido' };
+  }
+  return res;
+}
+
+export async function crearUnidadCore({
+  cuit,
+  pin,
+  token = '',
+  payload,
+  coreApiUrl,
+  fetchImpl
+} = {}) {
+  return coreJsonRequest({
+    path: '/api/portal/core/unidades',
+    method: 'POST',
+    cuit,
+    pin,
+    token,
+    body: payload || {},
+    coreApiUrl,
+    fetchImpl
+  });
+}
+
+export async function actualizarUnidadCore({
+  cuit,
+  pin,
+  token = '',
+  payload,
+  coreApiUrl,
+  fetchImpl
+} = {}) {
+  return coreJsonRequest({
+    path: '/api/portal/core/unidades',
+    method: 'PATCH',
+    cuit,
+    pin,
+    token,
+    body: payload || {},
+    coreApiUrl,
+    fetchImpl
+  });
+}
+
+export async function eliminarUnidadCore({
+  unidadId,
+  cuit,
+  pin,
+  token = '',
+  coreApiUrl,
+  fetchImpl
+} = {}) {
+  return coreJsonRequest({
+    path: `/api/portal/core/unidades?id=${encodeURIComponent(String(unidadId || ''))}`,
+    method: 'DELETE',
+    cuit,
+    pin,
+    token,
+    coreApiUrl,
+    fetchImpl
+  });
+}
+
+export function mapearUnidadesCoreAPwa(unidadesCore = []) {
+  if (!Array.isArray(unidadesCore)) return [];
+  return unidadesCore
+    .filter((u) => u && u.activa !== false)
+    .map((u, idx) => {
+      const rubroCore = String(u.tipo || 'SERVICIOS').trim().toUpperCase();
+      const tipoFiscal = rubroCore === 'COMERCIO' ? 'COMERCIO' : 'SERVICIOS';
+      return {
+        id: String(u.id || `U-${idx + 1}`),
+        coreUnidadId: u.id || null,
+        nombreComercial: String(u.nombre || `Unidad ${idx + 1}`).trim(),
+        tipo: tipoFiscal,
+        rubroCore:
+          rubroCore === 'COMERCIO' || rubroCore === 'ALQUILER' ? rubroCore : 'SERVICIOS',
+        puntoVentaArca: Math.max(1, Number(u.punto_venta_arca || 1)),
+        esPrincipal: Boolean(u.es_principal),
+        superficieM2: Number(u.superficie_m2 || 0),
+        energiaKwh: Number(u.energia_kwh || 0),
+        alquilerAnual: Number(u.alquiler_anual || 0)
+      };
+    });
+}
+
+// ============================================================================
+// DOCUMENTOS VIGENTES, VEP, F.184, F.152/CUR Y ALERTAS DFE (gr-estudio-core)
+// ============================================================================
+
+export async function fetchDocumentosCore({
+  cuit,
+  pin,
+  token = '',
+  coreApiUrl,
+  fetchImpl
+} = {}) {
+  return coreJsonRequest({
+    path: '/api/portal/core/documentos',
+    method: 'GET',
+    cuit,
+    pin,
+    token,
+    coreApiUrl,
+    fetchImpl
+  });
+}
+
+export async function solicitarDocumentoCore({
+  cuit,
+  pin,
+  token = '',
+  payload,
+  coreApiUrl,
+  fetchImpl
+} = {}) {
+  return coreJsonRequest({
+    path: '/api/portal/core/documentos/solicitar',
+    method: 'POST',
+    cuit,
+    pin,
+    token,
+    body: payload || {},
+    coreApiUrl,
+    fetchImpl
+  });
+}
+
+export async function fetchArchivoDocumentoCore({
+  docId,
+  cuit,
+  pin,
+  token = '',
+  download = false,
+  fallbackFilename = '',
+  coreApiUrl,
+  fetchImpl = typeof fetch === 'function' ? fetch : null
+} = {}) {
+  if (!fetchImpl || !docId) {
+    return { ok: false, status: 400, error: 'Falta docId o fetch.' };
+  }
+  const base = resolveBaseUrl(coreApiUrl);
+  const qs = download ? '?download=1' : '';
+  try {
+    const res = await fetchImpl(
+      `${base}/api/portal/core/documentos/${encodeURIComponent(String(docId))}/archivo${qs}`,
+      {
+        method: 'GET',
+        headers: buildCoreAuthHeaders({ cuit, pin, token }),
+        cache: 'no-store'
+      }
+    );
+    if (!res.ok) {
+      const json = await res.json().catch(() => null);
+      return {
+        ok: false,
+        status: res.status,
+        errorCode: json?.errorCode || 'DOC_DOWNLOAD_ERROR',
+        error: json?.error || `No se pudo descargar el documento real (HTTP ${res.status}).`
+      };
+    }
+    const contentType = String(res.headers?.get?.('content-type') || 'application/pdf').toLowerCase();
+    const rawBlob = await res.blob();
+    const blob =
+      rawBlob && typeof Blob !== 'undefined' && rawBlob instanceof Blob
+        ? rawBlob.type
+          ? rawBlob
+          : new Blob([rawBlob], { type: contentType })
+        : rawBlob;
+    const disp = res.headers?.get?.('content-disposition') || '';
+    const mName = disp.match(/filename="?([^";]+)"?/i);
+    const filename =
+      (mName && mName[1]) ||
+      fallbackFilename ||
+      `Documento_${String(docId).slice(0, 8)}.pdf`;
+    return { ok: true, status: 200, blob, filename, contentType };
+  } catch (err) {
+    return {
+      ok: false,
+      status: 0,
+      errorCode: 'NETWORK_ERROR',
+      error: err?.message || 'Error de red descargando archivo desde Drive.'
+    };
+  }
+}
+
+export function aplicarDocumentosCoreAPortalData(portalData, docsData) {
+  if (!portalData || typeof portalData !== 'object' || !docsData || docsData.ok !== true) {
+    return portalData;
+  }
+
+  const nextDocsVigentes = {
+    constanciaInscripcion: docsData.constancia_inscripcion || null,
+    f184: docsData.f184 || null,
+    f152: docsData.f152 || null,
+    constanciasBloqueadas: Boolean(docsData.bloqueos?.constancias)
+  };
+
+  const nextCliente = portalData.cliente
+    ? {
+        ...portalData.cliente,
+        ...(docsData.vep_actual
+          ? {
+              Estado_VEP_Mes: docsData.vep_actual.estado || portalData.cliente.Estado_VEP_Mes,
+              VEP_Actual_Link: docsData.vep_actual.archivo_proxy_path || docsData.vep_actual.pdf_url || '',
+              VEP_Actual_Doc_Id: docsData.vep_actual.doc_id || ''
+            }
+          : {}),
+        ...(docsData.constancia_inscripcion && !docsData.bloqueos?.constancias
+          ? {
+              Constancia:
+                docsData.constancia_inscripcion.archivo_proxy_path ||
+                docsData.constancia_inscripcion.drive_url ||
+                portalData.cliente.Constancia,
+              Constancia_Doc_Id: docsData.constancia_inscripcion.id || ''
+            }
+          : {})
+      }
+    : portalData.cliente;
+
+  return {
+    ...portalData,
+    cliente: nextCliente,
+    documentosCore: docsData,
+    documentosVigentes: nextDocsVigentes,
+    historialVep: Array.isArray(docsData.historial_vep)
+      ? docsData.historial_vep
+      : portalData.historialVep || [],
+    ultimaConstanciaPago:
+      docsData.ultima_constancia_pago ?? portalData.ultimaConstanciaPago ?? null,
+    alertasArca: docsData.bloqueos?.alertas_dfe
+      ? []
+      : Array.isArray(docsData.alertas_dfe)
+        ? docsData.alertas_dfe
+        : portalData.alertasArca || [],
+    solicitudesTramites: Array.isArray(docsData.solicitudes)
+      ? docsData.solicitudes
+      : portalData.solicitudesTramites || []
+  };
 }

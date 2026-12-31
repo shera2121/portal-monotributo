@@ -192,7 +192,8 @@ test('Matriz oficial Lote 2: Plan Esencial habilita MP/voz/diseño y bloquea IA/
   assert.equal(esencial.habilitaDictadoVoz, true);
   assert.equal(esencial.habilitaDisenoFactura, true);
   assert.equal(esencial.habilitaLecturaIaGastos, false);
-  assert.equal(esencial.habilitaAsistenteGrIa, false);
+  assert.equal(esencial.habilitaGastosFijos, true);
+  assert.equal(esencial.habilitaAsistenteGrIa, true);
   assert.equal(esencial.habilitaSemaforoTopes, false);
   assert.equal(esencial.habilitaWhatsappContador, false);
   assert.equal(esencial.maxFacturasMes, null);

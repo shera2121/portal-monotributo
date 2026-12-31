@@ -30,7 +30,7 @@ export const DEFAULT_PLANES_COMPARATIVA = [
     descripcionCorta:
       '$15.000 del 1 al 5 · $18.000 lista · Fact. C y NC C ilimitadas, voz, logo propio, Ticket 58/80 mm y Mercado Pago.',
     notaServiciosExtra:
-      'Solo App: facturación ilimitada, dictado por voz, marca propia, Ticket 58/80 mm, Caja Rápida y Mercado Pago. Sin IA de gastos, Asistente GR, Semáforo ni consultas al estudio.',
+      'Solo App: facturación ilimitada, dictado por voz, marca propia, Ticket 58/80 mm, Caja Rápida, Mercado Pago, Gastos Fijos y Asistente GR IA. Sin OCR de gastos, Semáforo, Constancias, Extractos ni consultas al estudio.',
     maxUnidadesExplotacion: 1,
     maxFacturasMes: null,
     maxGastosMes: 0,
@@ -43,11 +43,11 @@ export const DEFAULT_PLANES_COMPARATIVA = [
     habilitaDisenoFactura: true,
     habilitaMercadoPago: true,
     habilitaEvaluadorPrestamos: false,
-    habilitaGastosFijos: false,
+    habilitaGastosFijos: true,
     habilitaSubidaExtractos: false,
     habilitaLecturaIaGastos: false,
     habilitaDictadoVoz: true,
-    habilitaAsistenteGrIa: false,
+    habilitaAsistenteGrIa: true,
     habilitaModoPc: true,
     habilitaSemaforoTopes: false,
     habilitaConstanciasEstudio: false,
@@ -592,6 +592,10 @@ export function resolvePlanConfig(source) {
     }
   }
 
+  if (source?._pendienteValidacionCore || rawConfig?._pendienteValidacionCore) {
+    merged._pendienteValidacionCore = true;
+  }
+
   return merged;
 }
 
@@ -834,15 +838,39 @@ export function resolveMoraStatus(source, { esSesionDemo = false, now } = {}) {
   };
 }
 
+const RESTRICTED_UPGRADE_FEATURES = new Set([
+  'habilitaLecturaIaGastos',
+  'habilitaSemaforoTopes',
+  'habilitaConstanciasEstudio',
+  'habilitaSubidaExtractos',
+  'habilitaAlertasDfe',
+  'habilitaWhatsappContador',
+  'habilitaSimuladorFacturacion',
+  'habilitaEvaluadorPrestamos',
+  'habilitaGestionIntegralDgr'
+]);
+
 /**
  * Verifica dinámicamente si un módulo/funcionalidad está habilitado para el cliente actual.
+ * Fail-closed en recarga (F5): mientras el snapshot local espera revalidación viva de Core
+ * (`_pendienteValidacionCore === true`), nunca destraba momentáneamente módulos pagos/restringidos.
  */
 export function isFeatureEnabled(source, featureKey, { esSesionDemo = false } = {}) {
   if (esSesionDemo) return true;
+  if (
+    (source?._pendienteValidacionCore === true ||
+      source?.planConfig?._pendienteValidacionCore === true) &&
+    RESTRICTED_UPGRADE_FEATURES.has(featureKey)
+  ) {
+    return false;
+  }
   if (source && typeof source === 'object' && typeof source[featureKey] === 'boolean') {
     return source[featureKey];
   }
   const cfg = resolvePlanConfig(source);
+  if (cfg?._pendienteValidacionCore === true && RESTRICTED_UPGRADE_FEATURES.has(featureKey)) {
+    return false;
+  }
   return Boolean(cfg?.[featureKey]);
 }
 

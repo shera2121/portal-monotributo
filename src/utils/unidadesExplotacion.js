@@ -47,8 +47,11 @@ function guardarJsonSessionSeguro(clave, valor) {
   }
 }
 
-export function normalizarTipoUnidad(tipoRaw = '', actividadFallback = '') {
+export function normalizarRubroCore(tipoRaw = '', actividadFallback = '') {
   const t = normalizarTextoSinAcentos(tipoRaw).toUpperCase();
+  if (t === 'ALQUILER' || t === 'ALQUILERES' || t.includes('ALQUIL') || t.includes('LOCACION')) {
+    return 'ALQUILER';
+  }
   if (
     t === 'COMERCIO' ||
     t.includes('COMERCIO') ||
@@ -65,22 +68,38 @@ export function normalizarTipoUnidad(tipoRaw = '', actividadFallback = '') {
   return esActividadVentaCosasMuebles(actividadFallback) ? 'COMERCIO' : 'SERVICIOS';
 }
 
+export function normalizarTipoUnidad(tipoRaw = '', actividadFallback = '') {
+  const rubro = normalizarRubroCore(tipoRaw, actividadFallback);
+  return rubro === 'COMERCIO' ? 'COMERCIO' : 'SERVICIOS';
+}
+
 export function normalizarUnidad(raw = {}, idx = 0, actividadFallback = '') {
-  const tipo = normalizarTipoUnidad(raw?.tipo || raw?.tipoUnidad || raw?.actividad || '', actividadFallback);
+  const rubroCore = normalizarRubroCore(
+    raw?.rubroCore || raw?.rubroTipo || raw?.tipo || raw?.tipoUnidad || raw?.actividad || '',
+    actividadFallback
+  );
+  const tipo = rubroCore === 'COMERCIO' ? 'COMERCIO' : 'SERVICIOS';
   const pvNum = Math.max(
     1,
-    Math.round(parseMontoSeguro(raw?.puntoVentaArca ?? raw?.puntoVenta ?? raw?.pv, idx + 1))
+    Math.round(parseMontoSeguro(raw?.puntoVentaArca ?? raw?.punto_venta_arca ?? raw?.puntoVenta ?? raw?.pv, idx + 1))
   );
-  const nombreDefault = tipo === 'COMERCIO' ? `Local / Comercio ${idx + 1}` : `Servicios / Taller ${idx + 1}`;
+  const nombreDefault =
+    rubroCore === 'COMERCIO'
+      ? `Local / Comercio ${idx + 1}`
+      : rubroCore === 'ALQUILER'
+        ? `Alquileres ${idx + 1}`
+        : `Servicios / Taller ${idx + 1}`;
   return {
     id: String(raw?.id || `U-${idx + 1}`).trim() || `U-${idx + 1}`,
+    ...(raw?.coreUnidadId ? { coreUnidadId: raw.coreUnidadId } : {}),
     nombreComercial: String(raw?.nombreComercial || raw?.nombre || nombreDefault).trim() || nombreDefault,
     tipo,
+    rubroCore,
     puntoVentaArca: pvNum,
-    esPrincipal: Boolean(raw?.esPrincipal),
-    superficieM2: Math.max(0, parseMontoSeguro(raw?.superficieM2 ?? raw?.superficie, 0)),
-    energiaKwh: Math.max(0, parseMontoSeguro(raw?.energiaKwh ?? raw?.energia, 0)),
-    alquilerAnual: Math.max(0, parseMontoSeguro(raw?.alquilerAnual ?? raw?.alquiler, 0))
+    esPrincipal: Boolean(raw?.esPrincipal ?? raw?.es_principal),
+    superficieM2: Math.max(0, parseMontoSeguro(raw?.superficieM2 ?? raw?.superficie_m2 ?? raw?.superficie, 0)),
+    energiaKwh: Math.max(0, parseMontoSeguro(raw?.energiaKwh ?? raw?.energia_kwh ?? raw?.energia, 0)),
+    alquilerAnual: Math.max(0, parseMontoSeguro(raw?.alquilerAnual ?? raw?.alquiler_anual ?? raw?.alquiler, 0))
   };
 }
 
