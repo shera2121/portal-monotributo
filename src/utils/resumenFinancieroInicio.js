@@ -10,6 +10,7 @@ import {
   normalizarTextoSinAcentos,
   parseMontoSeguro
 } from './fiscalCalculations.js';
+import { AR_TIMEZONE, toArYearMonth } from './arTime.js';
 import { obtenerPagoGastoFijoMes } from './gastosFijos.js';
 import { esResumenBancarioOMercadoPago } from './ocrMapper.js';
 
@@ -20,13 +21,15 @@ export const PORCENTAJE_COLCHON_FINANCIERO = 0.15;
 const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 
 export function obtenerNombreMes(periodoYYYYMM = getPeriodoActual()) {
-  const m = String(periodoYYYYMM || '').match(/^(\d{4})-(\d{2})$/);
-  const anio = m ? Number(m[1]) : new Date().getFullYear();
-  const mes = m ? Number(m[2]) : new Date().getMonth() + 1;
+  const ymFallback = toArYearMonth(new Date());
+  const m = String(periodoYYYYMM || ymFallback).match(/^(\d{4})-(\d{2})$/);
+  const anio = m ? Number(m[1]) : Number(ymFallback.slice(0, 4));
+  const mes = m ? Number(m[2]) : Number(ymFallback.slice(5, 7));
   try {
-    const raw = new Intl.DateTimeFormat('es-AR', { month: 'long' }).format(
-      new Date(anio, Math.max(0, mes - 1), 1)
-    );
+    const raw = new Intl.DateTimeFormat('es-AR', {
+      month: 'long',
+      timeZone: AR_TIMEZONE
+    }).format(new Date(Date.UTC(anio, Math.max(0, mes - 1), 15, 12, 0, 0)));
     return raw ? raw.charAt(0).toUpperCase() + raw.slice(1) : 'Este mes';
   } catch {
     return 'Este mes';

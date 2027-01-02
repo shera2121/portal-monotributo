@@ -1,14 +1,10 @@
 import { TOPE_CONSUMIDOR_FINAL } from '../config.js';
+import { toArDateIso } from './arTime.js';
 import { cleanCUIT, formatFechaAR, getHoyISO, parseMontoSeguro } from './fiscalCalculations.js';
 import { guardarJsonSeguro, leerJsonSeguro } from './storage.js';
 
 export function obtenerFechaLocalISO(fechaRef = new Date()) {
-  const d =
-    fechaRef instanceof Date && !Number.isNaN(fechaRef.getTime()) ? fechaRef : new Date();
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
+  return toArDateIso(fechaRef);
 }
 
 export const FILTROS_AGRUPACION_DIA = {

@@ -7,6 +7,7 @@
  * clasificación y datos fiscales detallados.
  */
 
+import { AR_TIMEZONE, toArDateIso } from './arTime.js';
 import {
   limpiarFechasLargasEnTexto,
   normalizarTextoSinAcentos,
@@ -23,22 +24,21 @@ export const ENTIDADES_EXTRACTO_RAPIDAS = [
 ];
 
 export function obtenerOpcionesMesExtracto(fechaReferencia = new Date()) {
-  const base = fechaReferencia instanceof Date && !Number.isNaN(fechaReferencia.getTime())
-    ? fechaReferencia
-    : new Date();
-  const anioActual = base.getFullYear();
-  const mesIdxActual = base.getMonth(); // 0..11
+  const baseIso = toArDateIso(fechaReferencia);
+  const anioActual = Number(baseIso.slice(0, 4)) || 2026;
+  const mesIdxActual = (Number(baseIso.slice(5, 7)) || 1) - 1; // 0..11
 
   const construir = (offsetMes, etiquetaCorta) => {
-    const d = new Date(anioActual, mesIdxActual + offsetMes, 1);
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const d = new Date(Date.UTC(anioActual, mesIdxActual + offsetMes, 15, 12, 0, 0));
+    const y = d.getUTCFullYear();
+    const m = String(d.getUTCMonth() + 1).padStart(2, '0');
     const periodo = `${y}-${m}`;
     let nombreMes = `${m}/${y}`;
     try {
       const raw = new Intl.DateTimeFormat('es-AR', {
         month: 'long',
-        year: 'numeric'
+        year: 'numeric',
+        timeZone: AR_TIMEZONE
       }).format(d);
       if (raw) nombreMes = raw.charAt(0).toUpperCase() + raw.slice(1);
     } catch {
@@ -165,22 +165,19 @@ export function esDentroUltimos12Meses(fechaRaw, fechaRef = new Date()) {
   if (fechaRaw === null || fechaRaw === undefined || String(fechaRaw).trim() === '') {
     return true;
   }
-  const ref =
-    fechaRef instanceof Date && !Number.isNaN(fechaRef.getTime()) ? fechaRef : new Date();
-  const corte = new Date(ref.getFullYear() - 1, ref.getMonth(), ref.getDate());
-  corte.setHours(0, 0, 0, 0);
+  const refIso = toArDateIso(fechaRef);
+  const [ry, rm, rd] = refIso.split('-').map(Number);
+  const corteDate = new Date(Date.UTC((ry || 2026) - 1, (rm || 1) - 1, rd || 1, 12, 0, 0));
+  const corteIso = `${corteDate.getUTCFullYear()}-${String(corteDate.getUTCMonth() + 1).padStart(2, '0')}-${String(corteDate.getUTCDate()).padStart(2, '0')}`;
 
-  let d = null;
+  let fechaIso = '';
   if (fechaRaw instanceof Date && !Number.isNaN(fechaRaw.getTime())) {
-    d = new Date(fechaRaw.getFullYear(), fechaRaw.getMonth(), fechaRaw.getDate());
+    fechaIso = toArDateIso(fechaRaw);
   } else {
-    const iso = normalizarFechaOcr(fechaRaw);
-    if (!iso) return true;
-    const [y, m, day] = iso.split('-').map(Number);
-    d = new Date(y, (m || 1) - 1, day || 1);
+    fechaIso = normalizarFechaOcr(fechaRaw);
+    if (!fechaIso) return true;
   }
-  d.setHours(0, 0, 0, 0);
-  return d.getTime() >= corte.getTime();
+  return fechaIso >= corteIso;
 }
 
 /**

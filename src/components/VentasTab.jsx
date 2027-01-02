@@ -11,6 +11,7 @@ import {
   Wallet
 } from 'lucide-react';
 import { ARCA_DIRECT_MODE } from '../config.js';
+import { toArDateIso } from '../utils/arTime.js';
 import {
   mapearMedioCobroACondicionVenta,
   reconciliarMovimientosConVentasArca
@@ -457,7 +458,7 @@ export default function VentasTab({
           cbteNro: ncNroFmt,
           cae: info.ncCae || '',
           caeVto: info.ncVtoCae || '',
-          fecha: new Date().toISOString().slice(0, 10),
+          fecha: toArDateIso(new Date()),
           importe: Number(facturaAAnular?.importe) || 0,
           motivo: info.motivo || '',
           requestId: info.requestId || '',
@@ -890,7 +891,7 @@ export default function VentasTab({
                     solicitudVinculada: {
                       fila: info?.fila || null,
                       solicitudRef: info?.solicitudRef || '',
-                      fecha: new Date().toISOString().slice(0, 10)
+                      fecha: toArDateIso(new Date())
                     }
                   });
                 } else {
@@ -899,7 +900,7 @@ export default function VentasTab({
                     facturaVinculada: {
                       numeroComprobante: info.numeroComprobante || '',
                       cae: info.cae || '',
-                      fecha: new Date().toISOString().slice(0, 10)
+                      fecha: toArDateIso(new Date())
                     }
                   });
                 }
@@ -918,7 +919,7 @@ export default function VentasTab({
                   cbteNro: info?.numeroComprobante || '',
                   cae: info?.cae || '',
                   caeVto: info?.vtoCaeIso || info?.vtoCae || '',
-                  fecha: info?.fecha || new Date().toISOString().slice(0, 10),
+                  fecha: info?.fecha || toArDateIso(new Date()),
                   importe: Number(info?.importe) || 0,
                   receptorNombre: info?.receptorNombre || 'Consumidor Final',
                   receptorDocumento: info?.receptorDocumento || '',

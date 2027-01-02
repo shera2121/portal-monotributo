@@ -293,15 +293,20 @@ export default function MiMonotributoTab({
     }
   };
 
-  const handleDescargarVep = () => {
+  const handleDescargarVep = async (download = true) => {
     const linkDescarga =
       vepReal?.urlDescarga || vepReal?.downloadUrl || vepReal?.urlPdf || vepReal?.urlVista || '';
-    if (!linkDescarga) {
+    const docId = vepReal?.docId || cliente?.VEP_Actual_Doc_Id || '';
+    if (!linkDescarga && !docId) {
       onToast?.('Todavía no tenés un VEP real disponible para descargar.', 'error');
       return;
     }
-    window.open(linkDescarga, '_blank', 'noopener,noreferrer');
-    onToast?.('Descargando último VEP desde Google Drive...');
+    await handleDescargarUrlDocumento(
+      linkDescarga,
+      `VEP ${vepReal?.periodo || periodoActualArMmYyyy}`,
+      docId,
+      download
+    );
   };
 
   const handleCompartirVepReal = async () => {
@@ -359,10 +364,13 @@ export default function MiMonotributoTab({
     }
   };
 
-  const handleDescargarConstancia = () => {
-    if (constanciaVigenteObj?.urlPdf) {
-      window.open(constanciaVigenteObj.urlPdf, '_blank', 'noopener,noreferrer');
-      onToast?.('Abriendo Constancia vigente en PDF...');
+  const handleDescargarConstancia = async () => {
+    if (constanciaVigenteObj?.urlPdf || constanciaVigenteObj?.docId) {
+      await handleDescargarUrlDocumento(
+        constanciaVigenteObj.urlPdf || constanciaVigenteObj.downloadUrl || '',
+        'Constancia Monotributo',
+        constanciaVigenteObj.docId || constanciaVigenteObj.id || ''
+      );
       return;
     }
     onToast?.(
@@ -451,7 +459,7 @@ export default function MiMonotributoTab({
     }
   };
 
-  const handleDescargarUrlDocumento = async (url, label, docIdExplicito = '') => {
+  const handleDescargarUrlDocumento = async (url, label, docIdExplicito = '', download = true) => {
     const urlStr = String(url || '').trim();
     const matchProxy = urlStr.match(/\/api\/portal\/core\/documentos\/([^/?#]+)\/archivo/i);
     const coreDocId = String(docIdExplicito || (matchProxy ? decodeURIComponent(matchProxy[1]) : '')).trim();
@@ -460,7 +468,7 @@ export default function MiMonotributoTab({
       try {
         const res = await onDescargarArchivoDocumento({
           docId: coreDocId,
-          download: true,
+          download,
           fallbackFilename: `${String(label || 'Documento').replace(/[^A-Za-z0-9_-]+/g, '_')}.pdf`
         });
         if (!res?.ok || !res?.blob) {
@@ -468,6 +476,16 @@ export default function MiMonotributoTab({
             res?.error || 'No se pudo descargar el archivo real desde Drive. Reintentá.',
             'error'
           );
+          return;
+        }
+        if (!download && typeof window !== 'undefined' && typeof URL !== 'undefined') {
+          const objUrl = URL.createObjectURL(res.blob);
+          const win = window.open(objUrl, '_blank', 'noopener,noreferrer');
+          if (!win) {
+            descargarBlob(res.blob, res.filename || `${label || 'Documento'}.pdf`);
+          }
+          onToast?.(`Abriendo ${res.filename || label}...`);
+          setTimeout(() => URL.revokeObjectURL(objUrl), 60_000);
           return;
         }
         descargarBlob(res.blob, res.filename || `${label || 'Documento'}.pdf`);
@@ -769,6 +787,68 @@ export default function MiMonotributoTab({
               </div>
             )}
 
+            {/* ESTADO EXPLÍCITO DEL VEP DEL MES: PAGADO | VEP_DISPONIBLE | SIN_VEP */}
+            {!esExentoCuota && !esDebitoActivo && (
+              cuotaYaPagada ? (
+                <div className="rounded-2xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 flex items-center justify-between gap-2 flex-wrap">
+                  <span className="text-[11px] font-extrabold text-emerald-900 inline-flex items-center gap-1.5">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    Cuota {vepReal?.periodo || periodoActualArMmYyyy} pagada
+                  </span>
+                  {vepReal && (
+                    <button
+                      type="button"
+                      onClick={() => void handleDescargarVep(true)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-white border border-emerald-300 text-emerald-900 text-[11px] font-extrabold hover:bg-emerald-100/60"
+                    >
+                      <Download className="w-3.5 h-3.5" /> Descargar VEP PDF
+                    </button>
+                  )}
+                </div>
+              ) : vepReal ? (
+                <div className="rounded-2xl bg-petroleo-50/80 border border-petroleo/25 px-3.5 py-2.5 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-black text-petroleo inline-flex items-center gap-1.5">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                      VEP {vepReal.periodo || periodoActualArMmYyyy} listo para pagar
+                    </span>
+                    {Number(vepReal.importe) > 0 && (
+                      <span className="text-xs font-black text-petroleo tabular-nums">
+                        {formatARS(vepReal.importe)}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleDescargarVep(false)}
+                      className="flex-1 py-2 px-3 rounded-xl bg-white border border-petroleo/30 text-petroleo font-extrabold text-xs inline-flex items-center justify-center gap-1.5 hover:bg-petroleo/5"
+                    >
+                      <Receipt className="w-3.5 h-3.5 shrink-0" />
+                      <span>Ver VEP</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleDescargarVep(true)}
+                      className="flex-1 py-2 px-3 rounded-xl bg-petroleo hover:bg-petroleo-dark text-white font-extrabold text-xs inline-flex items-center justify-center gap-1.5 shadow-sm"
+                    >
+                      <Download className="w-3.5 h-3.5 shrink-0" />
+                      <span>Descargar VEP PDF</span>
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="rounded-2xl bg-amber-50/80 border border-amber-200 px-3.5 py-2 flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold text-amber-950">
+                    Sin VEP {periodoActualArMmYyyy} cargado
+                  </span>
+                  {vepPendiente && (
+                    <span className="text-[10px] font-extrabold text-amber-800">Solicitud en curso</span>
+                  )}
+                </div>
+              )
+            )}
+
             {/* 2 BOTONES PRINCIPALES ARRIBA DEL PLIEGUE */}
             <div className="grid grid-cols-2 gap-2.5">
               {esDebitoActivo && onSubirComprobante ? (
@@ -779,6 +859,15 @@ export default function MiMonotributoTab({
                 >
                   <Receipt className="w-4 h-4 shrink-0" />
                   <span>Informar débito / resumen</span>
+                </button>
+              ) : vepReal && !debitoRechazado ? (
+                <button
+                  type="button"
+                  onClick={() => void handleDescargarVep(true)}
+                  className="py-3 px-3 rounded-2xl bg-petroleo hover:bg-petroleo-dark text-white font-extrabold text-xs flex items-center justify-center gap-1.5 shadow-sm transition active:scale-[0.98]"
+                >
+                  <Download className="w-4 h-4 shrink-0" />
+                  <span>Descargar VEP PDF</span>
                 </button>
               ) : (
                 <button
@@ -800,7 +889,7 @@ export default function MiMonotributoTab({
                   ) : (
                     <Receipt className="w-4 h-4 shrink-0" />
                   )}
-                  <span>{debitoRechazado ? 'Pedir / Descargar VEP rescate' : 'Pedir / Descargar VEP'}</span>
+                  <span>{debitoRechazado ? 'Pedir / Descargar VEP rescate' : 'Solicitar VEP'}</span>
                 </button>
               )}
 
@@ -1418,14 +1507,30 @@ export default function MiMonotributoTab({
                   const cpUrl = cp?.downloadUrl || cp?.urlPdf || cp?.url || '';
                   const cpShareUrl = cp?.urlPdf || cp?.url || '';
                   const vepUrl = item?.vep?.downloadUrl || item?.vep?.urlPdf || item?.vep?.url || '';
+                  const estadoHistVisual =
+                    item.estadoVisual ||
+                    (item.estadoPago === 'PAGADO'
+                      ? 'PAGADO'
+                      : vepUrl
+                        ? 'VEP_DISPONIBLE'
+                        : 'SIN_VEP');
+                  const estadoHistLabel =
+                    item.estadoLabel ||
+                    (estadoHistVisual === 'PAGADO'
+                      ? 'Pagado'
+                      : estadoHistVisual === 'VEP_DISPONIBLE'
+                        ? 'VEP listo para pagar'
+                        : 'Sin VEP');
                   return (
                     <div
-                      key={item.periodo}
+                      key={item.id || item.periodo}
                       className="rounded-2xl border border-slate-200 bg-[#F8FAFC] p-3 space-y-2"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <div>
-                          <p className="text-xs font-black text-petroleo">Período {item.periodo}</p>
+                          <p className="text-xs font-black text-petroleo">
+                            {item.periodoLabel || `Período ${item.periodo}`}
+                          </p>
                           <p className="text-[10px] text-slate-500">
                             {Number(item.importe) > 0 ? formatARS(item.importe) : 'Monotributo'}
                             {cp?.medioPago ? ` · ${cp.medioPago}` : ''}
@@ -1433,33 +1538,63 @@ export default function MiMonotributoTab({
                         </div>
                         <span
                           className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full border ${
-                            item.estadoPago === 'PAGADO'
+                            estadoHistVisual === 'PAGADO'
                               ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
-                              : 'bg-amber-100 text-amber-900 border-amber-200'
+                              : estadoHistVisual === 'VEP_DISPONIBLE'
+                                ? 'bg-sky-100 text-petroleo border-sky-200'
+                                : 'bg-amber-100 text-amber-900 border-amber-200'
                           }`}
                         >
-                          {item.estadoPago === 'PAGADO' ? 'Pagado' : 'Pendiente'}
+                          {estadoHistLabel}
                         </span>
                       </div>
 
                       <div className="flex flex-wrap gap-2">
                         {vepUrl && (
-                          <button
-                            type="button"
-                            onClick={() => handleDescargarUrlDocumento(vepUrl, `VEP ${item.periodo}`)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white border border-petroleo/30 text-petroleo text-[11px] font-extrabold"
-                          >
-                            <Download className="w-3.5 h-3.5" /> Ver VEP
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void handleDescargarUrlDocumento(
+                                  vepUrl,
+                                  `VEP ${item.periodo}`,
+                                  item?.vep?.docId || '',
+                                  false
+                                )
+                              }
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white border border-petroleo/30 text-petroleo text-[11px] font-extrabold"
+                            >
+                              <Receipt className="w-3.5 h-3.5" /> Ver VEP
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void handleDescargarUrlDocumento(
+                                  vepUrl,
+                                  `VEP ${item.periodo}`,
+                                  item?.vep?.docId || '',
+                                  true
+                                )
+                              }
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-petroleo text-white text-[11px] font-extrabold"
+                            >
+                              <Download className="w-3.5 h-3.5" /> Descargar PDF
+                            </button>
+                          </>
                         )}
                         {cpUrl && (
                           <>
                             <button
                               type="button"
                               onClick={() =>
-                                handleDescargarUrlDocumento(cpUrl, `Constancia de Pago ${item.periodo}`)
+                                void handleDescargarUrlDocumento(
+                                  cpUrl,
+                                  `Constancia de Pago ${item.periodo}`,
+                                  cp?.docId || '',
+                                  true
+                                )
                               }
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-petroleo text-white text-[11px] font-extrabold"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-emerald-700 text-white text-[11px] font-extrabold"
                             >
                               <Download className="w-3.5 h-3.5" /> Constancia de Pago
                             </button>

@@ -8,6 +8,7 @@
  */
 
 import { CORE_API_URL, DEFAULT_CORE_API_URL } from '../config.js';
+import { formatArMonthLabel, toArDateIso, toArMmYyyy, toArTimeHm } from './arTime.js';
 import { cleanCUIT } from './fiscalCalculations.js';
 import {
   ESTADOS_FISCALES,
@@ -586,8 +587,9 @@ export function mapearCajaCoreAMovimientosCuaderno(movimientosCore = []) {
     .map((m) => {
       const tipoCore = String(m.tipo || 'VENTA').toUpperCase();
       const esAjuste = tipoCore === 'INGRESO_CAMBIO' || tipoCore === 'RETIRO_EFECTIVO';
-      const fechaIso = String(m.fecha_hora || '').slice(0, 10);
-      const horaTxt = String(m.fecha_hora || '').slice(11, 16) || '00:00';
+      // Sprint 1 P0-08: Convertir siempre TIMESTAMPTZ UTC a hora Argentina (UTC-3)
+      const fechaIso = m.fecha_hora ? toArDateIso(m.fecha_hora) : '';
+      const horaTxt = m.fecha_hora ? toArTimeHm(m.fecha_hora) : '00:00';
       const estCore = String(m.estado_facturacion || 'SIN_FACTURAR').toUpperCase();
 
       let estadoFiscal = ESTADOS_FISCALES.ANOTADO_CUADERNO;
@@ -838,35 +840,217 @@ export async function fetchArchivoDocumentoCore({
   }
 }
 
+function isoDateToArDdMmYyyy(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  const iso = toArDateIso(s);
+  const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : s;
+}
+
 export function aplicarDocumentosCoreAPortalData(portalData, docsData) {
   if (!portalData || typeof portalData !== 'object' || !docsData || docsData.ok !== true) {
     return portalData;
   }
 
-  const nextDocsVigentes = {
-    constanciaInscripcion: docsData.constancia_inscripcion || null,
-    f184: docsData.f184 || null,
-    f152: docsData.f152 || null,
-    constanciasBloqueadas: Boolean(docsData.bloqueos?.constancias)
+  const constanciasBloqueadas = Boolean(docsData.bloqueos?.constancias);
+  const dfeBloqueado = Boolean(docsData.bloqueos?.alertas_dfe);
+
+  const mapDocVigente = (raw, extra = {}) => {
+    if (!raw || typeof raw !== 'object') return null;
+    const proxyOrDrive = String(raw.archivo_proxy_path || raw.drive_url || '').trim();
+    const esVigente =
+      typeof raw.vigente === 'boolean'
+        ? raw.vigente
+        : String(raw.estado || '').toUpperCase() === 'VIGENTE' && Boolean(proxyOrDrive);
+    const fechaAr = isoDateToArDdMmYyyy(raw.fecha_emision);
+    const vigenciaAr = isoDateToArDdMmYyyy(raw.fecha_vigencia);
+    return {
+      ...raw,
+      id: raw.id || '',
+      docId: raw.id || '',
+      vigente: esVigente,
+      vencida: Boolean(raw.vencida),
+      disponible: Boolean(proxyOrDrive),
+      url: proxyOrDrive,
+      urlPdf: proxyOrDrive,
+      downloadUrl: proxyOrDrive,
+      urlDescarga: proxyOrDrive,
+      fechaEmision: fechaAr,
+      fechaActualizacion: fechaAr,
+      fechaVigencia: vigenciaAr,
+      solicitudPendiente: String(raw.estado || '').toUpperCase() === 'SOLICITADO',
+      ...extra
+    };
   };
+
+  const constanciaNorm = constanciasBloqueadas
+    ? null
+    : mapDocVigente(docsData.constancia_inscripcion);
+  const f184Norm = constanciasBloqueadas
+    ? null
+    : mapDocVigente(docsData.f184, { motivo: docsData.f184?.motivo || '' });
+  const f152Norm = constanciasBloqueadas
+    ? null
+    : mapDocVigente(docsData.f152, {
+        tipoCredencial:
+          String(docsData.f152?.tipo_credencial || 'F152').toUpperCase() === 'F1520'
+            ? 'F1520'
+            : 'F152',
+        cur: String(docsData.f152?.cur || '').replace(/\D/g, '')
+      });
+
+  const nextDocsVigentes = {
+    constanciaInscripcion: constanciaNorm,
+    f184: f184Norm,
+    f152: f152Norm,
+    constanciasBloqueadas
+  };
+
+  // Normalizar VEP actual y distinguirlo en 3 estados claros: SIN_VEP | VEP_DISPONIBLE | PAGADO
+  const vepRaw = docsData.vep_actual || null;
+  const vepProxyOrUrl = vepRaw ? String(vepRaw.archivo_proxy_path || vepRaw.pdf_url || '').trim() : '';
+  const vepEstadoCore = String(vepRaw?.estado || '').toUpperCase();
+  const vepEstadoVisual =
+    vepEstadoCore === 'PAGADO'
+      ? 'PAGADO'
+      : vepProxyOrUrl
+        ? 'VEP_DISPONIBLE'
+        : 'SIN_VEP';
+
+  const vepDisponibleNorm =
+    vepRaw && vepProxyOrUrl
+      ? {
+          id: vepRaw.id || '',
+          docId: vepRaw.doc_id || (vepRaw.id ? `vep:${vepRaw.id}` : ''),
+          periodo: vepRaw.periodo_mm_yyyy || toArMmYyyy(vepRaw.periodo),
+          periodoYm: vepRaw.periodo || '',
+          periodoLabel: vepRaw.periodo_label || formatArMonthLabel(vepRaw.periodo),
+          importe: Number(vepRaw.importe || 0),
+          estado: vepEstadoCore || 'PENDIENTE',
+          estadoVisual: vepEstadoVisual,
+          impuesto: 'Monotributo',
+          urlPdf: vepProxyOrUrl,
+          urlVista: vepProxyOrUrl,
+          downloadUrl: vepProxyOrUrl,
+          urlDescarga: vepProxyOrUrl
+        }
+      : null;
+
+  const historialVepNorm = Array.isArray(docsData.historial_vep)
+    ? docsData.historial_vep.map((h) => {
+        const hVepUrl = String(h.archivo_proxy_path || h.pdf_url || '').trim();
+        const hPagoUrl = String(h.comprobante_pago_proxy_path || h.comprobante_pago_url || '').trim();
+        const hEstado = String(h.estado || 'PENDIENTE').toUpperCase();
+        const hVisual =
+          hEstado === 'PAGADO' ? 'PAGADO' : hVepUrl ? 'VEP_DISPONIBLE' : 'SIN_VEP';
+        const perMmYyyy = h.periodo_mm_yyyy || toArMmYyyy(h.periodo);
+        return {
+          id: h.id || h.periodo,
+          periodo: perMmYyyy,
+          periodoYm: h.periodo || '',
+          periodoLabel: h.periodo_label || formatArMonthLabel(h.periodo),
+          importe: Number(h.importe || 0),
+          estado: hEstado,
+          estadoPago: hEstado === 'PAGADO' ? 'PAGADO' : 'PENDIENTE',
+          estadoVisual: hVisual,
+          estadoLabel:
+            hVisual === 'PAGADO'
+              ? 'Pagado'
+              : hVisual === 'VEP_DISPONIBLE'
+                ? 'VEP listo para pagar'
+                : 'Sin VEP',
+          vep: hVepUrl
+            ? {
+                docId: h.doc_id || (h.id ? `vep:${h.id}` : ''),
+                url: hVepUrl,
+                urlPdf: hVepUrl,
+                downloadUrl: hVepUrl
+              }
+            : null,
+          comprobantePago: hPagoUrl
+            ? {
+                docId: h.id ? `vep-pago:${h.id}` : '',
+                url: hPagoUrl,
+                urlPdf: hPagoUrl,
+                downloadUrl: hPagoUrl,
+                medioPago: String(h.metadata?.medio_pago || 'VEP')
+              }
+            : null
+        };
+      })
+    : portalData.historialVep || [];
+
+  const ultPagoRaw = docsData.ultima_constancia_pago || null;
+  const ultPagoUrl = ultPagoRaw
+    ? String(ultPagoRaw.archivo_proxy_path || ultPagoRaw.drive_url || '').trim()
+    : '';
+  const ultimaConstanciaPagoNorm =
+    ultPagoRaw && ultPagoUrl
+      ? {
+          id: ultPagoRaw.id || '',
+          docId: ultPagoRaw.id || '',
+          periodo: ultPagoRaw.periodo_mm_yyyy || toArMmYyyy(ultPagoRaw.periodo),
+          periodoYm: ultPagoRaw.periodo || '',
+          url: ultPagoUrl,
+          urlPdf: ultPagoUrl,
+          downloadUrl: ultPagoUrl
+        }
+      : null;
+
+  const alertasNorm = dfeBloqueado
+    ? []
+    : Array.isArray(docsData.alertas_dfe)
+      ? docsData.alertas_dfe.map((a) => ({
+          id: a.id || `dfe-${Date.now()}`,
+          titulo: a.asunto || a.titulo || 'Notificación ARCA / DFE',
+          origen: a.organismo || a.origen || 'ARCA / DFE',
+          fecha: a.fecha_notificacion
+            ? toArDateIso(a.fecha_notificacion)
+            : a.created_at
+              ? toArDateIso(a.created_at)
+              : '',
+          detalle: a.detalle || '',
+          prioridad: a.prioridad || 'MEDIA',
+          leida: Boolean(a.leida)
+        }))
+      : portalData.alertasArca || [];
+
+  const solicitudesNorm = Array.isArray(docsData.solicitudes)
+    ? docsData.solicitudes.map((d) => {
+        const docUrl = String(d.archivo_proxy_path || d.drive_url || '').trim();
+        const estUp = String(d.estado || '').toUpperCase();
+        return {
+          id: d.id || '',
+          docId: d.id || '',
+          tipo: d.tipo,
+          tipoTramite: d.metadata?.tipo_tramite_solicitado || d.tipo,
+          periodo: d.periodo_mm_yyyy || (d.periodo ? toArMmYyyy(d.periodo) : ''),
+          fecha: d.fecha_emision || (d.solicitado_at ? toArDateIso(d.solicitado_at) : ''),
+          fechaEmision: isoDateToArDdMmYyyy(d.fecha_emision),
+          estado: estUp === 'VIGENTE' ? 'Enviado' : estUp === 'SOLICITADO' ? 'Solicitado' : d.estado,
+          pdfUrl: docUrl,
+          urlVista: docUrl,
+          urlDescarga: docUrl,
+          observacion: d.observacion || ''
+        };
+      })
+    : portalData.solicitudesTramites || [];
 
   const nextCliente = portalData.cliente
     ? {
         ...portalData.cliente,
-        ...(docsData.vep_actual
+        Estado_Pago: vepEstadoCore === 'PAGADO' ? 'PAGADO' : 'PENDIENTE',
+        Estado_VEP_Mes: vepEstadoCore || portalData.cliente.Estado_VEP_Mes || 'PENDIENTE',
+        vepEstadoVisual,
+        vepDisponible: vepDisponibleNorm,
+        VEP_Actual_Link: vepProxyOrUrl,
+        VEP_Actual_Doc_Id: vepRaw?.doc_id || '',
+        constanciaDisponible: constanciaNorm,
+        ...(constanciaNorm
           ? {
-              Estado_VEP_Mes: docsData.vep_actual.estado || portalData.cliente.Estado_VEP_Mes,
-              VEP_Actual_Link: docsData.vep_actual.archivo_proxy_path || docsData.vep_actual.pdf_url || '',
-              VEP_Actual_Doc_Id: docsData.vep_actual.doc_id || ''
-            }
-          : {}),
-        ...(docsData.constancia_inscripcion && !docsData.bloqueos?.constancias
-          ? {
-              Constancia:
-                docsData.constancia_inscripcion.archivo_proxy_path ||
-                docsData.constancia_inscripcion.drive_url ||
-                portalData.cliente.Constancia,
-              Constancia_Doc_Id: docsData.constancia_inscripcion.id || ''
+              Constancia: constanciaNorm.urlPdf || portalData.cliente.Constancia,
+              Constancia_Doc_Id: constanciaNorm.id || ''
             }
           : {})
       }
@@ -877,18 +1061,9 @@ export function aplicarDocumentosCoreAPortalData(portalData, docsData) {
     cliente: nextCliente,
     documentosCore: docsData,
     documentosVigentes: nextDocsVigentes,
-    historialVep: Array.isArray(docsData.historial_vep)
-      ? docsData.historial_vep
-      : portalData.historialVep || [],
-    ultimaConstanciaPago:
-      docsData.ultima_constancia_pago ?? portalData.ultimaConstanciaPago ?? null,
-    alertasArca: docsData.bloqueos?.alertas_dfe
-      ? []
-      : Array.isArray(docsData.alertas_dfe)
-        ? docsData.alertas_dfe
-        : portalData.alertasArca || [],
-    solicitudesTramites: Array.isArray(docsData.solicitudes)
-      ? docsData.solicitudes
-      : portalData.solicitudesTramites || []
+    historialVep: historialVepNorm,
+    ultimaConstanciaPago: ultimaConstanciaPagoNorm,
+    alertasArca: alertasNorm,
+    solicitudesTramites: solicitudesNorm
   };
 }

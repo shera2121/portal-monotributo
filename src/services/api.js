@@ -41,6 +41,7 @@ import {
   aplicarEstadoCoreAPortalData,
   fetchEstadoCoreCliente
 } from '../utils/coreEstadoMerge.js';
+import { toArDateIso } from '../utils/arTime.js';
 import {
   actualizarCajaMovimientoCore,
   actualizarUnidadCore,
@@ -2313,7 +2314,7 @@ export async function requestInvoice({ cuit, pin, payload }) {
     const nroDemoFmt = `${String(pvDemo).padStart(5, '0')}-${nroSeqDemo}`;
     const caeDemo = emitirAutoDemo ? `76${String(Date.now()).slice(-12)}` : '';
     const vtoCaeDemo = emitirAutoDemo
-      ? new Date(Date.now() + 10 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+      ? toArDateIso(new Date(Date.now() + 10 * 24 * 60 * 60 * 1000))
       : '';
 
     const nueva = {
