@@ -29,6 +29,7 @@ import {
 import { guardarStorageSeguro, leerStorageSeguro } from '../utils/storage.js';
 import {
   findMinPlanForFeature,
+  isFeatureEnabled,
   resolvePlanConfig,
   resolvePlanesComparativa
 } from '../utils/planFeatures.js';
@@ -59,11 +60,8 @@ export default function PendientesTab({
   const cuitCliente = cleanCUIT(cliente?.CUIT || '');
   const planCfg = resolvePlanConfig({ ...(planInfo || {}), planInfo, cliente });
   const planesComparativa = resolvePlanesComparativa({ cliente, planInfo });
-  const minPlanWhatsapp = findMinPlanForFeature(planesComparativa, 'habilitaLecturaIaGastos', planCfg);
-  const permiteReclamoWhatsapp =
-    (planInfo || cliente?.planInfo)?.features?.reclamoWhatsapp !== undefined
-      ? (planInfo || cliente?.planInfo)?.features?.reclamoWhatsapp !== false
-      : String(planCfg.codigoPlan || 'BASICO').toUpperCase() !== 'BASICO';
+  const minPlanWhatsapp = findMinPlanForFeature(planesComparativa, 'habilitaWhatsappContador', planCfg);
+  const permiteReclamoWhatsapp = isFeatureEnabled(planCfg, 'habilitaWhatsappContador');
   const [datos, setDatos] = useState({
     totalACobrar: 0,
     totalAPagar: 0,

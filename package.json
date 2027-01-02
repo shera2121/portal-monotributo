@@ -10,6 +10,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "test": "node scripts/check-no-undef.mjs && node --test tests/*.test.js",
+    "test:e2e": "playwright test",
     "verify:safe": "node scripts/smoke-test-produccion.mjs",
     "verify:e2e": "node scripts/smoke-test-produccion.mjs --write"
   },
@@ -23,6 +24,7 @@
     "web-push": "^4.0.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@vitejs/plugin-react": "^4.3.4",
     "autoprefixer": "^10.4.20",
     "postcss": "^8.4.49",

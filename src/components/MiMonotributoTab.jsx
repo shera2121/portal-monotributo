@@ -715,7 +715,13 @@ export default function MiMonotributoTab({
           </h2>
           <p className="text-[11px] text-petroleo-100 leading-snug">
             {unidades.length} {unidades.length === 1 ? 'actividad declarada' : 'unidades de explotación'} ·{' '}
-            {rm?.esMixto ? 'Mixto (Comercio + Servicios)' : rm?.unidadPrincipal?.tipo === 'COMERCIO' ? 'Comercio' : 'Servicios'}
+            {rm?.esMixto
+              ? 'Mixto (Comercio + Servicios)'
+              : rm?.unidadPrincipal?.tipo === 'COMERCIO'
+                ? 'Comercio'
+                : rm?.unidadPrincipal?.tipo === 'ALQUILER'
+                  ? 'Alquiler de Inmuebles'
+                  : 'Servicios'}
           </p>
         </div>
       </section>

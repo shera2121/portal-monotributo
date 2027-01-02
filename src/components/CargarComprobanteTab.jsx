@@ -1858,7 +1858,7 @@ export default function CargarComprobanteTab({
                             : 'bg-[#F8FAFC] text-slate-700 border-slate-200'
                         }`}
                       >
-                        {u.tipo === 'COMERCIO' ? '🛍️' : '🔧'} {u.nombreComercial}
+                        {u.tipo === 'COMERCIO' ? '🛍️' : u.tipo === 'ALQUILER' ? '🏠' : '🔧'} {u.nombreComercial}
                       </button>
                     );
                   })}

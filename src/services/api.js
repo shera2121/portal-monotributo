@@ -3440,6 +3440,67 @@ export async function obtenerPendientesCliente({ cuit, pin = '' }) {
     return normalizarRespuestaPendientes({ pendientes: lista });
   }
 
+  // Corte definitivo de GAS en navegación normal: derivar pendientes desde GR Estudio Core
+  if (CORE_API_URL) {
+    const [cajaRes, gastosRes] = await Promise.all([
+      fetchCajaCore({ cuit: cuitLimpio, pin, coreApiUrl: CORE_API_URL }),
+      fetchGastosCore({ cuit: cuitLimpio, pin, coreApiUrl: CORE_API_URL })
+    ]);
+    const pendientesCore = [];
+    if (cajaRes?.ok && Array.isArray(cajaRes.data?.movimientos)) {
+      for (const m of cajaRes.data.movimientos) {
+        if (!m || m.anulado === true) continue;
+        if (String(m.medio_cobro || '').toUpperCase() !== 'FIADO') continue;
+        const imp = Math.max(0, parseMontoSeguro(m.importe, 0));
+        if (imp <= 0) continue;
+        pendientesCore.push({
+          id: `CORE-CAJA-${m.id}`,
+          origen: 'CORE_CAJA',
+          fila: 0,
+          tipoMovimiento: 'HABER',
+          razonSocial: String(m.descripcion || 'Fiado en Caja').trim(),
+          cuitContraparte: '',
+          tipoComp: 'Fiado / A cobrar',
+          nroComp: '',
+          fechaComp: m.fecha_hora ? toArDateIso(m.fecha_hora) : getHoyISO(),
+          importeTotal: imp,
+          importeCancelado: 0,
+          saldoPendiente: imp,
+          estadoPago: 'Pendiente de Cobro',
+          linkPdf: ''
+        });
+      }
+    }
+    if (gastosRes?.ok && Array.isArray(gastosRes.data?.gastos)) {
+      for (const g of gastosRes.data.gastos) {
+        if (!g || String(g.estado || '').toUpperCase() !== 'ACTIVO') continue;
+        const estPago = String(g.metadata?.estadoPago || '').toLowerCase();
+        if (!estPago.includes('pendiente') && !estPago.includes('parcial')) continue;
+        const imp = Math.max(0, parseMontoSeguro(g.importe, 0));
+        const canc = Math.max(0, parseMontoSeguro(g.metadata?.montoCancelado, 0));
+        const saldo = Math.max(0, Math.round((imp - canc) * 100) / 100);
+        if (saldo <= 0) continue;
+        pendientesCore.push({
+          id: `CORE-GASTO-${g.id}`,
+          origen: 'CORE_GASTO',
+          fila: 0,
+          tipoMovimiento: 'DEBE',
+          razonSocial: String(g.proveedor || 'Proveedor').trim(),
+          cuitContraparte: '',
+          tipoComp: String(g.categoria || 'Comprobante de Gasto').trim(),
+          nroComp: String(g.numero_comprobante || '').trim(),
+          fechaComp: g.fecha || getHoyISO(),
+          importeTotal: imp,
+          importeCancelado: canc,
+          saldoPendiente: saldo,
+          estadoPago: canc > 0 ? 'Pago Parcial' : 'Pendiente de Pago',
+          linkPdf: g.pdf_url || ''
+        });
+      }
+    }
+    return normalizarRespuestaPendientes({ pendientes: pendientesCore });
+  }
+
   const res = await postAppsScript(
     'obtenerPendientesCliente',
     cuitLimpio,
@@ -3672,6 +3733,64 @@ export async function obtenerAgendaYUltimasFacturas({ cuit, pin = '' }) {
     });
     guardarAgendaCacheLocal(cuitLimpio, normalizadoDemo);
     return normalizadoDemo;
+  }
+
+  // Corte definitivo de GAS en navegación normal: derivar agenda y últimas facturas desde GR Estudio Core
+  if (CORE_API_URL) {
+    const pedRes = await fetchPedidosCore({ cuit: cuitLimpio, pin, coreApiUrl: CORE_API_URL });
+    const pedidos = pedRes?.ok && Array.isArray(pedRes.data?.pedidos) ? pedRes.data.pedidos : [];
+    const facturas = pedidos.filter(
+      (p) =>
+        p &&
+        String(p.tipo_comprobante || 'FC_C').toUpperCase() !== 'NC_C' &&
+        String(p.estado || '').toUpperCase() !== 'RECHAZADA' &&
+        String(p.estado || '').toUpperCase() !== 'ANULADA'
+    );
+    const mapaClientes = new Map();
+    for (const p of facturas) {
+      const doc = String(p.receptor_cuit || '').replace(/\D/g, '');
+      const nombre = String(p.receptor_nombre || 'Consumidor Final').trim();
+      const key = doc || nombre.toLowerCase();
+      const imp = parseMontoSeguro(p.importe, 0);
+      if (!mapaClientes.has(key)) {
+        mapaClientes.set(key, {
+          razonSocial: nombre,
+          cuit: doc.length === 11 ? doc : '',
+          documento: doc,
+          condicionIva: String(p.metadata?.condicionIvaDescripcion || 'Consumidor Final'),
+          condicionIvaReceptorId: p.metadata?.condicionIvaReceptorId || 5,
+          domicilio: String(p.metadata?.receptorDomicilio || ''),
+          cantidadFacturas: 1,
+          totalFacturado: imp
+        });
+      } else {
+        const entry = mapaClientes.get(key);
+        entry.cantidadFacturas += 1;
+        entry.totalFacturado = Math.round((entry.totalFacturado + imp) * 100) / 100;
+      }
+    }
+    const normalizadoCore = normalizarRespuestaAgenda({
+      clientesFrecuentes: Array.from(mapaClientes.values()),
+      ultimasFacturas: facturas.slice(0, 8).map((p) => ({
+        fecha: p.created_at ? toArDateIso(p.created_at) : getHoyISO(),
+        tipoComp: 'Factura C',
+        nroComp:
+          p.pto_vta && p.nro_comprobante
+            ? `${String(p.pto_vta).padStart(5, '0')}-${String(p.nro_comprobante).padStart(8, '0')}`
+            : '',
+        razonSocial: String(p.receptor_nombre || 'Consumidor Final').trim(),
+        documento: String(p.receptor_cuit || '').replace(/\D/g, ''),
+        condicionIva: String(p.metadata?.condicionIvaDescripcion || 'Consumidor Final'),
+        condicionIvaReceptorId: p.metadata?.condicionIvaReceptorId || 5,
+        domicilio: String(p.metadata?.receptorDomicilio || ''),
+        concepto: p.concepto || 'Servicios',
+        condicionPago: String(p.metadata?.condicionVenta || 'Contado'),
+        descripcion: p.concepto || '',
+        importeTotal: parseMontoSeguro(p.importe, 0)
+      }))
+    });
+    guardarAgendaCacheLocal(cuitLimpio, normalizadoCore);
+    return normalizadoCore;
   }
 
   const res = await postAppsScript(

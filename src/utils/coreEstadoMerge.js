@@ -303,7 +303,12 @@ export function aplicarEstadoCoreAPortalData(portalData, coreEstado) {
   const nextCliente = {
     ...(portalData.cliente || {}),
     ...(cliCore.razon_social ? { Cliente: cliCore.razon_social, nombre: cliCore.razon_social } : {}),
-    ...(cliCore.categoria_monotributo ? { Categoria: cliCore.categoria_monotributo } : {}),
+    ...(cliCore.categoria_monotributo
+      ? {
+          Categoria: cliCore.categoria_monotributo,
+          Categoria_Actual: cliCore.categoria_monotributo
+        }
+      : {}),
     plan: planCodePwa,
     planPortal: planCodePwa,
     Plan_Portal: planCodePwa,
