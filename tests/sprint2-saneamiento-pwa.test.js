@@ -8,6 +8,7 @@ import { calcularFacturacionNetaVentas } from '../src/utils/flujoComercial.js';
 import { calcularResumenFinancieroInicio } from '../src/utils/resumenFinancieroInicio.js';
 import { perteneceAUnidad } from '../src/utils/cuadernoVentas.js';
 import {
+  findMinPlanForFeature,
   getMaxUnidadesPlan,
   isFeatureEnabled,
   resolvePlanConfig
@@ -480,4 +481,215 @@ test('Hotfix 2.1 PWA (7): registrarConsentimiento + bootstrap desbloquean gate c
   } finally {
     globalThis.fetch = origFetch;
   }
+});
+
+test('Hotfix 2.2 PWA (8): Paridad 18+1 módulos desde /bootstrap -> planFeatures (MP activo en Esencial/Plus/Integral) y 0 CTA de downgrade', () => {
+  const planesComparativa = [
+    {
+      codigoPlan: 'BASICO',
+      nombreVisible: 'Plan Esencial',
+      ordenVisual: 1,
+      habilitaFacturacion: true,
+      habilitaMercadoPago: true,
+      habilitaDictadoVoz: true,
+      habilitaDisenoFactura: true,
+      habilitaPresupuestosPdf: true,
+      habilitaCuadernoCaja: true,
+      habilitaAgruparVentasDia: true,
+      habilitaModoPc: true,
+      habilitaGastosFijos: true,
+      habilitaAsistenteGrIa: true,
+      habilitaWhatsappContador: false,
+      habilitaSemaforoTopes: false,
+      habilitaSimuladorFacturacion: false,
+      habilitaEvaluadorPrestamos: false,
+      habilitaInformeMensual: false,
+      habilitaConstanciasEstudio: false,
+      habilitaSubidaExtractos: false,
+      habilitaAlertasDfe: false,
+      habilitaLecturaIaGastos: false,
+      habilitaGestionIntegralDgr: false
+    },
+    {
+      codigoPlan: 'PLUS',
+      nombreVisible: 'Plan Plus',
+      ordenVisual: 2,
+      habilitaFacturacion: true,
+      habilitaMercadoPago: true,
+      habilitaDictadoVoz: true,
+      habilitaDisenoFactura: true,
+      habilitaPresupuestosPdf: true,
+      habilitaCuadernoCaja: true,
+      habilitaAgruparVentasDia: true,
+      habilitaModoPc: true,
+      habilitaGastosFijos: true,
+      habilitaAsistenteGrIa: true,
+      habilitaWhatsappContador: true,
+      habilitaSemaforoTopes: true,
+      habilitaSimuladorFacturacion: true,
+      habilitaEvaluadorPrestamos: true,
+      habilitaInformeMensual: true,
+      habilitaConstanciasEstudio: true,
+      habilitaSubidaExtractos: false,
+      habilitaAlertasDfe: false,
+      habilitaLecturaIaGastos: true,
+      habilitaGestionIntegralDgr: false
+    },
+    {
+      codigoPlan: 'ELITE',
+      nombreVisible: 'Plan Integral',
+      ordenVisual: 3,
+      habilitaFacturacion: true,
+      habilitaMercadoPago: true,
+      habilitaDictadoVoz: true,
+      habilitaDisenoFactura: true,
+      habilitaPresupuestosPdf: true,
+      habilitaCuadernoCaja: true,
+      habilitaAgruparVentasDia: true,
+      habilitaModoPc: true,
+      habilitaGastosFijos: true,
+      habilitaAsistenteGrIa: true,
+      habilitaWhatsappContador: true,
+      habilitaSemaforoTopes: true,
+      habilitaSimuladorFacturacion: true,
+      habilitaEvaluadorPrestamos: true,
+      habilitaInformeMensual: true,
+      habilitaConstanciasEstudio: true,
+      habilitaSubidaExtractos: true,
+      habilitaAlertasDfe: true,
+      habilitaLecturaIaGastos: true,
+      habilitaGestionIntegralDgr: true
+    }
+  ];
+
+  const ALL_19_FLAGS = [
+    'habilitaSemaforoTopes',
+    'habilitaConstanciasEstudio',
+    'habilitaAlertasDfe',
+    'habilitaWhatsappContador',
+    'habilitaGestionIntegralDgr',
+    'habilitaSimuladorFacturacion',
+    'habilitaCuadernoCaja',
+    'habilitaAgruparVentasDia',
+    'habilitaPresupuestosPdf',
+    'habilitaDisenoFactura',
+    'habilitaMercadoPago',
+    'habilitaLecturaIaGastos',
+    'habilitaEvaluadorPrestamos',
+    'habilitaGastosFijos',
+    'habilitaSubidaExtractos',
+    'habilitaDictadoVoz',
+    'habilitaAsistenteGrIa',
+    'habilitaModoPc',
+    'habilitaInformeMensual'
+  ];
+
+  const casos = [
+    { coreCode: 'ESENCIAL', pwaCode: 'BASICO', maxOcr: 0, maxUnid: 1, expected: planesComparativa[0] },
+    { coreCode: 'PLUS', pwaCode: 'PLUS', maxOcr: 60, maxUnid: 2, expected: planesComparativa[1] },
+    { coreCode: 'INTEGRAL', pwaCode: 'ELITE', maxOcr: 9999, maxUnid: 3, expected: planesComparativa[2] }
+  ];
+
+  for (const c of casos) {
+    const portal = construirPortalDataDesdeBootstrapCore({
+      ok: true,
+      source: 'gr-estudio-core',
+      fetched_at: '2027-01-02T15:00:00Z',
+      estado: {
+        ok: true,
+        cliente: {
+          cuit: '20111111112',
+          razon_social: 'EDGAR BARRIONUEVO',
+          categoria_monotributo: 'C',
+          plan_codigo: c.coreCode,
+          plan_nombre: c.expected.nombreVisible,
+          tarifa_vigente: 45000,
+          dia_vto_honorarios: 10,
+          prorroga_vto: null,
+          medio_pago_cuota: 'VEP_MANUAL',
+          debito_rechazado_mes: false,
+          acceso_pwa_suspendido: false,
+          max_unidades: c.maxUnid,
+          max_gastos_ocr: c.maxOcr
+        },
+        modulos: {
+          habilita_facturacion: true,
+          habilita_mp_lectura: c.expected.habilitaMercadoPago,
+          habilita_voz: c.expected.habilitaDictadoVoz,
+          habilita_marca_ticket: c.expected.habilitaDisenoFactura,
+          habilita_gastos_fijos: c.expected.habilitaGastosFijos,
+          habilita_asistente_ia: c.expected.habilitaAsistenteGrIa,
+          habilita_whatsapp_estudio: c.expected.habilitaWhatsappContador,
+          habilita_semaforo: c.expected.habilitaSemaforoTopes,
+          habilita_constancias: c.expected.habilitaConstanciasEstudio,
+          habilita_extractos_banco: c.expected.habilitaSubidaExtractos,
+          habilita_alertas_dfe: c.expected.habilitaAlertasDfe,
+          habilita_lectura_ia_gastos: c.expected.habilitaLecturaIaGastos,
+          habilita_gestion_integral_dgr: c.expected.habilitaGestionIntegralDgr
+        },
+        modulos_pwa: c.expected,
+        honorarios: {
+          periodo_actual: '01/2027',
+          periodo_iso: '2027-01',
+          estado: 'PAGADO',
+          importe: 45000,
+          periodos_impagos: [],
+          mora_estado: 'AL_DIA',
+          solo_lectura_mora: false,
+          fecha_ar: '2027-01-02'
+        },
+        unidades: [],
+        gastos_honorarios: [],
+        uso_mes: { periodo_iso: '2027-01', gastos_ocr_activos: 0, facturas_emitidas_mes: 0 }
+      },
+      cliente_perfil: { cuit: '20111111112', razon_social: 'EDGAR BARRIONUEVO' },
+      unidades: [],
+      pedidos: [],
+      gastos: [],
+      caja: [],
+      consentimiento: { requerido: false, aceptado: true, vigente: true, estado: 'ACEPTADO', version: '2.1', versionAceptada: '2.1' },
+      planes_comparativa: planesComparativa
+    });
+
+    // Exactamente como invoca CajaRapidaPanel / VentasTab / InicioTab:
+    const planCfg = resolvePlanConfig({
+      ...(portal.planInfo || {}),
+      planInfo: portal.planInfo,
+      cliente: portal.cliente
+    });
+
+    for (const flag of ALL_19_FLAGS) {
+      assert.equal(
+        isFeatureEnabled(planCfg, flag),
+        Boolean(c.expected[flag]),
+        `Paridad fallida en ${c.coreCode} para ${flag}`
+      );
+    }
+    assert.equal(isFeatureEnabled(planCfg, 'habilitaMercadoPago'), true);
+  }
+
+  // Blindaje anti-downgrade: cliente PLUS con override individual desactivando MP JAMÁS ve "Mejorar a Plan Esencial"
+  const ctaPlusOverride = findMinPlanForFeature(planesComparativa, 'habilitaMercadoPago', {
+    codigoPlan: 'PLUS'
+  });
+  assert.equal(ctaPlusOverride.esOverrideDesactivado, true);
+  assert.equal(ctaPlusOverride.puedeMejorarPlan, false);
+  assert.equal(/Plan Esencial/i.test(ctaPlusOverride.label), false);
+  assert.equal(/Mejorar a Plan Esencial/i.test(ctaPlusOverride.ctaLabel), false);
+
+  // Cliente ELITE con override tampoco ve CTA de downgrade
+  const ctaEliteOverride = findMinPlanForFeature(planesComparativa, 'habilitaSubidaExtractos', {
+    codigoPlan: 'ELITE'
+  });
+  assert.equal(ctaEliteOverride.esOverrideDesactivado, true);
+  assert.equal(ctaEliteOverride.puedeMejorarPlan, false);
+
+  // Cliente BASICO pidiendo un módulo de PLUS sí ve "Disponible desde Plan Plus" / "Mejorar a Plan Plus"
+  const ctaUpgradeValido = findMinPlanForFeature(planesComparativa, 'habilitaSemaforoTopes', {
+    codigoPlan: 'BASICO'
+  });
+  assert.equal(ctaUpgradeValido.esOverrideDesactivado, false);
+  assert.equal(ctaUpgradeValido.puedeMejorarPlan, true);
+  assert.equal(ctaUpgradeValido.label, 'Disponible desde Plan Plus');
+  assert.equal(ctaUpgradeValido.ctaLabel, 'Mejorar a Plan Plus');
 });

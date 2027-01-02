@@ -178,6 +178,7 @@ export function aplicarEstadoCoreAPortalData(portalData, coreEstado) {
     habilitaPresupuestosPdf: Boolean(modsPwa.habilitaPresupuestosPdf ?? mods.habilita_facturacion),
     habilitaEvaluadorPrestamos: Boolean(modsPwa.habilitaEvaluadorPrestamos ?? mods.habilita_semaforo),
     habilitaModoPc: Boolean(modsPwa.habilitaModoPc ?? mods.habilita_facturacion),
+    habilitaInformeMensual: Boolean(modsPwa.habilitaInformeMensual ?? mods.habilita_semaforo),
     _pendienteValidacionCore: false
   };
 
@@ -219,6 +220,31 @@ export function aplicarEstadoCoreAPortalData(portalData, coreEstado) {
     estadoCuenta: cliCore.acceso_pwa_suspendido ? 'SUSPENDIDO' : planCodePwa === 'SIN_PLAN' ? 'SIN_PLAN' : 'ACTIVO',
     honorarioMensual: tarifaVigente,
     config: resolvedPlanConfig,
+    planConfig: resolvedPlanConfig,
+    planEfectivo: resolvedPlanConfig,
+    features: {
+      ...(prevPlanInfo.features || {}),
+      simulador: resolvedPlanConfig.habilitaSimuladorFacturacion,
+      cuadernoCaja: resolvedPlanConfig.habilitaCuadernoCaja,
+      agruparVentasDia: resolvedPlanConfig.habilitaAgruparVentasDia,
+      presupuestosMarca: resolvedPlanConfig.habilitaPresupuestosPdf,
+      disenoFactura: resolvedPlanConfig.habilitaDisenoFactura,
+      mercadoPago: resolvedPlanConfig.habilitaMercadoPago,
+      evaluadorPrestamos: resolvedPlanConfig.habilitaEvaluadorPrestamos,
+      gastosFijos: resolvedPlanConfig.habilitaGastosFijos,
+      subidaExtractos: resolvedPlanConfig.habilitaSubidaExtractos,
+      lecturaIaGastos: resolvedPlanConfig.habilitaLecturaIaGastos,
+      dictadoVoz: resolvedPlanConfig.habilitaDictadoVoz,
+      asistenteGrIa: resolvedPlanConfig.habilitaAsistenteGrIa,
+      modoPc: resolvedPlanConfig.habilitaModoPc,
+      informeMensual: resolvedPlanConfig.habilitaInformeMensual,
+      semaforoTopes: resolvedPlanConfig.habilitaSemaforoTopes,
+      constanciasEstudio: resolvedPlanConfig.habilitaConstanciasEstudio,
+      alertasDfe: resolvedPlanConfig.habilitaAlertasDfe,
+      whatsappContador: resolvedPlanConfig.habilitaWhatsappContador,
+      reclamoWhatsapp: resolvedPlanConfig.habilitaWhatsappContador,
+      gestionIntegralDgr: resolvedPlanConfig.habilitaGestionIntegralDgr
+    },
     moraInfo,
     moraEstado: moraInfo.estado,
     soloLecturaMora,
@@ -298,6 +324,8 @@ export function aplicarEstadoCoreAPortalData(portalData, coreEstado) {
     soloLecturaMora,
     moraInfo,
     planInfo: nextPlanInfo,
+    planConfig: resolvedPlanConfig,
+    planEfectivo: resolvedPlanConfig,
     _pendienteValidacionCore: false,
     ...(unidadesCore ? { unidadesExplotacion: unidadesCore } : {})
   };

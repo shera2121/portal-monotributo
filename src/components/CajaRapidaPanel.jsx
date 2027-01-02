@@ -123,8 +123,8 @@ export default function CajaRapidaPanel({
   const permiteMercadoPago = isFeatureEnabled(planCfg, 'habilitaMercadoPago', {
     esSesionDemo: isDemo
   });
-  const minPlanAgrupar = findMinPlanForFeature(planesComparativa, 'habilitaAgruparVentasDia');
-  const minPlanMercadoPago = findMinPlanForFeature(planesComparativa, 'habilitaMercadoPago');
+  const minPlanAgrupar = findMinPlanForFeature(planesComparativa, 'habilitaAgruparVentasDia', planCfg);
+  const minPlanMercadoPago = findMinPlanForFeature(planesComparativa, 'habilitaMercadoPago', planCfg);
   const [subTab, setSubTab] = useState(subTabInicial === 'pendientes' ? 'pendientes' : 'caja');
   const [importeStr, setImporteStr] = useState('');
   const [medioCobro, setMedioCobro] = useState('Efectivo');
@@ -802,13 +802,13 @@ export default function CajaRapidaPanel({
                 </span>
               </div>
               <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
-                Tu {planCfg.nombreVisible || 'Plan Esencial'} incluye Caja Rápida manual y
-                Presupuestos PDF. Para sincronizar automáticamente tus cobros de Mercado Pago y
-                facturarlos en un toque, pasate a {minPlanMercadoPago.nombreVisible || 'Plan Plus'}.
+                {minPlanMercadoPago.esOverrideDesactivado
+                  ? 'La conexión automática con Mercado Pago está desactivada temporalmente para tu cuenta. Consultá con GR Estudio para rehabilitarla.'
+                  : `Tu ${planCfg.nombreVisible || 'Plan Esencial'} incluye Caja Rápida manual y Presupuestos PDF. Para sincronizar automáticamente tus cobros de Mercado Pago y facturarlos en un toque, pasate a ${minPlanMercadoPago.nombreVisible || 'Plan Plus'}.`}
               </p>
             </div>
           </div>
-          {onAbrirUpgradePlan && (
+          {onAbrirUpgradePlan && minPlanMercadoPago.puedeMejorarPlan && (
             <button
               type="button"
               onClick={() =>
@@ -819,7 +819,7 @@ export default function CajaRapidaPanel({
               }
               className="py-2 px-3 rounded-xl bg-ladrillo hover:bg-ladrillo-dark text-white font-extrabold text-[11px] shadow-sm transition shrink-0"
             >
-              Mejorar a {minPlanMercadoPago.nombreVisible || 'Plan Plus'}
+              {minPlanMercadoPago.ctaLabel || `Mejorar a ${minPlanMercadoPago.nombreVisible || 'Plan Plus'}`}
             </button>
           )}
         </section>

@@ -111,13 +111,13 @@ test('getPortalData (modo real) habilita acceso y aplica restricciones BASICO vs
     assert.equal(resBasico.sinPlanHabilitado, undefined);
     assert.equal(resBasico.cliente.planInfo.codigo, 'BASICO');
     assert.equal(resBasico.cliente.planInfo.features.lecturaIaGastos, false);
-    assert.equal(resBasico.cliente.planInfo.features.dictadoVoz, false);
+    assert.equal(resBasico.cliente.planInfo.features.dictadoVoz, true);
     assert.equal(resBasico.cliente.planInfo.features.simulador, false);
     assert.equal(resBasico.cliente.planInfo.features.reclamoWhatsapp, false);
     assert.equal(resBasico.cliente.planInfo.features.presupuestosMarca, true);
-    assert.equal(resBasico.cliente.planInfo.features.disenoFactura, false);
-    assert.equal(resBasico.cliente.planInfo.features.mercadoPago, false);
-    assert.equal(resBasico.cliente.planInfo.limites.maxFacturasMes, 30);
+    assert.equal(resBasico.cliente.planInfo.features.disenoFactura, true);
+    assert.equal(resBasico.cliente.planInfo.features.mercadoPago, true);
+    assert.equal(resBasico.cliente.planInfo.limites.maxFacturasMes, null);
     assert.equal(resBasico.cliente.planInfo.limites.maxGastosMes, 0);
     assert.equal(resBasico.cliente.planInfo.limites.maxExtractosMes, 0);
 
@@ -163,7 +163,7 @@ test('getPortalData (modo real) habilita acceso y aplica restricciones BASICO vs
       });
       const res = await getPortalData({ cuit: '27301112223', pin: '7788' });
       assert.equal(res.cliente.planInfo.codigo, 'BASICO');
-      assert.equal(res.cliente.planInfo.features.mercadoPago, false);
+      assert.equal(res.cliente.planInfo.features.mercadoPago, true);
     }
     globalThis.fetch = async () => ({
       ok: true,

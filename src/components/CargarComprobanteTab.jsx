@@ -94,9 +94,9 @@ export default function CargarComprobanteTab({
   const permiteSubidaExtractos = isFeatureEnabled(planCfg, 'habilitaSubidaExtractos', {
     esSesionDemo: modoDemo
   });
-  const minPlanIa = findMinPlanForFeature(planesComparativa, 'habilitaLecturaIaGastos');
-  const minPlanVoz = findMinPlanForFeature(planesComparativa, 'habilitaDictadoVoz');
-  const minPlanExtractos = findMinPlanForFeature(planesComparativa, 'habilitaSubidaExtractos');
+  const minPlanIa = findMinPlanForFeature(planesComparativa, 'habilitaLecturaIaGastos', planCfg);
+  const minPlanVoz = findMinPlanForFeature(planesComparativa, 'habilitaDictadoVoz', planCfg);
+  const minPlanExtractos = findMinPlanForFeature(planesComparativa, 'habilitaSubidaExtractos', planCfg);
   const limiteGastosMes = normalizeQuotaLimit(planCfg.maxGastosMes);
   const gastosMesActual = Number(planActivo?.usoMes?.gastosMes ?? planActivo?.usoActual?.gastosMes ?? 0);
   const limiteGastosAlcanzado =

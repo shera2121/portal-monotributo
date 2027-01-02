@@ -174,10 +174,10 @@ export default function FacturarTab({
     permiteDisenoProp !== null
       ? Boolean(permiteDisenoProp)
       : isFeatureEnabled(planCfg, 'habilitaDisenoFactura');
-  const minPlanPresupuestos = findMinPlanForFeature(planesComparativa, 'habilitaPresupuestosPdf');
+  const minPlanPresupuestos = findMinPlanForFeature(planesComparativa, 'habilitaPresupuestosPdf', planCfg);
   const minPlanDiseno =
-    minPlanDisenoProp || findMinPlanForFeature(planesComparativa, 'habilitaDisenoFactura');
-  const minPlanVoz = findMinPlanForFeature(planesComparativa, 'habilitaDictadoVoz');
+    minPlanDisenoProp || findMinPlanForFeature(planesComparativa, 'habilitaDisenoFactura', planCfg);
+  const minPlanVoz = findMinPlanForFeature(planesComparativa, 'habilitaDictadoVoz', planCfg);
   const limiteFacturasMes = normalizeQuotaLimit(planCfg.maxFacturasMes);
   const facturasMesActual = Number(planActivo?.usoActual?.facturasMes ?? 0);
   const limiteFacturasAlcanzado =

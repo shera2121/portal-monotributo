@@ -49,6 +49,7 @@ export const DEFAULT_PLANES_COMPARATIVA = [
     habilitaDictadoVoz: true,
     habilitaAsistenteGrIa: true,
     habilitaModoPc: true,
+    habilitaInformeMensual: false,
     habilitaSemaforoTopes: false,
     habilitaConstanciasEstudio: false,
     habilitaAlertasDfe: false,
@@ -91,6 +92,7 @@ export const DEFAULT_PLANES_COMPARATIVA = [
     habilitaDictadoVoz: true,
     habilitaAsistenteGrIa: true,
     habilitaModoPc: true,
+    habilitaInformeMensual: true,
     habilitaSemaforoTopes: true,
     habilitaConstanciasEstudio: true,
     habilitaAlertasDfe: false,
@@ -133,6 +135,7 @@ export const DEFAULT_PLANES_COMPARATIVA = [
     habilitaDictadoVoz: true,
     habilitaAsistenteGrIa: true,
     habilitaModoPc: true,
+    habilitaInformeMensual: true,
     habilitaSemaforoTopes: true,
     habilitaConstanciasEstudio: true,
     habilitaAlertasDfe: true,
@@ -161,6 +164,7 @@ export const FEATURE_LABELS_ES = {
   habilitaDictadoVoz: 'Dictado inteligente por voz',
   habilitaAsistenteGrIa: 'Asistente GR con IA',
   habilitaModoPc: 'Modo PC de escritorio',
+  habilitaInformeMensual: 'Informe Mensual',
   habilitaSemaforoTopes: 'Semáforo de Monotributo y alertas de recategorización',
   habilitaConstanciasEstudio: 'Constancias y documentos del estudio (Inscripción / F.184 / F.152)',
   habilitaAlertasDfe: 'Buzón de Alertas ARCA / DFE',
@@ -182,6 +186,7 @@ const LEGACY_FEATURE_KEY_MAP = {
   habilitaDictadoVoz: 'dictadoVoz',
   habilitaAsistenteGrIa: 'asistenteGrIa',
   habilitaModoPc: 'modoPc',
+  habilitaInformeMensual: 'informeMensual',
   habilitaSemaforoTopes: 'semaforoTopes',
   habilitaConstanciasEstudio: 'constanciasEstudio',
   habilitaAlertasDfe: 'alertasDfe',
@@ -197,7 +202,8 @@ const SHEET_HEADER_KEY_MAP = {
   habilitaConstanciasEstudio: ['Habilita_Constancias_Estudio', 'constanciasEstudio'],
   habilitaAlertasDfe: ['Habilita_Alertas_DFE', 'alertasDfe'],
   habilitaWhatsappContador: ['Habilita_WhatsApp_Contador', 'whatsappContador', 'reclamoWhatsapp'],
-  habilitaGestionIntegralDgr: ['Habilita_Gestion_Integral_DGR', 'gestionIntegralDgr']
+  habilitaGestionIntegralDgr: ['Habilita_Gestion_Integral_DGR', 'gestionIntegralDgr'],
+  habilitaInformeMensual: ['Habilita_Informe_Mensual', 'informeMensual']
 };
 
 const LEGACY_VISIBLE_PLAN_NAMES = {
@@ -480,8 +486,12 @@ export function resolvePlanConfig(source) {
     null;
   const rawConfigBase =
     source?.planConfig ||
+    source?.config ||
     planInfo?.planConfig ||
+    planInfo?.config ||
     source?.cliente?.planConfig ||
+    source?.cliente?.planInfo?.planConfig ||
+    source?.cliente?.planInfo?.config ||
     (source?.codigoPlan ? source : null);
   const rawConfig =
     rawConfigBase || rawEfectivo
@@ -889,24 +899,101 @@ export function isFeatureEnabled(source, featureKey, { esSesionDemo = false } = 
   return Boolean(cfg?.[featureKey]);
 }
 
+const PLAN_HIERARCHY_RANK = {
+  SIN_PLAN: 0,
+  BASICO: 1,
+  PLUS: 2,
+  ELITE: 3
+};
+
+export function getPlanHierarchyRank(planOrCfg) {
+  const raw =
+    typeof planOrCfg === 'string'
+      ? planOrCfg
+      : planOrCfg?.codigoPlan ||
+        planOrCfg?.codigo ||
+        planOrCfg?.plan ||
+        planOrCfg?.planPortal ||
+        planOrCfg?.Plan_Portal ||
+        '';
+  const norm = normalizePlanCode(raw, 'SIN_PLAN');
+  return PLAN_HIERARCHY_RANK[norm] ?? 0;
+}
+
 /**
  * Busca dinámicamente el primer plan (ordenado por `ordenVisual`) que habilita un módulo dado.
+ * Si se pasa `currentPlanOrCfg`, valida la jerarquía (`SIN_PLAN < BASICO < PLUS < ELITE`):
+ * - JAMÁS sugiere un CTA de downgrade ("Mejorar a Plan Esencial") a un cliente en plan igual o superior.
+ * - Si el módulo ya pertenece al plan del cliente pero fue desactivado por override del estudio,
+ *   devuelve `esOverrideDesactivado: true` con texto coherente ("Módulo desactivado para tu cuenta").
  */
-export function findMinPlanForFeature(planesComparativa, featureKey) {
+export function findMinPlanForFeature(
+  planesComparativa,
+  featureKey,
+  currentPlanOrCfg = null
+) {
   const lista = resolvePlanesComparativa({ planesComparativa });
   const match = lista.find((plan) => Boolean(plan?.[featureKey]));
+  const hasCurrent = Boolean(
+    currentPlanOrCfg &&
+      (typeof currentPlanOrCfg === 'string'
+        ? currentPlanOrCfg.trim()
+        : currentPlanOrCfg.codigoPlan ||
+          currentPlanOrCfg.codigo ||
+          currentPlanOrCfg.plan ||
+          currentPlanOrCfg.planPortal ||
+          currentPlanOrCfg.Plan_Portal)
+  );
+  const currentRank = hasCurrent ? getPlanHierarchyRank(currentPlanOrCfg) : -1;
+
   if (match) {
+    const matchRank = getPlanHierarchyRank(match.codigoPlan);
+    if (hasCurrent && currentRank >= matchRank) {
+      return {
+        codigo: null,
+        nombreVisible: '',
+        label: 'Módulo desactivado para tu cuenta',
+        ctaLabel: 'Consultar al estudio',
+        esOverrideDesactivado: true,
+        puedeMejorarPlan: false,
+        motivoDefault:
+          'Este módulo está desactivado temporalmente para tu cuenta. Consultá con GR Estudio para rehabilitarlo.'
+      };
+    }
     return {
       codigo: match.codigoPlan,
       nombreVisible: match.nombreVisible,
-      label: `Disponible desde ${match.nombreVisible}`
+      label: `Disponible desde ${match.nombreVisible}`,
+      ctaLabel: `Mejorar a ${match.nombreVisible}`,
+      esOverrideDesactivado: false,
+      puedeMejorarPlan: true,
+      motivoDefault: `Disponible desde ${match.nombreVisible}.`
     };
   }
+
   const elite = lista[lista.length - 1] || getDefaultPlanByCode('ELITE');
+  const eliteRank = getPlanHierarchyRank(elite.codigoPlan);
+  if (hasCurrent && currentRank >= eliteRank) {
+    return {
+      codigo: null,
+      nombreVisible: '',
+      label: 'Módulo desactivado para tu cuenta',
+      ctaLabel: 'Consultar al estudio',
+      esOverrideDesactivado: true,
+      puedeMejorarPlan: false,
+      motivoDefault:
+        'Este módulo está desactivado temporalmente para tu cuenta. Consultá con GR Estudio para rehabilitarlo.'
+    };
+  }
+
   return {
     codigo: elite.codigoPlan,
     nombreVisible: elite.nombreVisible,
-    label: `Consultar disponibilidad (${elite.nombreVisible})`
+    label: `Consultar disponibilidad (${elite.nombreVisible})`,
+    ctaLabel: `Consultar ${elite.nombreVisible}`,
+    esOverrideDesactivado: false,
+    puedeMejorarPlan: true,
+    motivoDefault: `Disponible en ${elite.nombreVisible}.`
   };
 }
 

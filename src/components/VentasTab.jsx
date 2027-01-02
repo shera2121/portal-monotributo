@@ -340,9 +340,9 @@ export default function VentasTab({
   const permiteDisenoFactura = isFeatureEnabled(planCfg, 'habilitaDisenoFactura', {
     esSesionDemo: isDemo
   });
-  const minPlanCaja = findMinPlanForFeature(planesComparativa, 'habilitaCuadernoCaja');
-  const minPlanPresupuestos = findMinPlanForFeature(planesComparativa, 'habilitaPresupuestosPdf');
-  const minPlanDiseno = findMinPlanForFeature(planesComparativa, 'habilitaDisenoFactura');
+  const minPlanCaja = findMinPlanForFeature(planesComparativa, 'habilitaCuadernoCaja', planCfg);
+  const minPlanPresupuestos = findMinPlanForFeature(planesComparativa, 'habilitaPresupuestosPdf', planCfg);
+  const minPlanDiseno = findMinPlanForFeature(planesComparativa, 'habilitaDisenoFactura', planCfg);
 
   // Sincronizar vista predeterminada al cambiar unidad activa (COMERCIO -> Caja Rápida, SERVICIOS -> Factura C)
   useEffect(() => {

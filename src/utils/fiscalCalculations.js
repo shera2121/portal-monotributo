@@ -538,12 +538,12 @@ export const PLANES_CONFIG_DEFAULT = {
   BASICO: {
     codigo: 'BASICO',
     nombre: 'Plan Esencial',
-    limites: { maxFacturasMes: 30, maxGastosMes: 0, maxExtractosMes: 0, maxClientesAgenda: 20 },
+    limites: { maxFacturasMes: null, maxGastosMes: 0, maxExtractosMes: 0, maxClientesAgenda: 20 },
     features: {
-      dictadoVoz: false,
+      dictadoVoz: true,
       presupuestosMarca: true,
-      disenoFactura: false,
-      mercadoPago: false,
+      disenoFactura: true,
+      mercadoPago: true,
       simulador: false,
       reclamoWhatsapp: false,
       lecturaIaGastos: false
@@ -552,7 +552,7 @@ export const PLANES_CONFIG_DEFAULT = {
   PLUS: {
     codigo: 'PLUS',
     nombre: 'Plan Plus',
-    limites: { maxFacturasMes: null, maxGastosMes: 60, maxExtractosMes: 4, maxClientesAgenda: 50 },
+    limites: { maxFacturasMes: null, maxGastosMes: 60, maxExtractosMes: 0, maxClientesAgenda: 50 },
     features: {
       dictadoVoz: true,
       presupuestosMarca: true,

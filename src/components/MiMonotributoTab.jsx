@@ -189,11 +189,11 @@ export default function MiMonotributoTab({
   const permiteAlertasDfe = isFeatureEnabled(planCfg, 'habilitaAlertasDfe', { esSesionDemo });
   const permiteWhatsappContador = isFeatureEnabled(planCfg, 'habilitaWhatsappContador', { esSesionDemo });
   const permiteGestionIntegralDgr = isFeatureEnabled(planCfg, 'habilitaGestionIntegralDgr', { esSesionDemo });
-  const minPlanSimulador = findMinPlanForFeature(planesComparativa, 'habilitaSimuladorFacturacion');
-  const minPlanSemaforo = findMinPlanForFeature(planesComparativa, 'habilitaSemaforoTopes');
-  const minPlanConstancias = findMinPlanForFeature(planesComparativa, 'habilitaConstanciasEstudio');
-  const minPlanAlertasDfe = findMinPlanForFeature(planesComparativa, 'habilitaAlertasDfe');
-  const minPlanGestionDgr = findMinPlanForFeature(planesComparativa, 'habilitaGestionIntegralDgr');
+  const minPlanSimulador = findMinPlanForFeature(planesComparativa, 'habilitaSimuladorFacturacion', planCfg);
+  const minPlanSemaforo = findMinPlanForFeature(planesComparativa, 'habilitaSemaforoTopes', planCfg);
+  const minPlanConstancias = findMinPlanForFeature(planesComparativa, 'habilitaConstanciasEstudio', planCfg);
+  const minPlanAlertasDfe = findMinPlanForFeature(planesComparativa, 'habilitaAlertasDfe', planCfg);
+  const minPlanGestionDgr = findMinPlanForFeature(planesComparativa, 'habilitaGestionIntegralDgr', planCfg);
   const bloqueadoTramitesMora = !esSesionDemo && soloLecturaMora;
   const maxFacturasMes = normalizeQuotaLimit(planCfg.maxFacturasMes);
   const maxGastosMes = normalizeQuotaLimit(planCfg.maxGastosMes);

@@ -80,11 +80,11 @@ export default function InicioTab({
   const permiteEvaluadorPrestamos = isFeatureEnabled(planCfg, 'habilitaEvaluadorPrestamos', { esSesionDemo });
   const permiteSemaforoTopes = isFeatureEnabled(planCfg, 'habilitaSemaforoTopes', { esSesionDemo });
   const permiteAlertasDfe = isFeatureEnabled(planCfg, 'habilitaAlertasDfe', { esSesionDemo });
-  const minPlanExtractos = findMinPlanForFeature(planesComparativa, 'habilitaSubidaExtractos');
-  const minPlanGastosFijos = findMinPlanForFeature(planesComparativa, 'habilitaGastosFijos');
-  const minPlanPrestamos = findMinPlanForFeature(planesComparativa, 'habilitaEvaluadorPrestamos');
-  const minPlanSemaforo = findMinPlanForFeature(planesComparativa, 'habilitaSemaforoTopes');
-  const minPlanIaGastos = findMinPlanForFeature(planesComparativa, 'habilitaLecturaIaGastos');
+  const minPlanExtractos = findMinPlanForFeature(planesComparativa, 'habilitaSubidaExtractos', planCfg);
+  const minPlanGastosFijos = findMinPlanForFeature(planesComparativa, 'habilitaGastosFijos', planCfg);
+  const minPlanPrestamos = findMinPlanForFeature(planesComparativa, 'habilitaEvaluadorPrestamos', planCfg);
+  const minPlanSemaforo = findMinPlanForFeature(planesComparativa, 'habilitaSemaforoTopes', planCfg);
+  const minPlanIaGastos = findMinPlanForFeature(planesComparativa, 'habilitaLecturaIaGastos', planCfg);
 
   useEffect(() => {
     if (!modalExterno?.nonce) return;

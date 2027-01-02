@@ -1184,9 +1184,21 @@ export function construirPortalDataDesdeBootstrapCore(bootstrapData = null) {
         ? 'Servicios - Locación Inmuebles'
         : 'Servicios');
 
+  const planCoreRaw = String(cliEstado.plan_codigo || 'SIN_PLAN').toUpperCase();
+  const planPwaInicial =
+    planCoreRaw === 'ESENCIAL'
+      ? 'BASICO'
+      : planCoreRaw === 'PLUS'
+        ? 'PLUS'
+        : planCoreRaw === 'INTEGRAL'
+          ? 'ELITE'
+          : 'SIN_PLAN';
+
   const clienteBase = normalizarCliente({
     CUIT: cliEstado.cuit || perfil.cuit || '',
     Cliente: cliEstado.razon_social || perfil.razon_social || 'Contribuyente',
+    Plan_Portal: planPwaInicial,
+    planPortal: planPwaInicial,
     Categoria_Actual: cliEstado.categoria_monotributo || perfil.categoria_monotributo || 'A',
     Actividad: actividadDerivada,
     aplicaIibbUnificado: perfil.es_monotributo_unificado_salta ? 'SI' : 'NO',

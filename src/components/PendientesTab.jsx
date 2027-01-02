@@ -59,7 +59,7 @@ export default function PendientesTab({
   const cuitCliente = cleanCUIT(cliente?.CUIT || '');
   const planCfg = resolvePlanConfig({ ...(planInfo || {}), planInfo, cliente });
   const planesComparativa = resolvePlanesComparativa({ cliente, planInfo });
-  const minPlanWhatsapp = findMinPlanForFeature(planesComparativa, 'habilitaLecturaIaGastos');
+  const minPlanWhatsapp = findMinPlanForFeature(planesComparativa, 'habilitaLecturaIaGastos', planCfg);
   const permiteReclamoWhatsapp =
     (planInfo || cliente?.planInfo)?.features?.reclamoWhatsapp !== undefined
       ? (planInfo || cliente?.planInfo)?.features?.reclamoWhatsapp !== false
