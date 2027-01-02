@@ -8,6 +8,7 @@ import {
   Calculator,
   CalendarClock,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Copy,
