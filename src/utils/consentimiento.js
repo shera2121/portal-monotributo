@@ -130,11 +130,11 @@ export const DOCUMENTOS_LEGALES_V21 = [
 ];
 
 /**
- * Normaliza un número de versión a string comparable (ej. "2.1", "2.0", null).
+ * Normaliza un número de versión a string comparable (ej. "2.1", "v2.1" -> "2.1", "2.0", null).
  */
 export function normalizarVersionConsentimiento(ver) {
   if (ver === null || ver === undefined) return null;
-  const limpio = String(ver).trim();
+  const limpio = String(ver).trim().replace(/^v(?=\d)/i, '').trim();
   if (!limpio) return null;
   return limpio;
 }
@@ -265,9 +265,12 @@ export function normalizarConsentimientoBackend(
     return {
       requerido: true,
       aceptado: false,
+      vigente: false,
       estado: 'PENDIENTE',
+      version: null,
       versionVigente: vVig,
       versionAceptada: null,
+      fecha: null,
       fechaAceptacion: null,
       fechaRevocacion: null,
       pdfUrl: null
@@ -275,40 +278,56 @@ export function normalizarConsentimientoBackend(
   }
 
   const estadoUpper = String(raw.estado || '').trim().toUpperCase();
-  const verAceptada = normalizarVersionConsentimiento(raw.versionAceptada);
+  const verAceptada = normalizarVersionConsentimiento(
+    raw.versionAceptada ?? raw.version ?? raw.versionTerminos
+  );
   const estaRevocado = estadoUpper === 'REVOCADO';
 
   const cumpleVigente =
     !estaRevocado &&
-    raw.requerido === false &&
-    raw.aceptado === true &&
-    verAceptada === vVig;
+    verAceptada === vVig &&
+    (raw.vigente === true ||
+      (raw.requerido === false && raw.aceptado === true) ||
+      (estadoUpper === 'ACEPTADO' && raw.aceptado === true));
 
   if (cumpleVigente) {
+    const fechaOk = raw.fechaAceptacion || raw.fecha || null;
+    const fechaStr = fechaOk ? String(fechaOk).trim() : null;
     return {
       requerido: false,
       aceptado: true,
+      vigente: true,
       estado: 'ACEPTADO',
+      version: verAceptada,
       versionVigente: vVig,
       versionAceptada: verAceptada,
-      fechaAceptacion: raw.fechaAceptacion ? String(raw.fechaAceptacion).trim() : null,
+      fecha: fechaStr,
+      fechaAceptacion: fechaStr,
       fechaRevocacion: null,
       pdfUrl: raw.pdfUrl ? String(raw.pdfUrl).trim() : null
     };
   }
 
+  const fechaRevStr =
+    estaRevocado && (raw.fechaRevocacion || raw.fecha)
+      ? String(raw.fechaRevocacion || raw.fecha).trim()
+      : null;
+
   return {
     requerido: true,
     aceptado: false,
+    vigente: false,
     estado: estaRevocado
       ? 'REVOCADO'
       : verAceptada && verAceptada !== vVig
         ? 'DESACTUALIZADO'
         : estadoUpper || 'PENDIENTE',
+    version: null,
     versionVigente: vVig,
     versionAceptada: estaRevocado ? null : verAceptada,
+    fecha: fechaRevStr,
     fechaAceptacion: null,
-    fechaRevocacion: estaRevocado && raw.fechaRevocacion ? String(raw.fechaRevocacion).trim() : null,
+    fechaRevocacion: fechaRevStr,
     pdfUrl: null
   };
 }

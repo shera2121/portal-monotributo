@@ -1148,17 +1148,20 @@ function ClientPortalApp() {
       );
     }
 
-    setPortalData((prev) =>
-      prev
-        ? {
-            ...prev,
-            consentimiento: nuevoConsentimiento,
-            cliente: prev.cliente
-              ? { ...prev.cliente, consentimiento: nuevoConsentimiento }
-              : prev.cliente
-          }
-        : prev
-    );
+    setPortalData((prev) => {
+      if (!prev) return prev;
+      const next = {
+        ...prev,
+        consentimiento: nuevoConsentimiento,
+        cliente: prev.cliente
+          ? { ...prev.cliente, consentimiento: nuevoConsentimiento }
+          : prev.cliente
+      };
+      if (!esSesionDemo) {
+        guardarSnapshotPortal(sesion.cuit || clienteActual.CUIT, next);
+      }
+      return next;
+    });
     registrarConsentimientoPrivacidad(true);
     mostrarToast(
       '¡Consentimiento v2.1 registrado correctamente! Ya podés operar en tu portal.',

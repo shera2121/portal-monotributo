@@ -13,6 +13,14 @@ import {
   resolvePlanConfig
 } from '../src/utils/planFeatures.js';
 import { aplicarEstadoCoreAPortalData } from '../src/utils/coreEstadoMerge.js';
+import {
+  normalizarConsentimientoBackend,
+  normalizarVersionConsentimiento
+} from '../src/utils/consentimiento.js';
+import {
+  registrarConsentimiento,
+  revocarConsentimiento
+} from '../src/services/api.js';
 import { construirPortalDataDesdeBootstrapCore } from '../src/utils/coreOperativoClient.js';
 
 const PWA_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -314,4 +322,162 @@ test('Sprint 2 PWA (6): construirPortalDataDesdeBootstrapCore hidrata toda la se
   assert.equal(portal.cajaCoreMovimientos[0].descripcion, 'Cambio apertura');
   assert.equal(portal.cajaCoreMovimientos[0].detalle, 'Cambio apertura');
   assert.equal(portal.planInfo.usoActual.gastosMes, 9);
+});
+
+test('Hotfix 2.1 PWA (7): registrarConsentimiento + bootstrap desbloquean gate con 2.1 y v2.1, persisten tras F5 y revocan limpio', async () => {
+  assert.equal(normalizarVersionConsentimiento('2.1'), '2.1');
+  assert.equal(normalizarVersionConsentimiento('v2.1'), '2.1');
+  assert.equal(normalizarVersionConsentimiento('V2.1'), '2.1');
+
+  const origFetch = globalThis.fetch;
+  let lastConsentPostBody = null;
+  let consentState = {
+    requerido: true,
+    aceptado: false,
+    vigente: false,
+    estado: 'PENDIENTE',
+    version: null,
+    versionVigente: '2.1',
+    versionAceptada: null,
+    fecha: null,
+    fechaAceptacion: null,
+    fechaRevocacion: null,
+    pdfUrl: null
+  };
+
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    if (u.includes('/api/portal/core/consentimiento')) {
+      lastConsentPostBody = JSON.parse(String(init?.body || '{}'));
+      const esRev = String(lastConsentPostBody.estado || '').toUpperCase() === 'REVOCADO';
+      consentState = esRev
+        ? {
+            requerido: true,
+            aceptado: false,
+            vigente: false,
+            estado: 'REVOCADO',
+            version: null,
+            versionVigente: '2.1',
+            versionAceptada: null,
+            fecha: '2027-01-02T14:40:00Z',
+            fechaAceptacion: null,
+            fechaRevocacion: '2027-01-02T14:40:00Z',
+            pdfUrl: null
+          }
+        : {
+            requerido: false,
+            aceptado: true,
+            vigente: true,
+            estado: 'ACEPTADO',
+            version: '2.1',
+            versionVigente: '2.1',
+            versionAceptada: '2.1',
+            fecha: '2027-01-02T14:35:00Z',
+            fechaAceptacion: '2027-01-02T14:35:00Z',
+            fechaRevocacion: null,
+            pdfUrl: null
+          };
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          vigente: consentState.vigente,
+          estado: consentState.estado,
+          version: consentState.version,
+          fecha: consentState.fecha,
+          consentimiento: consentState
+        }),
+        { status: 201, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    throw new Error(`Fetch inesperado en test Hotfix 2.1: ${u}`);
+  };
+
+  try {
+    const resAceptar = await registrarConsentimiento({
+      cuit: '20111111112',
+      pin: '1234',
+      nombre: 'EDGAR BARRIONUEVO',
+      canal: 'Portal PWA',
+      userAgent: 'TestAgent',
+      aceptoTerminos: true,
+      aceptoPrivacidad: true,
+      aceptoAutorizacion: true
+    });
+
+    assert.equal(resAceptar.ok, true);
+    const normPost = normalizarConsentimientoBackend(resAceptar.consentimiento);
+    assert.equal(normPost.requerido, false);
+    assert.equal(normPost.aceptado, true);
+    assert.equal(normPost.vigente, true);
+    assert.equal(normPost.estado, 'ACEPTADO');
+    assert.equal(normPost.versionAceptada, '2.1');
+
+    // Simular F5 hidratando desde bootstrap Core con la respuesta guardada (incluso si viniera con 'v2.1')
+    const portalTrasF5 = construirPortalDataDesdeBootstrapCore({
+      ok: true,
+      source: 'gr-estudio-core',
+      fetched_at: '2027-01-02T14:36:00Z',
+      estado: {
+        ok: true,
+        cliente: {
+          cuit: '20111111112',
+          razon_social: 'EDGAR BARRIONUEVO',
+          categoria_monotributo: 'C',
+          plan_codigo: 'PLUS',
+          plan_nombre: 'Plan Plus',
+          tarifa_vigente: 45000,
+          dia_vto_honorarios: 10,
+          prorroga_vto: null,
+          medio_pago_cuota: 'VEP_MANUAL',
+          debito_rechazado_mes: false,
+          acceso_pwa_suspendido: false,
+          max_unidades: 2,
+          max_gastos_ocr: 60
+        },
+        modulos: { habilita_facturacion: true },
+        modulos_pwa: {},
+        honorarios: {
+          periodo_actual: '01/2027',
+          periodo_iso: '2027-01',
+          estado: 'PAGADO',
+          importe: 45000,
+          periodos_impagos: [],
+          mora_estado: 'AL_DIA',
+          solo_lectura_mora: false,
+          fecha_ar: '2027-01-02'
+        },
+        unidades: [],
+        gastos_honorarios: [],
+        uso_mes: { periodo_iso: '2027-01', gastos_ocr_activos: 0, facturas_emitidas_mes: 0 }
+      },
+      cliente_perfil: { cuit: '20111111112', razon_social: 'EDGAR BARRIONUEVO' },
+      unidades: [],
+      pedidos: [],
+      gastos: [],
+      caja: [],
+      consentimiento: {
+        ...consentState,
+        versionVigente: 'v2.1',
+        versionAceptada: 'v2.1'
+      },
+      planes_comparativa: []
+    });
+
+    assert.equal(portalTrasF5.consentimiento.requerido, false);
+    assert.equal(portalTrasF5.consentimiento.aceptado, true);
+    assert.equal(portalTrasF5.consentimiento.vigente, true);
+    assert.equal(portalTrasF5.consentimiento.versionAceptada, '2.1');
+
+    // Verificar flujo de revocación limpio
+    const resRevocar = await revocarConsentimiento({
+      cuit: '20111111112',
+      pin: '1234',
+      motivo: 'Test revocación'
+    });
+    assert.equal(resRevocar.ok, true);
+    assert.equal(resRevocar.consentimiento.requerido, true);
+    assert.equal(resRevocar.consentimiento.estado, 'REVOCADO');
+  } finally {
+    globalThis.fetch = origFetch;
+  }
 });

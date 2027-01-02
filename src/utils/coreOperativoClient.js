@@ -9,6 +9,7 @@
 
 import { CORE_API_URL, DEFAULT_CORE_API_URL } from '../config.js';
 import { formatArMonthLabel, toArDateIso, toArMmYyyy, toArTimeHm } from './arTime.js';
+import { normalizarConsentimientoBackend } from './consentimiento.js';
 import { aplicarEstadoCoreAPortalData } from './coreEstadoMerge.js';
 import {
   cleanCUIT,
@@ -1199,29 +1200,9 @@ export function construirPortalDataDesdeBootstrapCore(bootstrapData = null) {
       : null
   });
 
-  const consentRaw = bootstrapData.consentimiento || null;
-  const consentimiento =
-    consentRaw && typeof consentRaw === 'object'
-      ? {
-          requerido: consentRaw.requerido !== false && !consentRaw.aceptado,
-          aceptado: Boolean(consentRaw.aceptado),
-          estado: String(consentRaw.estado || (consentRaw.aceptado ? 'ACEPTADO' : 'PENDIENTE')),
-          versionVigente: String(consentRaw.versionVigente || 'v2.1'),
-          versionAceptada: consentRaw.versionAceptada || null,
-          fechaAceptacion: consentRaw.fechaAceptacion || null,
-          fechaRevocacion: consentRaw.fechaRevocacion || null,
-          pdfUrl: consentRaw.pdfUrl || null
-        }
-      : {
-          requerido: true,
-          aceptado: false,
-          estado: 'PENDIENTE',
-          versionVigente: 'v2.1',
-          versionAceptada: null,
-          fechaAceptacion: null,
-          fechaRevocacion: null,
-          pdfUrl: null
-        };
+  const consentimiento = normalizarConsentimientoBackend(
+    bootstrapData.consentimiento || null
+  );
 
   let portalData = {
     coreSource: 'gr-estudio-core',
