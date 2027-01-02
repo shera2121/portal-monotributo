@@ -79,7 +79,12 @@ function formatearHoraHHMM(fechaRef = new Date()) {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
-export function perteneceAUnidad(mov, unidadIdFiltro = '', unidadNombreFiltro = '') {
+export function perteneceAUnidad(
+  mov,
+  unidadIdFiltro = '',
+  unidadNombreFiltro = '',
+  esPrincipalFiltro = undefined
+) {
   if (!mov || typeof mov !== 'object') return false;
   const filtroId = String(unidadIdFiltro || '').trim();
   if (!filtroId) return true;
@@ -89,6 +94,9 @@ export function perteneceAUnidad(mov, unidadIdFiltro = '', unidadNombreFiltro = 
   const movNombreNorm = normalizarNombreUnidad(mov.unidadExplotacion);
   if (nombreFiltroNorm && movNombreNorm) {
     return movNombreNorm === nombreFiltroNorm;
+  }
+  if (typeof esPrincipalFiltro === 'boolean') {
+    return esPrincipalFiltro;
   }
   return filtroId === 'U-1';
 }

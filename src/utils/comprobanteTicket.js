@@ -213,7 +213,7 @@ export function construirDatosTicketComprobante({
     tituloComprobante: esNc ? 'NOTA DE CRÉDITO' : esNd ? 'NOTA DE DÉBITO' : 'FACTURA'
   });
 
-  const nroRaw = String(item.numeroComprobante || item.cbteNro || '00001-00000001').trim();
+  const nroRaw = String(item.numeroComprobante || item.cbteNro || '').trim();
   const pvFallback =
     Number(item.puntoVenta || item.ptoVta) ||
     Number((nroRaw.match(/^(\d{1,5})-/) || [])[1]) ||

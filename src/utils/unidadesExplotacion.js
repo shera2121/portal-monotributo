@@ -69,8 +69,7 @@ export function normalizarRubroCore(tipoRaw = '', actividadFallback = '') {
 }
 
 export function normalizarTipoUnidad(tipoRaw = '', actividadFallback = '') {
-  const rubro = normalizarRubroCore(tipoRaw, actividadFallback);
-  return rubro === 'COMERCIO' ? 'COMERCIO' : 'SERVICIOS';
+  return normalizarRubroCore(tipoRaw, actividadFallback);
 }
 
 export function normalizarUnidad(raw = {}, idx = 0, actividadFallback = '') {
@@ -78,7 +77,8 @@ export function normalizarUnidad(raw = {}, idx = 0, actividadFallback = '') {
     raw?.rubroCore || raw?.rubroTipo || raw?.tipo || raw?.tipoUnidad || raw?.actividad || '',
     actividadFallback
   );
-  const tipo = rubroCore === 'COMERCIO' ? 'COMERCIO' : 'SERVICIOS';
+  const tipo = rubroCore;
+  const esAlquiler = rubroCore === 'ALQUILER';
   const pvNum = Math.max(
     1,
     Math.round(parseMontoSeguro(raw?.puntoVentaArca ?? raw?.punto_venta_arca ?? raw?.puntoVenta ?? raw?.pv, idx + 1))
@@ -86,7 +86,7 @@ export function normalizarUnidad(raw = {}, idx = 0, actividadFallback = '') {
   const nombreDefault =
     rubroCore === 'COMERCIO'
       ? `Local / Comercio ${idx + 1}`
-      : rubroCore === 'ALQUILER'
+      : esAlquiler
         ? `Alquileres ${idx + 1}`
         : `Servicios / Taller ${idx + 1}`;
   return {
@@ -97,9 +97,10 @@ export function normalizarUnidad(raw = {}, idx = 0, actividadFallback = '') {
     rubroCore,
     puntoVentaArca: pvNum,
     esPrincipal: Boolean(raw?.esPrincipal ?? raw?.es_principal),
-    superficieM2: Math.max(0, parseMontoSeguro(raw?.superficieM2 ?? raw?.superficie_m2 ?? raw?.superficie, 0)),
-    energiaKwh: Math.max(0, parseMontoSeguro(raw?.energiaKwh ?? raw?.energia_kwh ?? raw?.energia, 0)),
-    alquilerAnual: Math.max(0, parseMontoSeguro(raw?.alquilerAnual ?? raw?.alquiler_anual ?? raw?.alquiler, 0))
+    superficieM2: esAlquiler ? 0 : Math.max(0, parseMontoSeguro(raw?.superficieM2 ?? raw?.superficie_m2 ?? raw?.superficie, 0)),
+    energiaKwh: esAlquiler ? 0 : Math.max(0, parseMontoSeguro(raw?.energiaKwh ?? raw?.energia_kwh ?? raw?.energia, 0)),
+    alquilerAnual: esAlquiler ? 0 : Math.max(0, parseMontoSeguro(raw?.alquilerAnual ?? raw?.alquiler_anual ?? raw?.alquiler, 0)),
+    locadorExclusivoReli: esAlquiler ? Boolean(raw?.locadorExclusivoReli ?? raw?.locador_exclusivo_reli) : false
   };
 }
 
@@ -256,60 +257,78 @@ export function validarPrecioUnitarioComercio({
 }
 
 function clasificarTipoMovimientoIngreso(item = {}, unidades = []) {
-  const tipoExplicito = String(item?.tipoUnidad || '').trim().toUpperCase();
-  if (tipoExplicito === 'COMERCIO' || tipoExplicito === 'SERVICIOS') {
+  const tipoExplicito = String(item?.tipoUnidad || item?.tipo_unidad || '').trim().toUpperCase();
+  if (tipoExplicito === 'COMERCIO' || tipoExplicito === 'SERVICIOS' || tipoExplicito === 'ALQUILER') {
     return tipoExplicito;
   }
 
-  const nombreUnidad = normalizarTextoSinAcentos(item?.unidadExplotacion || '');
+  const itemUnidadId = String(item?.unidadId || item?.unidad_id || '').trim();
+  if (itemUnidadId) {
+    const matchById = unidades.find(
+      (u) => u.id === itemUnidadId || u.coreUnidadId === itemUnidadId
+    );
+    if (matchById) return matchById.tipo;
+  }
+
+  const nombreUnidad = normalizarTextoSinAcentos(item?.unidadExplotacion || item?.unidad_nombre || '');
   if (nombreUnidad) {
     const matchUnidad = unidades.find(
-      (u) => normalizarTextoSinAcentos(u.nombreComercial) === nombreUnidad || u.id === item?.unidadId
+      (u) => normalizarTextoSinAcentos(u.nombreComercial) === nombreUnidad
     );
     if (matchUnidad) return matchUnidad.tipo;
   }
 
-  const pvItem = Number(item?.puntoVenta || item?.puntoVentaArca || 0);
+  const pvItem = Number(item?.puntoVenta || item?.ptoVta || item?.pto_vta || item?.puntoVentaArca || 0);
   if (pvItem > 0) {
     const matchPv = unidades.find((u) => u.puntoVentaArca === pvItem);
     if (matchPv) return matchPv.tipo;
   }
 
-  const conceptoTxt = normalizarTextoSinAcentos(item?.concepto || item?.descripcion || '');
-  if (conceptoTxt.includes('prod') || conceptoTxt.includes('mercader') || conceptoTxt.includes('local')) {
-    return 'COMERCIO';
-  }
-  if (conceptoTxt.includes('serv') || conceptoTxt.includes('honor') || conceptoTxt.includes('taller')) {
-    return 'SERVICIOS';
-  }
   const principal = unidades.find((u) => u.esPrincipal) || unidades[0];
   return principal?.tipo || 'SERVICIOS';
 }
 
+function esVentaFiscalEmitidaParaTopes(v) {
+  if (!v || typeof v !== 'object') return false;
+  const estCore = String(v.estadoCore || '').trim().toUpperCase();
+  if (estCore) return estCore === 'EMITIDA';
+  const estLow = normalizarTextoSinAcentos(v.estado || '').toLowerCase();
+  if (
+    estLow.includes('duplicad') ||
+    estLow.includes('rechaz') ||
+    estLow.includes('cancelad') ||
+    estLow.includes('pendiente') ||
+    estLow.includes('solicitad')
+  ) {
+    return false;
+  }
+  return true;
+}
+
 /**
- * Calcula las 4 reglas cruzadas para clientes con 1–3 unidades (comercio / servicios / mixto).
+ * Calcula las 4 reglas cruzadas para clientes con 1–3 unidades (comercio / servicios / alquiler / mixto).
+ * Computa EXCLUSIVAMENTE comprobantes fiscales emitidos (`EMITIDA`, FC_C +, NC_C -) dentro de 12 meses (TZ AR).
  */
 export function calcularReglasCruzadasMixtas({
   cliente = {},
   unidades = [],
   ventas = [],
   comprasGastos = [],
-  movimientosCuaderno = [],
   fechaReferencia = new Date()
 } = {}) {
   const unidadesNorm = normalizarUnidadesCliente(cliente, unidades?.length ? unidades : null);
   const unidadPrincipal = unidadesNorm.find((u) => u.esPrincipal) || unidadesNorm[0];
-  const esMixto =
-    unidadesNorm.some((u) => u.tipo === 'COMERCIO') &&
-    unidadesNorm.some((u) => u.tipo === 'SERVICIOS');
+  const tiposDistintos = new Set(unidadesNorm.map((u) => u.tipo));
+  const esMixto = tiposDistintos.size > 1;
 
   const catActual = extraerCategoriaMonotributo(cliente) || 'A';
   const escalaCat = ESCALA_MONOTRIBUTO.find((e) => e.cat === catActual) || ESCALA_MONOTRIBUTO[0];
   const topeCat = Math.max(1, parseMontoSeguro(cliente?.Tope_Categoria_Actual, escalaCat.tope));
 
-  // 1. Tope anual unificado (12m) + discriminación por tipo
+  // 1. Tope anual unificado (12m TZ AR) + discriminación por tipo (solo EMITIDA)
   let ingresosComercio = 0;
   let ingresosServicios = 0;
+  let ingresosAlquiler = 0;
   const ingresosPorUnidad = Object.fromEntries(unidadesNorm.map((u) => [u.id, 0]));
 
   const listaVentasMix = Array.isArray(ventas) ? ventas : [];
@@ -326,14 +345,7 @@ export function calcularReglasCruzadasMixtas({
   const facturasConNcEmitidaMix = new Set();
   listaVentasMix.forEach((v) => {
     if (!v || typeof v !== 'object' || !esNotaCreditoMix(v)) return;
-    const estLow = String(v.estado || '').toLowerCase();
-    const tieneCae = Boolean(String(v.cae || '').trim()) || estLow.includes('emitida');
-    if (
-      !tieneCae &&
-      (estLow.includes('pendiente') || estLow.includes('solicitad') || estLow.includes('rechaz') || estLow.includes('cancelad'))
-    ) {
-      return;
-    }
+    if (!esVentaFiscalEmitidaParaTopes(v)) return;
     const refRaw = `${v.facturaAsociada || ''} ${v.observacion || ''} ${v.descripcion || ''}`;
     const refFmt = normNroCompMix(refRaw);
     if (refFmt) facturasConNcEmitidaMix.add(refFmt);
@@ -341,22 +353,16 @@ export function calcularReglasCruzadasMixtas({
 
   listaVentasMix.forEach((v) => {
     if (!v || typeof v !== 'object') return;
-    const estLow = String(v.estado || '').toLowerCase();
-    if (estLow.includes('duplicado') || estLow.includes('rechaz')) return;
-    // Aplicar ventana móvil de últimos 12 meses (calendario Salta UTC-3)
+    if (!esVentaFiscalEmitidaParaTopes(v)) return;
+    // Aplicar ventana móvil de últimos 12 meses en TZ America/Argentina/Buenos_Aires
     const fechaRaw = v.fecha || v.fechaEmision || '';
-    if (fechaRaw && !esDentroUltimos12MesesArca(fechaRaw)) return;
+    if (fechaRaw && !esDentroUltimos12Meses(fechaRaw, fechaReferencia)) return;
 
     const rawImp = parseMontoSeguro(v.importe ?? v.total, 0);
     const esNc = esNotaCreditoMix(v);
+    const estLow = normalizarTextoSinAcentos(v.estado || '').toLowerCase();
 
-    if (esNc) {
-      // No restar NC C si todavía no fue emitida (solo pendiente/solicitada sin CAE)
-      const tieneCae = Boolean(String(v.cae || '').trim()) || estLow.includes('emitida');
-      if (!tieneCae && (estLow.includes('pendiente') || estLow.includes('solicitad') || estLow.includes('rechaz') || estLow.includes('cancelad'))) {
-        return;
-      }
-    } else if (estLow.includes('anulad')) {
+    if (!esNc && estLow.includes('anulad')) {
       const nroFmt = normNroCompMix(v.numeroComprobante || v.numeroFormateado || '');
       if (!nroFmt || !facturasConNcEmitidaMix.has(nroFmt)) return;
     }
@@ -365,10 +371,13 @@ export function calcularReglasCruzadasMixtas({
     const tipoMov = clasificarTipoMovimientoIngreso(v, unidadesNorm);
 
     if (tipoMov === 'COMERCIO') ingresosComercio += monto;
-    else ingresosServicios += monto;
+    else if (tipoMov === 'ALQUILER') {
+      ingresosAlquiler += monto;
+      ingresosServicios += monto; // Fiscalmente comparte tope Art. 20 del 40% con Servicios
+    } else ingresosServicios += monto;
 
     const uMatch =
-      unidadesNorm.find((u) => u.id === v.unidadId) ||
+      unidadesNorm.find((u) => u.id === v.unidadId || u.coreUnidadId === v.unidadId) ||
       unidadesNorm.find(
         (u) => normalizarTextoSinAcentos(u.nombreComercial) === normalizarTextoSinAcentos(v.unidadExplotacion)
       ) ||
@@ -379,35 +388,12 @@ export function calcularReglasCruzadasMixtas({
     }
   });
 
-  // Sumar ventas anotadas en cuaderno que todavía NO fueron facturadas (excluyendo ajustes de efectivo)
-  (Array.isArray(movimientosCuaderno) ? movimientosCuaderno : []).forEach((m) => {
-    if (!m || typeof m !== 'object') return;
-    if (
-      m.tipoMovimiento === 'AJUSTE_EFECTIVO' ||
-      m.estadoFiscal === 'AJUSTE_EFECTIVO' ||
-      m.subtipoAjuste === 'INGRESO_CAMBIO' ||
-      m.subtipoAjuste === 'RETIRO_CAJA'
-    ) {
-      return;
-    }
-    if (m.estadoFiscal !== 'ANOTADO_CUADERNO') return;
-    const monto = parseMontoSeguro(m.importe, 0);
-    if (monto <= 0) return;
-    const tipoMov = clasificarTipoMovimientoIngreso(m, unidadesNorm);
-    if (tipoMov === 'COMERCIO') ingresosComercio += monto;
-    else ingresosServicios += monto;
-
-    const uMatch =
-      unidadesNorm.find((u) => u.id === m.unidadId) ||
-      unidadesNorm.find((u) => u.tipo === tipoMov) ||
-      unidadPrincipal;
-    if (uMatch) {
-      ingresosPorUnidad[uMatch.id] = (ingresosPorUnidad[uMatch.id] || 0) + monto;
-    }
-  });
+  // Nota fiscal (P0-07): los movimientos de Caja Rápida NO facturados (`ANOTADO_CUADERNO`)
+  // nunca se suman al Semáforo, Topes 12 meses ni Radar de Actividad Secundaria.
 
   ingresosComercio = Math.max(0, Math.round(ingresosComercio * 100) / 100);
   ingresosServicios = Math.max(0, Math.round(ingresosServicios * 100) / 100);
+  ingresosAlquiler = Math.max(0, Math.round(ingresosAlquiler * 100) / 100);
   const sumaIngresosUnidades = ingresosComercio + ingresosServicios;
 
   // Si la planilla trae acumulado histórico mayor que el detalle de ventas visible, atribuir remanente a principal
@@ -575,6 +561,7 @@ export function calcularReglasCruzadasMixtas({
     facturacion12mOficial: totalIngresosUnificado,
     ingresosComercio,
     ingresosServicios,
+    ingresosAlquiler,
     ingresosPorUnidad,
     pctTopeCategoria,
     pctTopeCatKVigente,

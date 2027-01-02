@@ -1071,15 +1071,20 @@ export function calcularFacturacionNetaVentas(ventas = []) {
 
   lista.forEach((v) => {
     if (!v || typeof v !== 'object') return;
+    const estCore = String(v.estadoCore || '').trim().toUpperCase();
+    if (estCore && estCore !== 'EMITIDA') return;
     if (esEstadoAnuladoVenta(v.estado)) return;
+    if (!estCore && esEstadoCanceladoORechazadoVenta(v.estado)) return;
+    if (
+      !estCore &&
+      !String(v.cae || '').trim() &&
+      /pendiente|solicitad/i.test(String(v.estado || ''))
+    ) {
+      return;
+    }
     const imp = Math.max(0, parseMontoSeguro(v.importe ?? v.total, 0));
 
     if (esNotaDeCreditoComprobante(v)) {
-      const esCanceladaSinCae =
-        !String(v.cae || '').trim() && esEstadoCanceladoORechazadoVenta(v.estado);
-      const esSoloPedida =
-        !String(v.cae || '').trim() && /pendiente|solicitad/i.test(String(v.estado || ''));
-      if (esCanceladaSinCae || esSoloPedida) return;
       const ref = extraerFacturaAsociadaDeVenta(v);
       if (ref && facturasYaAnuladasSet.has(ref)) {
         // Evitar doble resta: la factura original ya fue excluida por estado Anulada

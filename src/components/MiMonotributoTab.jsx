@@ -200,25 +200,39 @@ export default function MiMonotributoTab({
   const maxExtractosMes = normalizeQuotaLimit(planCfg.maxExtractosMes);
   const maxUnidadesPlan = getMaxUnidadesPlan(planCfg);
   const unidadesExcedidasPlan = unidades.length > maxUnidadesPlan;
-  const facturasMesUso = Number(planActivo?.usoActual?.facturasMes ?? 0);
-  const gastosMesUso = Number(planActivo?.usoActual?.gastosMes ?? 0);
-  const extractosMesUso = Number(planActivo?.usoActual?.extractosMes ?? 0);
+  const facturasMesUso = Number(planActivo?.usoMes?.facturasMes ?? planActivo?.usoActual?.facturasMes ?? 0);
+  const gastosMesUso = Number(planActivo?.usoMes?.gastosMes ?? planActivo?.usoActual?.gastosMes ?? 0);
+  const extractosMesUso = Number(planActivo?.usoMes?.extractosMes ?? planActivo?.usoActual?.extractosMes ?? 0);
 
   const estadoCuotaVisual = resolverEstadoVisualCuota(cliente, calculos);
   const esExentoCuota = estadoCuotaVisual.exento;
   const periodoActualArMmYyyy = formatearPeriodoMmYyyyAR(
     cliente?.honorariosPeriodoActual || cliente?.periodoActual || getPeriodoActual()
   );
-  const estiloPago = {
-    label: formatearEtiquetaBadgeCuotaVep(estadoCuotaVisual, periodoActualArMmYyyy),
-    cls: estadoCuotaVisual.cls
-  };
   const {
     esDebitoActivo,
     debitoRechazado,
     medioPagoMono,
     pagado: cuotaYaPagada
   } = estadoCuotaVisual;
+  const vepRealTemp =
+    cliente?.vepDisponible &&
+    (cliente.vepDisponible.urlDescarga ||
+      cliente.vepDisponible.downloadUrl ||
+      cliente.vepDisponible.urlPdf ||
+      cliente.vepDisponible.urlVista)
+      ? cliente.vepDisponible
+      : null;
+  const estiloPago =
+    !esExentoCuota && !cuotaYaPagada && !esDebitoActivo && !debitoRechazado && vepRealTemp
+      ? {
+          label: `VEP ${vepRealTemp.periodo || periodoActualArMmYyyy} listo para pagar`,
+          cls: 'bg-petroleo-50 text-petroleo border-petroleo/25'
+        }
+      : {
+          label: formatearEtiquetaBadgeCuotaVep(estadoCuotaVisual, periodoActualArMmYyyy),
+          cls: estadoCuotaVisual.cls
+        };
   const canalDebitoCorto = obtenerCanalCortoDebito(medioPagoMono);
 
   const honorarioMensualNum = Number(cliente?.honorarioMensual ?? cliente?.Honorario_Mensual ?? 0) || 0;
@@ -850,72 +864,79 @@ export default function MiMonotributoTab({
               )
             )}
 
-            {/* 2 BOTONES PRINCIPALES ARRIBA DEL PLIEGUE */}
-            <div className="grid grid-cols-2 gap-2.5">
-              {esDebitoActivo && onSubirComprobante ? (
-                <button
-                  type="button"
-                  onClick={() => setModalPagoTipo('PAGO_VEP')}
-                  className="py-3 px-3 rounded-2xl bg-petroleo hover:bg-petroleo-dark text-white font-extrabold text-xs flex items-center justify-center gap-1.5 shadow-sm transition active:scale-[0.98]"
-                >
-                  <Receipt className="w-4 h-4 shrink-0" />
-                  <span>Informar débito / resumen</span>
-                </button>
-              ) : vepReal && !debitoRechazado ? (
-                <button
-                  type="button"
-                  onClick={() => void handleDescargarVep(true)}
-                  className="py-3 px-3 rounded-2xl bg-petroleo hover:bg-petroleo-dark text-white font-extrabold text-xs flex items-center justify-center gap-1.5 shadow-sm transition active:scale-[0.98]"
-                >
-                  <Download className="w-4 h-4 shrink-0" />
-                  <span>Descargar VEP PDF</span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (!permiteConstanciasEstudio && !permiteGestionIntegralDgr && !vepReal) {
-                      onAbrirUpgradePlan?.({
-                        motivo: `La solicitud y emisión de VEPs desde el estudio está disponible desde ${minPlanConstancias.nombreVisible}.`,
-                        recursoBloqueado: 'Gestión de VEPs al estudio'
-                      });
-                      return;
-                    }
-                    setModalVep(true);
-                  }}
-                  className="py-3 px-3 rounded-2xl bg-petroleo hover:bg-petroleo-dark text-white font-extrabold text-xs flex items-center justify-center gap-1.5 shadow-sm transition active:scale-[0.98]"
-                >
-                  {!permiteConstanciasEstudio && !permiteGestionIntegralDgr && !vepReal ? (
-                    <Lock className="w-4 h-4 shrink-0 text-amber-200" />
-                  ) : (
-                    <Receipt className="w-4 h-4 shrink-0" />
-                  )}
-                  <span>{debitoRechazado ? 'Pedir / Descargar VEP rescate' : 'Solicitar VEP'}</span>
-                </button>
-              )}
+            {/* BOTONES PRINCIPALES ARRIBA DEL PLIEGUE (sin duplicar Descargar VEP PDF si ya está la tarjeta VEP listo) */}
+            {(() => {
+              const mostrarTarjetaVepListoArriba =
+                !esExentoCuota && !esDebitoActivo && !cuotaYaPagada && Boolean(vepReal) && !debitoRechazado;
+              return (
+                <div className={`grid ${mostrarTarjetaVepListoArriba ? 'grid-cols-1' : 'grid-cols-2'} gap-2.5`}>
+                  {!mostrarTarjetaVepListoArriba &&
+                    (esDebitoActivo && onSubirComprobante ? (
+                      <button
+                        type="button"
+                        onClick={() => setModalPagoTipo('PAGO_VEP')}
+                        className="py-3 px-3 rounded-2xl bg-petroleo hover:bg-petroleo-dark text-white font-extrabold text-xs flex items-center justify-center gap-1.5 shadow-sm transition active:scale-[0.98]"
+                      >
+                        <Receipt className="w-4 h-4 shrink-0" />
+                        <span>Informar débito / resumen</span>
+                      </button>
+                    ) : vepReal && !debitoRechazado ? (
+                      <button
+                        type="button"
+                        onClick={() => void handleDescargarVep(true)}
+                        className="py-3 px-3 rounded-2xl bg-petroleo hover:bg-petroleo-dark text-white font-extrabold text-xs flex items-center justify-center gap-1.5 shadow-sm transition active:scale-[0.98]"
+                      >
+                        <Download className="w-4 h-4 shrink-0" />
+                        <span>Descargar VEP PDF</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!permiteConstanciasEstudio && !permiteGestionIntegralDgr && !vepReal) {
+                            onAbrirUpgradePlan?.({
+                              motivo: `La solicitud y emisión de VEPs desde el estudio está disponible desde ${minPlanConstancias.nombreVisible}.`,
+                              recursoBloqueado: 'Gestión de VEPs al estudio'
+                            });
+                            return;
+                          }
+                          setModalVep(true);
+                        }}
+                        className="py-3 px-3 rounded-2xl bg-petroleo hover:bg-petroleo-dark text-white font-extrabold text-xs flex items-center justify-center gap-1.5 shadow-sm transition active:scale-[0.98]"
+                      >
+                        {!permiteConstanciasEstudio && !permiteGestionIntegralDgr && !vepReal ? (
+                          <Lock className="w-4 h-4 shrink-0 text-amber-200" />
+                        ) : (
+                          <Receipt className="w-4 h-4 shrink-0" />
+                        )}
+                        <span>{debitoRechazado ? 'Pedir / Descargar VEP rescate' : 'Solicitar VEP'}</span>
+                      </button>
+                    ))}
 
-              <button
-                type="button"
-                onClick={() => {
-                  if (!permiteConstanciasEstudio && !constanciaVigenteObj) {
-                    onAbrirUpgradePlan?.({
-                      motivo: `La solicitud y descarga de constancias (Inscripción, F.184 y F.152) está disponible desde ${minPlanConstancias.nombreVisible}.`,
-                      recursoBloqueado: 'Constancias del estudio'
-                    });
-                    return;
-                  }
-                  setModalConstancia(true);
-                }}
-                className="py-3 px-3 rounded-2xl bg-ladrillo hover:bg-ladrillo-dark text-white font-extrabold text-xs flex items-center justify-center gap-1.5 shadow-sm transition active:scale-[0.98]"
-              >
-                {!permiteConstanciasEstudio && !constanciaVigenteObj ? (
-                  <Lock className="w-4 h-4 shrink-0 text-hueso" />
-                ) : (
-                  <FileBadge2 className="w-4 h-4 shrink-0" />
-                )}
-                <span>Constancia Monotributo</span>
-              </button>
-            </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!permiteConstanciasEstudio && !constanciaVigenteObj) {
+                        onAbrirUpgradePlan?.({
+                          motivo: `La solicitud y descarga de constancias (Inscripción, F.184 y F.152) está disponible desde ${minPlanConstancias.nombreVisible}.`,
+                          recursoBloqueado: 'Constancias del estudio'
+                        });
+                        return;
+                      }
+                      setModalConstancia(true);
+                    }}
+                    className="py-3 px-3 rounded-2xl bg-ladrillo hover:bg-ladrillo-dark text-white font-extrabold text-xs flex items-center justify-center gap-1.5 shadow-sm transition active:scale-[0.98]"
+                  >
+                    {!permiteConstanciasEstudio && !constanciaVigenteObj ? (
+                      <Lock className="w-4 h-4 shrink-0 text-hueso" />
+                    ) : (
+                      <FileBadge2 className="w-4 h-4 shrink-0" />
+                    )}
+                    <span>Constancia Monotributo</span>
+                  </button>
+                </div>
+              );
+            })()}
 
             {onSubirComprobante && (
               <div className={`grid grid-cols-1 ${esDebitoActivo ? '' : 'sm:grid-cols-2'} gap-2 pt-1`}>
@@ -1148,19 +1169,31 @@ export default function MiMonotributoTab({
                     title={bloqueadoTramitesMora ? 'Cuenta en modo solo lectura (día 20)' : undefined}
                     onClick={() => {
                       if (bloqueadoTramitesMora) return;
+                      if (!permiteConstanciasEstudio) {
+                        onAbrirUpgradePlan?.({
+                          motivo: `La solicitud de Constancia de Inscripción al estudio está disponible desde ${minPlanConstancias.nombreVisible}.`,
+                          recursoBloqueado: 'Constancia de Inscripción'
+                        });
+                        return;
+                      }
                       setModalConstancia(true);
                     }}
-                    className={`col-span-2 py-2 rounded-xl border font-extrabold text-[11px] ${
+                    className={`col-span-2 py-2 rounded-xl border font-extrabold text-[11px] inline-flex items-center justify-center gap-1.5 ${
                       bloqueadoTramitesMora
                         ? 'border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed'
                         : 'border-petroleo/30 bg-white text-petroleo'
                     }`}
                   >
-                    {bloqueadoTramitesMora
-                      ? 'Bloqueado (solo lectura · día 20)'
-                      : constanciaPendiente
-                        ? 'Solicitud enviada · Ver detalle'
-                        : 'Solicitar al estudio'}
+                    {!permiteConstanciasEstudio && !bloqueadoTramitesMora && (
+                      <Lock className="w-3.5 h-3.5 shrink-0 text-amber-600" />
+                    )}
+                    <span>
+                      {bloqueadoTramitesMora
+                        ? 'Bloqueado (solo lectura · día 20)'
+                        : constanciaPendiente
+                          ? 'Solicitud enviada · Ver detalle'
+                          : 'Solicitar al estudio'}
+                    </span>
                   </button>
                 )}
               </div>

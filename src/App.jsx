@@ -69,6 +69,7 @@ import {
   cobrarFiadoCuaderno,
   editarMovimientoCuaderno,
   eliminarMovimientoCuaderno,
+  guardarMovimientosCuaderno,
   leerMovimientosCuaderno,
   liberarMovimientoFacturaPedida,
   liberarMovimientosAnulacionPedida,
@@ -1741,27 +1742,62 @@ function ClientPortalApp() {
 
   const handleAgregarAjusteEfectivoCuaderno = async (data) => {
     if (!clienteActual) return null;
-    const { nuevo, movimientos } = agregarAjusteEfectivoCuaderno(clienteActual.CUIT, data, {
-      isDemo: esSesionDemo
-    });
+    const descripcionAjuste = String(data?.descripcion || data?.detalle || '').trim();
+    const { nuevo, movimientos } = agregarAjusteEfectivoCuaderno(
+      clienteActual.CUIT,
+      {
+        ...data,
+        descripcion: descripcionAjuste,
+        detalle: descripcionAjuste,
+        unidadId: data?.unidadId || unidadActiva?.coreUnidadId || unidadActiva?.id || ''
+      },
+      { isDemo: esSesionDemo }
+    );
     setMovimientosCuaderno(movimientos);
     mostrarToast(
       nuevo.subtipoAjuste === 'RETIRO_CAJA'
         ? `Retiro de efectivo anotado: -${formatARS(nuevo.importe)}.`
         : `Ingreso de cambio anotado: +${formatARS(nuevo.importe)}.`
     );
-    void registrarMovimientoCuaderno({
-      cuit: sesion?.cuit || clienteActual.CUIT,
-      pin: sesion?.pin || '',
-      payload: { ...nuevo, accionCuaderno: 'AJUSTE_EFECTIVO' },
-      isDemo: esSesionDemo
-    }).catch(() => {});
+    try {
+      const apiRes = await registrarMovimientoCuaderno({
+        cuit: sesion?.cuit || clienteActual.CUIT,
+        pin: sesion?.pin || '',
+        payload: { ...nuevo, accionCuaderno: 'AJUSTE_EFECTIVO' },
+        isDemo: esSesionDemo,
+        usarCoreCaja: !esSesionDemo
+      });
+      if (!esSesionDemo && apiRes?.movimiento?.id) {
+        const coreId = apiRes.movimiento.id;
+        setMovimientosCuaderno((prev) => {
+          const updated = prev.map((m) =>
+            m.id === nuevo.id ? { ...m, coreId, coreCajaId: coreId } : m
+          );
+          guardarMovimientosCuaderno(clienteActual.CUIT, updated, { isDemo: false });
+          return updated;
+        });
+      }
+    } catch (err) {
+      if (!esSesionDemo) {
+        mostrarToast(err?.message || 'No se pudo guardar el ajuste en el servidor.', 'error');
+      }
+    }
     return nuevo;
   };
 
   const handleEditarMovimientoCuaderno = async (movId, cambios) => {
     if (!clienteActual) return { ok: false };
-    const res = editarMovimientoCuaderno(clienteActual.CUIT, movId, cambios, {
+    const prevMov = movimientosCuaderno.find((m) => m.id === movId || m.coreId === movId);
+    const cambiosNorm = {
+      ...cambios,
+      ...(cambios?.descripcion !== undefined || cambios?.detalle !== undefined
+        ? {
+            descripcion: String(cambios.descripcion ?? cambios.detalle ?? '').trim(),
+            detalle: String(cambios.descripcion ?? cambios.detalle ?? '').trim()
+          }
+        : {})
+    };
+    const res = editarMovimientoCuaderno(clienteActual.CUIT, movId, cambiosNorm, {
       isDemo: esSesionDemo
     });
     if (!res.ok) {
@@ -1771,18 +1807,26 @@ function ClientPortalApp() {
     setMovimientosCuaderno(res.movimientos);
     mostrarToast('Movimiento de caja actualizado.');
     if (res.movimiento) {
+      const coreId =
+        res.movimiento.coreId || res.movimiento.coreCajaId || prevMov?.coreId || prevMov?.coreCajaId || movId;
       void registrarMovimientoCuaderno({
         cuit: sesion?.cuit || clienteActual.CUIT,
         pin: sesion?.pin || '',
-        payload: { ...res.movimiento, accionCuaderno: 'EDITAR' },
-        isDemo: esSesionDemo
-      }).catch(() => {});
+        payload: { ...res.movimiento, coreId, accionCuaderno: 'EDITAR' },
+        isDemo: esSesionDemo,
+        usarCoreCaja: !esSesionDemo
+      }).catch((err) => {
+        if (!esSesionDemo) {
+          mostrarToast(err?.message || 'No se pudo sincronizar la edición en Caja.', 'error');
+        }
+      });
     }
     return res;
   };
 
   const handleEliminarMovimientoCuaderno = async (movId) => {
     if (!clienteActual) return { ok: false };
+    const prevMov = movimientosCuaderno.find((m) => m.id === movId || m.coreId === movId);
     const res = eliminarMovimientoCuaderno(clienteActual.CUIT, movId, {
       isDemo: esSesionDemo
     });
@@ -1792,12 +1836,18 @@ function ClientPortalApp() {
     }
     setMovimientosCuaderno(res.movimientos);
     mostrarToast('Movimiento eliminado de Caja Rápida.');
+    const coreId = prevMov?.coreId || prevMov?.coreCajaId || movId;
     void registrarMovimientoCuaderno({
       cuit: sesion?.cuit || clienteActual.CUIT,
       pin: sesion?.pin || '',
-      payload: { id: movId, accionCuaderno: 'ELIMINAR' },
-      isDemo: esSesionDemo
-    }).catch(() => {});
+      payload: { id: movId, coreId, accionCuaderno: 'ELIMINAR' },
+      isDemo: esSesionDemo,
+      usarCoreCaja: !esSesionDemo
+    }).catch((err) => {
+      if (!esSesionDemo) {
+        mostrarToast(err?.message || 'No se pudo eliminar el movimiento en el servidor.', 'error');
+      }
+    });
     return res;
   };
 

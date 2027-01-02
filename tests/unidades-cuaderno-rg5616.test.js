@@ -512,7 +512,8 @@ test('Caja Rápida: editar, eliminar con bloqueo FACTURADO_ARCA, ajustes de camb
     assert.equal(tablero.ingresosCambioHoy, 5000);
     assert.equal(tablero.retirosEfectivoHoy, 2000);
 
-    // Reglas mixtas tampoco suman los ajustes de efectivo
+    // Sprint 2 (P0-07): Reglas mixtas / tope fiscal ARCA 12m solo computan facturas EMITIDAS
+    // (ni ajustes de efectivo ni ventas sin facturar de Caja Rápida inflan el tope fiscal)
     const reglas = calcularReglasCruzadasMixtas({
       cliente: { CUIT: cuit, Categoria_Actual: 'C', Actividad: 'Comercio' },
       unidades: [{ id: 'U-1', nombreComercial: 'Local', tipo: 'COMERCIO', puntoVentaArca: 1, esPrincipal: true }],
@@ -520,8 +521,8 @@ test('Caja Rápida: editar, eliminar con bloqueo FACTURADO_ARCA, ajustes de camb
       comprasGastos: [],
       movimientosCuaderno: movs
     });
-    assert.equal(reglas.totalIngresosUnificado, 12000);
-    assert.equal(reglas.facturacion12mOficial, 12000);
+    assert.equal(reglas.totalIngresosUnificado, 0);
+    assert.equal(reglas.facturacion12mOficial, 0);
 
     // Facturar E-1 y verificar bloqueo de edición y borrado
     marcarMovimientosFacturados(cuit, ['E-1'], {

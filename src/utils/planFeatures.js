@@ -522,12 +522,15 @@ export function resolvePlanConfig(source) {
       planInfo?.honorarioDescripcion ||
       rawConfig?.honorarioDescripcion ||
       formatARSPlan(honorarioResuelto),
-    maxUnidadesExplotacion:
-      Number(
-        rawConfig?.maxUnidadesExplotacion ??
-          legacyLimites?.maxUnidadesExplotacion ??
-          fallback.maxUnidadesExplotacion
-      ) || fallback.maxUnidadesExplotacion,
+    maxUnidadesExplotacion: (() => {
+      const rawMaxU =
+        rawConfig?.maxUnidadesExplotacion ?? legacyLimites?.maxUnidadesExplotacion;
+      if (rawMaxU !== undefined && rawMaxU !== null && rawMaxU !== '') {
+        const n = Number(rawMaxU);
+        if (Number.isFinite(n) && n >= 0) return Math.trunc(n);
+      }
+      return code === 'SIN_PLAN' ? 0 : fallback.maxUnidadesExplotacion;
+    })(),
     maxFacturasMes:
       rawConfig?.maxFacturasMes !== undefined
         ? normalizeQuotaLimit(rawConfig.maxFacturasMes)
@@ -592,7 +595,15 @@ export function resolvePlanConfig(source) {
     }
   }
 
-  if (source?._pendienteValidacionCore || rawConfig?._pendienteValidacionCore) {
+  if (
+    source?._pendienteValidacionCore === true ||
+    rawConfig?._pendienteValidacionCore === true ||
+    planInfo?._pendienteValidacionCore === true ||
+    planInfo?.config?._pendienteValidacionCore === true ||
+    source?.cliente?._pendienteValidacionCore === true ||
+    source?.cliente?.planInfo?._pendienteValidacionCore === true ||
+    source?.cliente?.planInfo?.config?._pendienteValidacionCore === true
+  ) {
     merged._pendienteValidacionCore = true;
   }
 
@@ -857,11 +868,15 @@ const RESTRICTED_UPGRADE_FEATURES = new Set([
  */
 export function isFeatureEnabled(source, featureKey, { esSesionDemo = false } = {}) {
   if (esSesionDemo) return true;
-  if (
-    (source?._pendienteValidacionCore === true ||
-      source?.planConfig?._pendienteValidacionCore === true) &&
-    RESTRICTED_UPGRADE_FEATURES.has(featureKey)
-  ) {
+  const pendienteValidacion =
+    source?._pendienteValidacionCore === true ||
+    source?.planConfig?._pendienteValidacionCore === true ||
+    source?.planInfo?._pendienteValidacionCore === true ||
+    source?.planInfo?.config?._pendienteValidacionCore === true ||
+    source?.cliente?._pendienteValidacionCore === true ||
+    source?.cliente?.planInfo?._pendienteValidacionCore === true ||
+    source?.cliente?.planInfo?.config?._pendienteValidacionCore === true;
+  if (pendienteValidacion && RESTRICTED_UPGRADE_FEATURES.has(featureKey)) {
     return false;
   }
   if (source && typeof source === 'object' && typeof source[featureKey] === 'boolean') {
@@ -897,5 +912,7 @@ export function findMinPlanForFeature(planesComparativa, featureKey) {
 
 export function getMaxUnidadesPlan(source) {
   const cfg = resolvePlanConfig(source);
-  return Math.max(1, Number(cfg.maxUnidadesExplotacion || 1));
+  const raw = Number(cfg.maxUnidadesExplotacion);
+  if (Number.isFinite(raw) && raw >= 0) return Math.trunc(raw);
+  return cfg.codigoPlan === 'SIN_PLAN' ? 0 : 1;
 }

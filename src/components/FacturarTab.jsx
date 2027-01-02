@@ -1044,7 +1044,7 @@ export default function FacturarTab({
           titulo,
           texto,
           blob: blobPre,
-          nombreArchivo: filenamePre || `${titulo.replace(/[^a-zA-Z0-9-_]/g, '_')}_Diseñada.pdf`
+          nombreArchivo: filenamePre || `${titulo.replace(/[^a-zA-Z0-9-_]/g, '_')}.pdf`
         });
         if (res.shared) {
           onToast?.(
@@ -1465,7 +1465,7 @@ export default function FacturarTab({
           id: res?.item?.id || `FAC-${Date.now()}`,
           tipoComprobante: preVal.tipoComprobante,
           cbteTipo: preVal.cbteTipo,
-          numeroComprobante: nroEmitido || String(res?.nroComprobante || '00001-00000001'),
+          numeroComprobante: nroEmitido || String(res?.nroComprobante || '').trim(),
           puntoVenta: ptoVtaEmitido,
           fecha,
           concepto,

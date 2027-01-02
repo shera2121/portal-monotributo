@@ -1,5 +1,5 @@
 import React from 'react';
-import { ShoppingBag, Wrench } from 'lucide-react';
+import { Home, ShoppingBag, Wrench } from 'lucide-react';
 
 export default function SelectorUnidadesBar({
   unidades = [],
@@ -26,8 +26,9 @@ export default function SelectorUnidadesBar({
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
         {unidades.map((u) => {
           const activa = u.id === unidadActivaId;
-          const esComercio = u.tipo === 'COMERCIO';
-          const Icono = esComercio ? ShoppingBag : Wrench;
+          const esAlquiler = u.tipo === 'ALQUILER' || u.rubroCore === 'ALQUILER';
+          const esComercio = !esAlquiler && u.tipo === 'COMERCIO';
+          const Icono = esAlquiler ? Home : esComercio ? ShoppingBag : Wrench;
           return (
             <button
               key={u.id}
@@ -37,7 +38,9 @@ export default function SelectorUnidadesBar({
                 activa
                   ? esComercio
                     ? 'bg-ladrillo text-white border-ladrillo shadow-sm'
-                    : 'bg-petroleo dark:bg-[#176b80] text-white border-petroleo dark:border-[#176b80] shadow-sm'
+                    : esAlquiler
+                      ? 'bg-indigo-700 text-white border-indigo-700 shadow-sm'
+                      : 'bg-petroleo dark:bg-[#176b80] text-white border-petroleo dark:border-[#176b80] shadow-sm'
                   : 'bg-[#F8FAFC] dark:bg-night-elevated hover:bg-hueso/60 dark:hover:bg-white/10 text-slate-700 dark:text-[#E2E8F0] border-slate-200 dark:border-white/15'
               }`}
             >
@@ -45,7 +48,9 @@ export default function SelectorUnidadesBar({
                 className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
                   activa
                     ? 'bg-white/20 text-white'
-                    : 'bg-white dark:bg-night-card text-petroleo dark:text-[#5EEAD4] border border-slate-200 dark:border-white/15'
+                    : esAlquiler
+                      ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-700/40'
+                      : 'bg-white dark:bg-night-card text-petroleo dark:text-[#5EEAD4] border border-slate-200 dark:border-white/15'
                 }`}
               >
                 <Icono className="w-3.5 h-3.5" />
@@ -59,12 +64,8 @@ export default function SelectorUnidadesBar({
                     activa ? 'text-hueso' : 'text-slate-500 dark:text-slate-400'
                   }`}
                 >
-                  {u.rubroCore === 'ALQUILER'
-                    ? 'Alquiler'
-                    : esComercio
-                      ? 'Comercio'
-                      : 'Servicios'}{' '}
-                  · PV {String(u.puntoVentaArca || 1).padStart(4, '0')}
+                  {esAlquiler ? 'Alquiler' : esComercio ? 'Comercio' : 'Servicios'} · PV{' '}
+                  {String(u.puntoVentaArca || 1).padStart(4, '0')}
                 </p>
               </div>
             </button>

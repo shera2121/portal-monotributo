@@ -133,7 +133,10 @@ export function aplicarEstadoCoreAPortalData(portalData, coreEstado) {
     planCodigoCore === 'INTEGRAL' || Number(cliCore.max_gastos_ocr || 0) >= 9999
       ? null
       : Number(cliCore.max_gastos_ocr || 0);
-  const maxUnidades = Math.max(1, Number(cliCore.max_unidades || 1));
+  const maxUnidades =
+    planCodigoCore === 'SIN_PLAN'
+      ? 0
+      : Math.max(0, Number(cliCore.max_unidades ?? 1));
 
   const estadoHonorarios = String(honCore.estado || 'PENDIENTE').toUpperCase();
   const periodoActualMmYyyy = String(honCore.periodo_actual || '').trim();
@@ -174,7 +177,8 @@ export function aplicarEstadoCoreAPortalData(portalData, coreEstado) {
     habilitaAgruparVentasDia: Boolean(modsPwa.habilitaAgruparVentasDia ?? mods.habilita_facturacion),
     habilitaPresupuestosPdf: Boolean(modsPwa.habilitaPresupuestosPdf ?? mods.habilita_facturacion),
     habilitaEvaluadorPrestamos: Boolean(modsPwa.habilitaEvaluadorPrestamos ?? mods.habilita_semaforo),
-    habilitaModoPc: Boolean(modsPwa.habilitaModoPc ?? mods.habilita_facturacion)
+    habilitaModoPc: Boolean(modsPwa.habilitaModoPc ?? mods.habilita_facturacion),
+    _pendienteValidacionCore: false
   };
 
   const moraInfo = {
@@ -198,6 +202,14 @@ export function aplicarEstadoCoreAPortalData(portalData, coreEstado) {
   };
 
   const prevPlanInfo = portalData.cliente?.planInfo || portalData.planInfo || {};
+  const usoMesNormalizado = {
+    ...(prevPlanInfo.usoActual || {}),
+    ...(prevPlanInfo.usoMes || {}),
+    gastosMes: Number(usoMes.gastos_ocr_activos ?? prevPlanInfo.usoMes?.gastosMes ?? prevPlanInfo.usoActual?.gastosMes ?? 0) || 0,
+    facturasMes: Number(usoMes.facturas_emitidas_mes ?? prevPlanInfo.usoMes?.facturasMes ?? prevPlanInfo.usoActual?.facturasMes ?? 0) || 0,
+    extractosMes: Number(usoMes.extractos_mes ?? prevPlanInfo.usoMes?.extractosMes ?? prevPlanInfo.usoActual?.extractosMes ?? 0) || 0
+  };
+
   const nextPlanInfo = {
     ...prevPlanInfo,
     codigo: planCodePwa,
@@ -210,6 +222,7 @@ export function aplicarEstadoCoreAPortalData(portalData, coreEstado) {
     moraInfo,
     moraEstado: moraInfo.estado,
     soloLecturaMora,
+    _pendienteValidacionCore: false,
     limites: {
       ...(prevPlanInfo.limites || {}),
       maxUnidadesExplotacion: maxUnidades,
@@ -217,11 +230,8 @@ export function aplicarEstadoCoreAPortalData(portalData, coreEstado) {
       maxGastosMes: maxGastosOcr,
       maxExtractosMes: mods.habilita_extractos_banco ? null : 0
     },
-    usoMes: {
-      ...(prevPlanInfo.usoMes || {}),
-      gastosMes: Number(usoMes.gastos_ocr_activos ?? prevPlanInfo.usoMes?.gastosMes ?? 0) || 0,
-      facturasMes: Number(usoMes.facturas_emitidas_mes ?? prevPlanInfo.usoMes?.facturasMes ?? 0) || 0
-    }
+    usoMes: usoMesNormalizado,
+    usoActual: usoMesNormalizado
   };
 
   // Reconciliar gastos automáticos de honorarios (HON-MMYYYY) desde GR Estudio Core:
@@ -288,12 +298,14 @@ export function aplicarEstadoCoreAPortalData(portalData, coreEstado) {
     soloLecturaMora,
     moraInfo,
     planInfo: nextPlanInfo,
+    _pendienteValidacionCore: false,
     ...(unidadesCore ? { unidadesExplotacion: unidadesCore } : {})
   };
 
   return {
     ...portalData,
     coreSource: 'gr-estudio-core',
+    _pendienteValidacionCore: false,
     cliente: nextCliente,
     planInfo: nextPlanInfo,
     planConfig: resolvedPlanConfig,

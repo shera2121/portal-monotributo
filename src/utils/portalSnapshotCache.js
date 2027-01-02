@@ -95,11 +95,55 @@ export function leerSnapshotPortal(
   if (cleanCUIT(sanitizado?.cliente?.CUIT || sanitizado?.cliente?.cuit) !== cuitLimpio) {
     return null;
   }
-  // Fail-closed en F5: marcar como pendiente de revalidación viva contra Core para evitar
-  // destrabes momentáneos de módulos restringidos antes de recibir /api/portal/core/estado.
+  // Fail-closed en F5: marcar como pendiente de revalidación viva contra Core tanto en la raíz
+  // como en cliente/planInfo/planConfig para evitar destrabes momentáneos en tabs hijos antes
+  // de recibir /api/portal/core/bootstrap o /api/portal/core/estado.
+  const clientePrev = sanitizado.cliente && typeof sanitizado.cliente === 'object' ? sanitizado.cliente : null;
+  const planConfigPrev =
+    sanitizado.planConfig && typeof sanitizado.planConfig === 'object' ? sanitizado.planConfig : null;
+  const planInfoPrev =
+    sanitizado.planInfo && typeof sanitizado.planInfo === 'object' ? sanitizado.planInfo : null;
+  const clientePlanInfoPrev =
+    clientePrev?.planInfo && typeof clientePrev.planInfo === 'object' ? clientePrev.planInfo : null;
+
+  const marcarPlanInfo = (pi) =>
+    pi
+      ? {
+          ...pi,
+          _pendienteValidacionCore: true,
+          config:
+            pi.config && typeof pi.config === 'object'
+              ? { ...pi.config, _pendienteValidacionCore: true }
+              : pi.config
+        }
+      : pi;
+
   return {
     ...sanitizado,
-    _pendienteValidacionCore: true
+    _pendienteValidacionCore: true,
+    ...(planConfigPrev
+      ? { planConfig: { ...planConfigPrev, _pendienteValidacionCore: true } }
+      : {}),
+    ...(planInfoPrev ? { planInfo: marcarPlanInfo(planInfoPrev) } : {}),
+    ...(clientePrev
+      ? {
+          cliente: {
+            ...clientePrev,
+            _pendienteValidacionCore: true,
+            ...(clientePrev.planConfig && typeof clientePrev.planConfig === 'object'
+              ? {
+                  planConfig: {
+                    ...clientePrev.planConfig,
+                    _pendienteValidacionCore: true
+                  }
+                }
+              : {}),
+            ...(clientePlanInfoPrev
+              ? { planInfo: marcarPlanInfo(clientePlanInfoPrev) }
+              : {})
+          }
+        }
+      : {})
   };
 }
 

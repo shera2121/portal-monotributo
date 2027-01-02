@@ -153,8 +153,8 @@ test('Lote 2: candados UI en App, InicioTab, MiMonotributoTab, CargarComprobante
   assert.match(monoSrc, /data-testid="vep-dgr-locked-notice"/);
   assert.match(monoSrc, /\{permiteWhatsappContador\s*&&\s*\(\s*<button[\s\S]*handleSolicitarActualizacionEstudio/);
 
-  // CargarComprobanteTab: candado upfront Plan 1, contador X/60 Plan 2, candado cupo 60, extractos y mora
-  assert.match(cargarSrc, /data-testid="cargar-bloqueado-plan1"/);
+  // CargarComprobanteTab: aviso carga manual sin OCR Plan 1, contador X/60 Plan 2, candado cupo 60, extractos y mora
+  assert.match(cargarSrc, /data-testid="cargar-plan1-manual-notice"/);
   assert.match(cargarSrc, /data-testid="contador-gastos-ocr-mes"/);
   assert.match(cargarSrc, /data-testid="cargar-bloqueado-cupo60"/);
   assert.match(cargarSrc, /data-testid="cargar-bloqueado-extractos"/);

@@ -31,6 +31,10 @@ import {
   esNotaDeCreditoComprobante,
   extraerFacturaAsociadaDeVenta
 } from '../utils/flujoComercial.js';
+import {
+  descargarPdfComprobanteDesdeVenta,
+  resolverAccionPdfComprobante
+} from '../utils/facturaPdfActions.js';
 import { generarQrArcaDataUrl } from '../utils/pdfComprobante.js';
 
 /**
@@ -138,8 +142,14 @@ export default function ComprobantePreviewModal({
     );
   };
 
+  const accionPdf = useMemo(
+    () => (comprobante ? resolverAccionPdfComprobante(comprobante) : { modo: 'SIN_PDF_DISPONIBLE' }),
+    [comprobante]
+  );
+  const puedeGenerarLocalWsfe = accionPdf.modo === 'GENERADOR_LOCAL_WSFE';
+
   const handleDescargar = async () => {
-    if (esTicket) {
+    if (esTicket && puedeGenerarLocalWsfe) {
       setAccionBusy(true);
       try {
         await descargarComprobanteSegunFormato({
@@ -160,8 +170,7 @@ export default function ComprobantePreviewModal({
     }
     setAccionBusy(true);
     try {
-      await descargarComprobanteSegunFormato({
-        formato: FORMATO_COMPROBANTE.A4,
+      await descargarPdfComprobanteDesdeVenta({
         item: comprobante,
         cliente,
         permiteDisenoFactura
@@ -172,6 +181,10 @@ export default function ComprobantePreviewModal({
   };
 
   const handleImprimir = async () => {
+    if (!puedeGenerarLocalWsfe) {
+      if (onDescargarPdf) onDescargarPdf();
+      return;
+    }
     setAccionBusy(true);
     try {
       await imprimirComprobanteSegunFormato({
@@ -187,7 +200,7 @@ export default function ComprobantePreviewModal({
   };
 
   const handleCompartir = async () => {
-    if (esTicket) {
+    if (esTicket && puedeGenerarLocalWsfe) {
       setAccionBusy(true);
       try {
         await compartirTicketTermicoDesdeVenta({

@@ -98,11 +98,15 @@ export default function CargarComprobanteTab({
   const minPlanVoz = findMinPlanForFeature(planesComparativa, 'habilitaDictadoVoz');
   const minPlanExtractos = findMinPlanForFeature(planesComparativa, 'habilitaSubidaExtractos');
   const limiteGastosMes = normalizeQuotaLimit(planCfg.maxGastosMes);
-  const gastosMesActual = Number(planActivo?.usoActual?.gastosMes ?? 0);
+  const gastosMesActual = Number(planActivo?.usoMes?.gastosMes ?? planActivo?.usoActual?.gastosMes ?? 0);
   const limiteGastosAlcanzado =
-    !modoDemo && limiteGastosMes !== null && gastosMesActual >= Number(limiteGastosMes);
+    !modoDemo &&
+    permiteLecturaIa &&
+    limiteGastosMes !== null &&
+    limiteGastosMes > 0 &&
+    gastosMesActual >= Number(limiteGastosMes);
   const limiteExtractosMes = normalizeQuotaLimit(planCfg.maxExtractosMes);
-  const extractosMesActual = Number(planActivo?.usoActual?.extractosMes ?? 0);
+  const extractosMesActual = Number(planActivo?.usoMes?.extractosMes ?? planActivo?.usoActual?.extractosMes ?? 0);
   const limiteExtractosAlcanzado =
     !modoDemo && limiteExtractosMes !== null && extractosMesActual >= Number(limiteExtractosMes);
 
@@ -863,6 +867,13 @@ export default function CargarComprobanteTab({
         archivoTamanoComprimido: archivo?.tamanoFinal || 0,
         archivoBase64: archivo?.base64 || '',
         archivoPreview: archivo?.previewUrl || '',
+        origenGasto:
+          !esModoConciliacion && (!permiteLecturaIa || !archivo?.base64)
+            ? 'MANUAL'
+            : esModoConciliacion
+              ? 'EXTRACTO'
+              : 'OCR',
+        consumeOcr: Boolean(permiteLecturaIa && archivo?.base64 && !esModoConciliacion),
         confirmadoDistinto: fueConfirmadoDistinto,
         _ocrTelemetria: ocrTelemetria
       });
@@ -928,19 +939,24 @@ export default function CargarComprobanteTab({
       return;
     }
 
-    if (limiteGastosAlcanzado && !esModoConciliacion) {
+    if (limiteGastosAlcanzado && !esModoConciliacion && archivo?.base64) {
       onAbrirUpgradePlan?.({
-        motivo:
-          limiteGastosMes === 0
-            ? `La carga de gastos con OCR no está incluida en tu ${planCfg.nombreVisible || 'Plan Esencial'}.`
-            : `Alcanzaste el límite mensual de ${limiteGastosMes} gastos de tu ${planCfg.nombreVisible || planActivo?.nombre || 'Plan Esencial'}.`,
-        recursoBloqueado: 'Límite mensual de carga de gastos'
+        motivo: `Alcanzaste el límite mensual de ${limiteGastosMes} gastos OCR de tu ${planCfg.nombreVisible || planActivo?.nombre || 'plan actual'}. Podés seguir registrando gastos manuales sin OCR o mejorar tu plan.`,
+        recursoBloqueado: 'Límite mensual de gastos OCR'
       });
       return;
     }
 
-    // Solo el archivo es obligatorio: si algún campo queda vacío, el servidor aplica respaldo IA
-    if (!archivo) {
+    // En Plan Esencial (!permiteLecturaIa) y sin modo conciliación/pago, se permite carga manual
+    // directa sin adjuntar foto si el usuario completó proveedor e importe > 0.
+    const esCargaManualSinAdjunto =
+      !esModoConciliacion && !esPagoVep && !esPagoHonorarios && !permiteLecturaIa && !archivo;
+    if (esCargaManualSinAdjunto) {
+      if (!proveedor.trim() || !(importeNum > 0)) {
+        setErrorForm('En carga manual sin foto, completá al menos Proveedor e Importe mayor a $ 0.');
+        return;
+      }
+    } else if (!archivo) {
       setErrorForm('Sacá una foto o subí el PDF, CSV o imagen del comprobante antes de enviar.');
       return;
     }
@@ -1134,7 +1150,7 @@ export default function CargarComprobanteTab({
         {(() => {
           const esPagoPermitido = esPagoVep || esPagoHonorarios;
           const bloqueadoMora = !modoDemo && soloLecturaMora && !esPagoPermitido;
-          const bloqueadoPlan1Gastos =
+          const soloCargaManualPlan =
             !modoDemo && !esModoConciliacion && !esPagoPermitido && (!permiteLecturaIa || limiteGastosMes === 0);
           const bloqueadoExtractoPlan =
             !modoDemo && esModoConciliacion && !permiteSubidaExtractos;
@@ -1211,53 +1227,6 @@ export default function CargarComprobanteTab({
             );
           }
 
-          if (bloqueadoPlan1Gastos) {
-            return (
-              <div
-                data-testid="cargar-bloqueado-plan1"
-                className="rounded-3xl bg-hueso/60 border-2 border-petroleo/25 p-5 space-y-3 text-center"
-              >
-                <div className="w-12 h-12 rounded-2xl bg-petroleo text-hueso mx-auto flex items-center justify-center shadow-sm">
-                  <Lock className="w-6 h-6" />
-                </div>
-                <div className="space-y-1">
-                  <span className="inline-block text-[10px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-petroleo text-hueso">
-                    {minPlanIa.label}
-                  </span>
-                  <h3 className="text-sm font-black text-petroleo">
-                    Carga de gastos y lectura automática con IA (OCR)
-                  </h3>
-                  <p className="text-xs font-semibold text-slate-700 leading-relaxed">
-                    Tu <strong>{planCfg.nombreVisible}</strong> incluye facturación C ilimitada, voz, logo propio, Ticket 58/80 mm y Mercado Pago. Para escanear y registrar hasta 60 gastos/mes con IA pasate a <strong>{minPlanIa.nombreVisible}</strong>.
-                  </p>
-                </div>
-                <div className="flex flex-col sm:flex-row gap-2">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onAbrirUpgradePlan?.({
-                        motivo: `La carga de comprobantes de gastos con lectura IA está disponible desde ${minPlanIa.nombreVisible} (60 gastos OCR/mes).`,
-                        recursoBloqueado: 'Gastos OCR con IA'
-                      })
-                    }
-                    className="flex-1 py-3 px-4 rounded-2xl bg-ladrillo hover:bg-ladrillo-dark text-white font-black text-xs transition"
-                  >
-                    Ver {minPlanIa.nombreVisible}
-                  </button>
-                  {onIrAMiMonotributoPago && (
-                    <button
-                      type="button"
-                      onClick={onIrAMiMonotributoPago}
-                      className="flex-1 py-3 px-4 rounded-2xl bg-white hover:bg-slate-50 border border-petroleo/30 text-petroleo font-extrabold text-xs transition"
-                    >
-                      Informar pago VEP / Honorarios
-                    </button>
-                  )}
-                </div>
-              </div>
-            );
-          }
-
           if (bloqueadoCupoGastos) {
             return (
               <div
@@ -1275,7 +1244,7 @@ export default function CargarComprobanteTab({
                     Alcanzaste tu cupo mensual de {limiteGastosMes} gastos OCR
                   </h3>
                   <p className="text-xs font-semibold text-amber-900 leading-relaxed">
-                    Tu <strong>{planCfg.nombreVisible}</strong> incluye hasta {limiteGastosMes} comprobantes de gastos por mes calendario. Pasate a <strong>Plan Integral</strong> para gastos y extractos ilimitados.
+                    Tu <strong>{planCfg.nombreVisible}</strong> incluye hasta {limiteGastosMes} comprobantes de gastos con lectura IA por mes calendario. Pasate a <strong>Plan Integral</strong> para gastos y extractos ilimitados.
                   </p>
                 </div>
                 <button
@@ -1296,6 +1265,35 @@ export default function CargarComprobanteTab({
 
           return (
             <>
+              {/* AVISO DE CARGA MANUAL SIN OCR EN PLAN ESENCIAL */}
+              {soloCargaManualPlan && (
+                <div
+                  data-testid="cargar-plan1-manual-notice"
+                  className="rounded-2xl bg-hueso/75 border border-petroleo/25 px-3.5 py-3 flex items-center justify-between gap-3 flex-wrap"
+                >
+                  <div className="space-y-0.5 min-w-0 flex-1">
+                    <p className="text-xs font-black text-petroleo flex items-center gap-1.5">
+                      <Lock className="w-3.5 h-3.5 text-ladrillo shrink-0" />
+                      <span>Carga manual activa · Lectura IA (OCR) disponible desde {minPlanIa.nombreVisible}</span>
+                    </p>
+                    <p className="text-[11px] font-semibold text-slate-600 leading-snug">
+                      Podés registrar tus gastos manualmente (proveedor, fecha e importe) sin consumir cupo OCR.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onAbrirUpgradePlan?.({
+                        motivo: `La lectura automática de tickets y facturas con IA (OCR) está disponible desde ${minPlanIa.nombreVisible} (60 gastos OCR/mes).`,
+                        recursoBloqueado: 'Gastos OCR con IA'
+                      })
+                    }
+                    className="px-3 py-1.5 rounded-xl bg-ladrillo hover:bg-ladrillo-dark text-white text-[11px] font-extrabold shrink-0 transition"
+                  >
+                    Ver {minPlanIa.nombreVisible}
+                  </button>
+                </div>
+              )}
               {/* CONTADOR DISCRETO DE CUPO DE GASTOS OCR EN PLAN PLUS (EJ. 12 / 60 USADOS ESTE MES) */}
               {!esModoConciliacion &&
                 !esPagoPermitido &&

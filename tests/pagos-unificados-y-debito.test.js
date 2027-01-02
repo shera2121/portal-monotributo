@@ -222,7 +222,7 @@ test('UX: Gastos del negocio visible manteniendo valor interno, banner unificado
   const cargarSrc = fs.readFileSync(path.resolve('src/components/CargarComprobanteTab.jsx'), 'utf8');
   assert.match(cargarSrc, /obtenerEtiquetaVisibleClasificacion/);
   assert.match(cargarSrc, /Luz, internet, alquiler, insumos/);
-  assert.match(cargarSrc, /Carga de gastos y lectura automática con IA \(OCR\)/);
+  assert.match(cargarSrc, /Lectura IA \(OCR\) disponible desde/);
 
   const gastosSrc = fs.readFileSync(path.resolve('src/components/GastosTab.jsx'), 'utf8');
   assert.match(gastosSrc, /Gastos del negocio/);

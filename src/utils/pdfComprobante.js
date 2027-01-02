@@ -257,7 +257,7 @@ export async function generarComprobantePDF({
   const nroParseado = esPresupuesto
     ? { formateado: arcaData?.numeroComprobante || 'P-0001-00000001', ptoVta: 1, nroCmp: 1 }
     : parsearPtoVtaYNro(
-        arcaData?.numeroComprobante || '00001-00000001',
+        String(arcaData?.numeroComprobante || '').trim(),
         arcaData?.puntoVenta || cliente?.Punto_Venta || 1
       );
 
@@ -1004,7 +1004,7 @@ export async function generarComprobantePDF({
     const tipoArchivo = metaArca.titulo.includes('CR')
       ? `Nota_de_Credito_${metaArca.letra}`
       : `Factura_${metaArca.letra}`;
-    filename = `${tipoArchivo}_${numLimpio}_Diseñada.pdf`;
+    filename = `${tipoArchivo}_${numLimpio}.pdf`;
   }
 
   return { blob, filename, doc, total: totalGeneral };

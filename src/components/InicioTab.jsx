@@ -482,7 +482,16 @@ export default function InicioTab({
                 {resumenFinanciero.gastosFijosCount > 0 ? (
                   <button
                     type="button"
-                    onClick={() => setModalGastosFijosAbierto(true)}
+                    onClick={() => {
+                      if (!permiteGastosFijos) {
+                        onAbrirUpgradePlan?.({
+                          motivo: `El seguimiento de Gastos Fijos está ${minPlanGastosFijos.label.toLowerCase()}.`,
+                          recursoBloqueado: 'Gastos Fijos'
+                        });
+                        return;
+                      }
+                      setModalGastosFijosAbierto(true);
+                    }}
                     className="w-full flex items-center justify-between gap-2 py-1.5 hover:bg-slate-50 rounded-lg px-1 -mx-1 transition text-left"
                   >
                     <span className="inline-flex items-center gap-2 min-w-0">
@@ -512,7 +521,16 @@ export default function InicioTab({
                   <div className="py-1.5">
                     <button
                       type="button"
-                      onClick={() => setModalGastosFijosAbierto(true)}
+                      onClick={() => {
+                        if (!permiteGastosFijos) {
+                          onAbrirUpgradePlan?.({
+                            motivo: `El seguimiento de Gastos Fijos está ${minPlanGastosFijos.label.toLowerCase()}.`,
+                            recursoBloqueado: 'Gastos Fijos'
+                          });
+                          return;
+                        }
+                        setModalGastosFijosAbierto(true);
+                      }}
                       className="text-[11px] font-extrabold text-petroleo dark:text-[#5EEAD4] hover:text-ladrillo dark:hover:text-[#FDBA74] underline text-left"
                     >
                       + Agregar gastos fijos del mes (alquiler, luz, internet...)
@@ -524,6 +542,13 @@ export default function InicioTab({
                   <button
                     type="button"
                     onClick={() => {
+                      if (!permiteEvaluadorPrestamos) {
+                        onAbrirUpgradePlan?.({
+                          motivo: `El Evaluador de Préstamos / CFT está ${minPlanPrestamos.label.toLowerCase()}.`,
+                          recursoBloqueado: 'Evaluador de Préstamos / CFT'
+                        });
+                        return;
+                      }
                       setSolapaPrestamosInicial('mis');
                       setModalPrestamosAbierto(true);
                     }}

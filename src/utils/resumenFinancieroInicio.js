@@ -58,6 +58,18 @@ function esEstadoAnuladoODuplicado(estadoRaw = '') {
   );
 }
 
+function esVentaEmitidaParaResumen(v) {
+  if (!v || typeof v !== 'object') return false;
+  const estCore = String(v.estadoCore || '').trim().toUpperCase();
+  if (estCore) return estCore === 'EMITIDA';
+  if (esEstadoAnuladoODuplicado(v.estado)) return false;
+  const estLow = normalizarTextoSinAcentos(v.estado || '').toLowerCase();
+  if (!String(v.cae || '').trim() && (estLow.includes('pendiente') || estLow.includes('solicitad'))) {
+    return false;
+  }
+  return true;
+}
+
 export function esGastoMonotributo(gasto = {}) {
   if (!gasto || typeof gasto !== 'object') return false;
   if (esEstadoAnuladoODuplicado(gasto.estado)) return false;
@@ -147,7 +159,7 @@ export function calcularResumenFinancieroInicio({
 
   listaVentas.forEach((v) => {
     if (!v || typeof v !== 'object') return;
-    if (esEstadoAnuladoODuplicado(v.estado)) return;
+    if (!esVentaEmitidaParaResumen(v)) return;
 
     const presId = String(v.presupuestoOrigenId || '').trim();
     if (presId) presupuestosEnVentas.add(presId);
@@ -242,7 +254,6 @@ export function calcularResumenFinancieroInicio({
     const yaFacturado =
       m.estadoFiscal === ESTADOS_FISCALES.FACTURADO_ARCA ||
       m.estadoFiscal === ESTADOS_FISCALES.ANULACION_PEDIDA ||
-      m.estadoFiscal === ESTADOS_FISCALES.FACTURA_PEDIDA ||
       yaCubiertoPorFacturaPresupuesto;
 
     if (!esDigital) {
@@ -380,8 +391,17 @@ export function calcularResumenFinancieroInicio({
   gastosFijosSinComprobanteEfectivo = r2(gastosFijosSinComprobanteEfectivo);
 
   // 4. Los 4 indicadores visibles (incluyen ingresos de préstamos y descuentan cuotas y fijos pagados sin boleta)
+  // Reconciliación P2-06: sumar ventas en efectivo facturadas fuera de Caja Rápida para que Efectivo + Banco cuadre con Cobrado
+  const cuadernoEfectivoFacturadoMes = Math.max(
+    0,
+    cuadernoEfectivoVentasMes - cuadernoEfectivoNoFacturadoMes
+  );
+  const ventasEfectivoFueraDeCajaMes = Math.max(
+    0,
+    ventasEfectivoCobradoMes - cuadernoEfectivoFacturadoMes
+  );
   const efectivoOperativo = hasComercio
-    ? cuadernoEfectivoVentasMes + ingresosCambioMes - retirosCajaMes
+    ? cuadernoEfectivoVentasMes + ventasEfectivoFueraDeCajaMes + ingresosCambioMes - retirosCajaMes
     : ventasEfectivoCobradoMes;
   const efectivoEnCaja = r2(
     efectivoOperativo +

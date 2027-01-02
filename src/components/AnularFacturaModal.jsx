@@ -138,49 +138,51 @@ export default function AnularFacturaModal({
       if (caeEmitido) {
         const diseno = leerDisenoEfectivoCliente(cliente?.CUIT, cliente, permiteDisenoFactura);
         let pdfOut = { blob: null, filename: `Nota_de_Credito_C_${ncNumero || 'ARCA'}.pdf` };
-        try {
-          pdfOut = await generarComprobantePDF({
-            tipo: 'FACTURA',
-            cliente,
-            receptor: {
-              nombre: payload.receptorNombre,
-              documento: payload.receptorDocumento,
-              domicilio: payload.receptorDomicilio,
-              condicionIva: payload.condicionIvaDescripcion
-            },
-            items: [
-              {
-                descripcion: payload.descripcion,
-                cantidad: 1,
-                precioUnitario: payload.importe
-              }
-            ],
-            observaciones: payload.motivoAnulacion || `Anula Factura C ${payload.facturaAsociada}`,
-            arcaData: {
-              tipoComprobante: 'Nota de Crédito C',
-              cbteTipo: 13,
-              letra: 'C',
-              codigoTipo: '013',
-              tituloComprobante: 'NOTA DE CRÉDITO',
-              numeroComprobante: ncNumero || '00001-00000001',
-              puntoVenta: payload.puntoVenta,
-              facturaAsociada: payload.facturaAsociada,
-              cbtesAsoc: payload.cbtesAsoc,
-              fecha: payload.fecha || getHoyISO(),
-              concepto: payload.concepto,
-              conceptoCodigo: payload.conceptoCodigo,
-              fechaDesde: payload.fechaDesde,
-              fechaHasta: payload.fechaHasta,
-              condicionVenta: payload.condicionVenta,
-              docTipo: payload.docTipo,
-              docNro: payload.docNro,
-              cae: caeEmitido,
-              vtoCae
-            },
-            diseno
-          });
-        } catch {
-          // No impedir confirmación si falla el armado del PDF local
+        if (caeEmitido && ncNumero) {
+          try {
+            pdfOut = await generarComprobantePDF({
+              tipo: 'FACTURA',
+              cliente,
+              receptor: {
+                nombre: payload.receptorNombre,
+                documento: payload.receptorDocumento,
+                domicilio: payload.receptorDomicilio,
+                condicionIva: payload.condicionIvaDescripcion
+              },
+              items: [
+                {
+                  descripcion: payload.descripcion,
+                  cantidad: 1,
+                  precioUnitario: payload.importe
+                }
+              ],
+              observaciones: payload.motivoAnulacion || `Anula Factura C ${payload.facturaAsociada}`,
+              arcaData: {
+                tipoComprobante: 'Nota de Crédito C',
+                cbteTipo: 13,
+                letra: 'C',
+                codigoTipo: '013',
+                tituloComprobante: 'NOTA DE CRÉDITO',
+                numeroComprobante: ncNumero,
+                puntoVenta: payload.puntoVenta,
+                facturaAsociada: payload.facturaAsociada,
+                cbtesAsoc: payload.cbtesAsoc,
+                fecha: payload.fecha || getHoyISO(),
+                concepto: payload.concepto,
+                conceptoCodigo: payload.conceptoCodigo,
+                fechaDesde: payload.fechaDesde,
+                fechaHasta: payload.fechaHasta,
+                condicionVenta: payload.condicionVenta,
+                docTipo: payload.docTipo,
+                docNro: payload.docNro,
+                cae: caeEmitido,
+                vtoCae
+              },
+              diseno
+            });
+          } catch {
+            // No impedir confirmación si falla el armado del PDF local
+          }
         }
 
         setExitoAuto({

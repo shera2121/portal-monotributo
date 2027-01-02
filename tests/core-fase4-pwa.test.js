@@ -116,7 +116,7 @@ test('Fase 4 Paso 2 y 3: Unidades Core (COMERCIO|SERVICIOS|ALQUILER) y Documento
   assert.equal(units.length, 2);
   assert.equal(units[0].rubroCore, 'COMERCIO');
   assert.equal(units[1].rubroCore, 'ALQUILER');
-  assert.equal(units[1].tipo, 'SERVICIOS');
+  assert.equal(units[1].tipo, 'ALQUILER');
 
   const mergedDocs = aplicarDocumentosCoreAPortalData(
     { cliente: { CUIT: '20111111112' }, alertasArca: [{ id: 'stale' }] },

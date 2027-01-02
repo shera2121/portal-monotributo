@@ -9,7 +9,11 @@
 
 import { CORE_API_URL, DEFAULT_CORE_API_URL } from '../config.js';
 import { formatArMonthLabel, toArDateIso, toArMmYyyy, toArTimeHm } from './arTime.js';
-import { cleanCUIT } from './fiscalCalculations.js';
+import { aplicarEstadoCoreAPortalData } from './coreEstadoMerge.js';
+import {
+  cleanCUIT,
+  normalizarCliente
+} from './fiscalCalculations.js';
 import {
   ESTADOS_FISCALES,
   SUBTIPOS_AJUSTE_EFECTIVO,
@@ -235,6 +239,9 @@ export function mapearPedidoCoreAVentaPwa(p = {}) {
     origen: p.origen || 'MANUAL_PLAN_B',
     esManualPlanB: (p.origen || 'MANUAL_PLAN_B') === 'MANUAL_PLAN_B',
     esPendienteEstudio: estCore === 'PENDIENTE',
+    unidadId: p.unidad_id || '',
+    tipoUnidad: p.tipo_unidad || '',
+    unidadExplotacion: p.unidad_nombre || '',
     fecha: p.fecha || '',
     periodo: p.periodo || String(p.fecha || '').slice(0, 7),
     tipoComprobante: esNc ? 'Nota de Crédito C' : 'Factura C',
@@ -622,6 +629,7 @@ export function mapearCajaCoreAMovimientosCuaderno(movimientosCore = []) {
               ? SUBTIPOS_AJUSTE_EFECTIVO.RETIRO_CAJA
               : null,
         descripcion: m.descripcion || '',
+        detalle: m.descripcion || '',
         importe: Number(m.importe || 0),
         medioCobro: mapearMedioCoreACuaderno(m.medio_cobro),
         estadoFiscal,
@@ -722,20 +730,26 @@ export function mapearUnidadesCoreAPwa(unidadesCore = []) {
   return unidadesCore
     .filter((u) => u && u.activa !== false)
     .map((u, idx) => {
-      const rubroCore = String(u.tipo || 'SERVICIOS').trim().toUpperCase();
-      const tipoFiscal = rubroCore === 'COMERCIO' ? 'COMERCIO' : 'SERVICIOS';
+      const rubroRaw = String(u.tipo || 'SERVICIOS').trim().toUpperCase();
+      const rubroCore =
+        rubroRaw === 'COMERCIO'
+          ? 'COMERCIO'
+          : rubroRaw === 'ALQUILER' || rubroRaw === 'ALQUILERES'
+            ? 'ALQUILER'
+            : 'SERVICIOS';
+      const esAlquiler = rubroCore === 'ALQUILER';
       return {
         id: String(u.id || `U-${idx + 1}`),
         coreUnidadId: u.id || null,
         nombreComercial: String(u.nombre || `Unidad ${idx + 1}`).trim(),
-        tipo: tipoFiscal,
-        rubroCore:
-          rubroCore === 'COMERCIO' || rubroCore === 'ALQUILER' ? rubroCore : 'SERVICIOS',
+        tipo: rubroCore,
+        rubroCore,
         puntoVentaArca: Math.max(1, Number(u.punto_venta_arca || 1)),
         esPrincipal: Boolean(u.es_principal),
-        superficieM2: Number(u.superficie_m2 || 0),
-        energiaKwh: Number(u.energia_kwh || 0),
-        alquilerAnual: Number(u.alquiler_anual || 0)
+        superficieM2: esAlquiler ? 0 : Number(u.superficie_m2 || 0),
+        energiaKwh: esAlquiler ? 0 : Number(u.energia_kwh || 0),
+        alquilerAnual: esAlquiler ? 0 : Number(u.alquiler_anual || 0),
+        locadorExclusivoReli: esAlquiler ? Boolean(u.locador_exclusivo_reli) : false
       };
     });
 }
@@ -1066,4 +1080,219 @@ export function aplicarDocumentosCoreAPortalData(portalData, docsData) {
     alertasArca: alertasNorm,
     solicitudesTramites: solicitudesNorm
   };
+}
+
+// ============================================================================
+// BOOTSTRAP UNIFICADO Y CONSENTIMIENTO LEGAL (FIN DE DEPENDENCIA GAS EN LOGIN)
+// ============================================================================
+
+export async function fetchBootstrapCore({
+  cuit,
+  pin,
+  token = '',
+  coreApiUrl,
+  fetchImpl,
+  timeoutMs = 14000
+} = {}) {
+  const res = await coreJsonRequest({
+    path: '/api/portal/core/bootstrap',
+    method: 'GET',
+    cuit,
+    pin,
+    token,
+    coreApiUrl,
+    fetchImpl,
+    timeoutMs
+  });
+  if (
+    res.ok &&
+    (!res.data ||
+      typeof res.data !== 'object' ||
+      !res.data.estado ||
+      res.data.estado.ok !== true)
+  ) {
+    return {
+      ok: false,
+      status: res.status,
+      errorCode: 'CORE_INVALID_CONTRACT',
+      error: 'Contrato inválido en /api/portal/core/bootstrap'
+    };
+  }
+  return res;
+}
+
+export async function fetchConsentimientoCore({
+  cuit,
+  pin,
+  token = '',
+  coreApiUrl,
+  fetchImpl
+} = {}) {
+  return coreJsonRequest({
+    path: '/api/portal/core/consentimiento',
+    method: 'GET',
+    cuit,
+    pin,
+    token,
+    coreApiUrl,
+    fetchImpl
+  });
+}
+
+export async function registrarConsentimientoCoreApi({
+  cuit,
+  pin,
+  token = '',
+  payload = {},
+  coreApiUrl,
+  fetchImpl
+} = {}) {
+  return coreJsonRequest({
+    path: '/api/portal/core/consentimiento',
+    method: 'POST',
+    cuit,
+    pin,
+    token,
+    body: payload,
+    coreApiUrl,
+    fetchImpl
+  });
+}
+
+/**
+ * Construye el objeto completo `portalData` exclusivamente a partir de
+ * `GET /api/portal/core/bootstrap` (GR Estudio Core / Supabase PostgreSQL),
+ * sin realizar ninguna llamada a Google Apps Script.
+ */
+export function construirPortalDataDesdeBootstrapCore(bootstrapData = null) {
+  if (!bootstrapData || bootstrapData.ok !== true || !bootstrapData.estado) {
+    return null;
+  }
+
+  const estado = bootstrapData.estado;
+  const cliEstado = estado.cliente || {};
+  const perfil = bootstrapData.cliente_perfil || {};
+  const unidadesList = Array.isArray(bootstrapData.unidades) ? bootstrapData.unidades : [];
+  const unidadPrincipal =
+    unidadesList.find((u) => u && u.es_principal) || unidadesList[0] || null;
+  const actividadDerivada =
+    String(perfil.actividad_principal || '').trim() ||
+    (unidadPrincipal?.tipo === 'COMERCIO'
+      ? 'Comercio / Venta de Bienes'
+      : unidadPrincipal?.tipo === 'ALQUILER'
+        ? 'Servicios - Locación Inmuebles'
+        : 'Servicios');
+
+  const clienteBase = normalizarCliente({
+    CUIT: cliEstado.cuit || perfil.cuit || '',
+    Cliente: cliEstado.razon_social || perfil.razon_social || 'Contribuyente',
+    Categoria_Actual: cliEstado.categoria_monotributo || perfil.categoria_monotributo || 'A',
+    Actividad: actividadDerivada,
+    aplicaIibbUnificado: perfil.es_monotributo_unificado_salta ? 'SI' : 'NO',
+    Dia_Vencimiento: 20,
+    Total_Ventas_Facturadas: 0,
+    Total_Compras_Gastos: 0,
+    Total_Gastos_Personales: 0,
+    Estado_Pago: 'PENDIENTE',
+    planesComparativa: Array.isArray(bootstrapData.planes_comparativa)
+      ? bootstrapData.planes_comparativa
+      : null
+  });
+
+  const consentRaw = bootstrapData.consentimiento || null;
+  const consentimiento =
+    consentRaw && typeof consentRaw === 'object'
+      ? {
+          requerido: consentRaw.requerido !== false && !consentRaw.aceptado,
+          aceptado: Boolean(consentRaw.aceptado),
+          estado: String(consentRaw.estado || (consentRaw.aceptado ? 'ACEPTADO' : 'PENDIENTE')),
+          versionVigente: String(consentRaw.versionVigente || 'v2.1'),
+          versionAceptada: consentRaw.versionAceptada || null,
+          fechaAceptacion: consentRaw.fechaAceptacion || null,
+          fechaRevocacion: consentRaw.fechaRevocacion || null,
+          pdfUrl: consentRaw.pdfUrl || null
+        }
+      : {
+          requerido: true,
+          aceptado: false,
+          estado: 'PENDIENTE',
+          versionVigente: 'v2.1',
+          versionAceptada: null,
+          fechaAceptacion: null,
+          fechaRevocacion: null,
+          pdfUrl: null
+        };
+
+  let portalData = {
+    coreSource: 'gr-estudio-core',
+    bootstrapCore: true,
+    _pendienteValidacionCore: false,
+    cliente: clienteBase,
+    planInfo: null,
+    planConfig: null,
+    planEfectivo: null,
+    planesComparativa: Array.isArray(bootstrapData.planes_comparativa)
+      ? bootstrapData.planes_comparativa
+      : null,
+    consentimiento,
+    resumen12Meses: {
+      ventasAcumuladas: 0,
+      comprasGastosAcumulados: 0,
+      ultimaActualizacion: toArTimeHm(bootstrapData.fetched_at || new Date().toISOString())
+    },
+    ventas: [],
+    comprasGastos: [],
+    alertasArca: [],
+    solicitudesTramites: [],
+    documentosVigentes: null,
+    historialVep: [],
+    ultimaConstanciaPago: null,
+    novedades: Array.isArray(bootstrapData.novedades) ? bootstrapData.novedades : []
+  };
+
+  portalData = aplicarEstadoCoreAPortalData(portalData, estado);
+
+  if (Array.isArray(bootstrapData.pedidos)) {
+    portalData = aplicarPedidosCoreAPortalData(portalData, bootstrapData.pedidos);
+  }
+  if (Array.isArray(bootstrapData.gastos)) {
+    portalData = aplicarGastosCoreAPortalData(portalData, {
+      gastos: bootstrapData.gastos,
+      totales: bootstrapData.gastos_totales || null,
+      cupo_ocr: bootstrapData.cupo_ocr || null
+    });
+  }
+  if (Array.isArray(bootstrapData.caja)) {
+    portalData = {
+      ...portalData,
+      cajaCoreMovimientos: mapearCajaCoreAMovimientosCuaderno(bootstrapData.caja),
+      cajaCoreResumen: bootstrapData.caja_resumen || null
+    };
+  }
+  if (Array.isArray(bootstrapData.unidades)) {
+    const unidadesMapped = mapearUnidadesCoreAPwa(bootstrapData.unidades);
+    const uMeta = bootstrapData.unidades_meta || {};
+    portalData = {
+      ...portalData,
+      unidadesCore: unidadesMapped,
+      unidadesCoreMeta: {
+        usadas: uMeta.usadas ?? unidadesMapped.length,
+        maxUnidades: uMeta.max_unidades ?? Number(cliEstado.max_unidades || 0),
+        puedeAgregar: Boolean(uMeta.puede_agregar),
+        planSugerido: uMeta.plan_sugerido ?? null
+      },
+      cliente: portalData.cliente
+        ? {
+            ...portalData.cliente,
+            unidadesExplotacion: unidadesMapped
+          }
+        : portalData.cliente
+    };
+  }
+  if (bootstrapData.documentos && typeof bootstrapData.documentos === 'object') {
+    portalData = aplicarDocumentosCoreAPortalData(portalData, bootstrapData.documentos);
+  }
+
+  portalData._pendienteValidacionCore = false;
+  return portalData;
 }
